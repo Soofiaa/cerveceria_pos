@@ -25,7 +25,10 @@ def list_sales(date_from, date_to) -> List[Dict[str, Any]]:
 def summary(date_from, date_to) -> Dict[str, Any]:
     """
     Resumen de ventas y ganancias en el rango.
-    Usa gain_per_unit si está disponible; si es 0, usa unit_price - purchase_price.
+    La ganancia de cada línea es SIEMPRE qty * gain_per_unit: no se recalcula con el costo actual.
+    gain_per_unit queda congelado al cobrar (cobrar_ticket lo escribe y marca gain_frozen = 1);
+    las ventas anteriores se congelaron una sola vez en la migración de gain_frozen.
+    Así la ganancia histórica no cambia cuando el costo de un producto sube o baja después.
     """
     d1, d2 = _to_date_str(date_from), _to_date_str(date_to)
 
@@ -35,7 +38,6 @@ def summary(date_from, date_to) -> Dict[str, Any]:
             SELECT
                 si.qty,
                 si.unit_price,
-                COALESCE(p.purchase_price, 0) AS purchase_price,
                 COALESCE(si.gain_per_unit, 0) AS gain_per_unit
             FROM sales s
             JOIN sale_items si ON si.sale_id = s.id
@@ -48,21 +50,15 @@ def summary(date_from, date_to) -> Dict[str, Any]:
         margins_sum = 0.0
         margin_count = 0
 
-        for qty, unit_price, purchase_price, gain_per_unit in cur.fetchall():
+        for qty, unit_price, gain_per_unit in cur.fetchall():
             qty = int(qty or 0)
             unit_price = int(unit_price or 0)
-            purchase_price = int(purchase_price or 0)
             gain_per_unit = int(gain_per_unit or 0)
 
             line_revenue = qty * unit_price
             total_revenue += line_revenue
 
-            if gain_per_unit != 0:
-                # Caso producto común con ganancia definida en la UI
-                line_profit = qty * gain_per_unit
-            else:
-                # Caso producto normal: ganancia por diferencia precio - costo
-                line_profit = qty * (unit_price - purchase_price)
+            line_profit = qty * gain_per_unit
 
             total_profit += line_profit
 
@@ -100,14 +96,14 @@ def top_products(date_from, date_to, limit:int=10) -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT p.name,
+            SELECT COALESCE(si.display_name, p.name) AS shown_name,
                    SUM(si.qty)               AS total_qty,
                    SUM(si.qty*si.unit_price) AS revenue
             FROM sale_items si
             JOIN sales    s ON s.id = si.sale_id
             JOIN products p ON p.id = si.product_id
             WHERE date(s.created_at) BETWEEN ? AND ?
-            GROUP BY p.id, p.name
+            GROUP BY shown_name
             ORDER BY revenue DESC
             LIMIT ?
         """, (d1, d2, limit))

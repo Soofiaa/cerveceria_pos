@@ -278,6 +278,31 @@ def migrate_sale_items_add_gain_per_unit_if_missing():
         con.commit()
 
 
+def migrate_sale_items_add_gain_frozen_if_missing():
+    """Añade gain_frozen a sale_items y congela el legado una sola vez.
+
+    Solo corre cuando la columna no existe (después queda idempotente). Todo en una transacción:
+    (a) ítems del producto común: solo se marcan (su gain_per_unit ya vino del ticket);
+    (b) el resto con gain_per_unit = 0: gain_per_unit = unit_price - purchase_price ACTUAL;
+    (c) cualquier otro ítem: solo se marca.
+    """
+    with get_conn() as con:
+        if _column_exists(con, "sale_items", "gain_frozen"):
+            return
+        con.execute("ALTER TABLE sale_items ADD COLUMN gain_frozen INTEGER NOT NULL DEFAULT 0;")
+        # (b) antes de marcar: aún se distingue el legado por gain_frozen = 0
+        con.execute("""
+            UPDATE sale_items
+               SET gain_per_unit = unit_price - COALESCE(
+                       (SELECT purchase_price FROM products WHERE id = sale_items.product_id), 0)
+             WHERE gain_per_unit = 0
+               AND product_id NOT IN (SELECT id FROM products WHERE name = 'Producto común')
+        """)
+        # (a) y (c)
+        con.execute("UPDATE sale_items SET gain_frozen = 1")
+        con.commit()
+
+
 def migrate_sale_items_add_display_name_if_missing():
     """Añade display_name a sale_items si no existe (nombre propio del producto común)."""
     with get_conn() as con:
@@ -380,6 +405,7 @@ def bootstrap():
     migrate_open_ticket_items_add_gain_per_unit_if_missing()
     migrate_sale_items_add_display_name_if_missing()
     migrate_sale_items_add_gain_per_unit_if_missing()
+    migrate_sale_items_add_gain_frozen_if_missing()
     migrate_products_add_stock_columns_if_missing()
     migrate_products_add_is_active_if_missing()
     migrate_products_add_category_id_if_missing()

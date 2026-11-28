@@ -1,4 +1,5 @@
 # core/ticket_service.py
+import sqlite3
 from typing import List, Dict, Optional, Any, Tuple
 from core.db_manager import get_conn, ensure_common_product_exists
 from core.time_utils import now_local_str
@@ -196,10 +197,14 @@ def add_item(ticket_id: int, product_id: int, qty: int, unit_price: int) -> int:
             """, (new_qty, line_id))
             result_id = line_id
         else:
-            cur.execute("""
-                INSERT INTO open_ticket_items (ticket_id, product_id, qty, unit_price)
-                VALUES (?, ?, ?, ?)
-            """, (ticket_id, product_id, qty, unit_price))
+            try:
+                cur.execute("""
+                    INSERT INTO open_ticket_items (ticket_id, product_id, qty, unit_price)
+                    VALUES (?, ?, ?, ?)
+                """, (ticket_id, product_id, qty, unit_price))
+            except sqlite3.IntegrityError:
+                # La FK falla si el ticket se cobró o borró entre la revisión de la ruta y este INSERT.
+                raise ValueError("Ticket no existe.")
             result_id = cur.lastrowid
 
         _recalc_ticket_totals(con, ticket_id)
