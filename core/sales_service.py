@@ -126,8 +126,8 @@ def cobrar_ticket(
                 gain_per_unit = unit_price - int(row[0] if row else 0)
 
             cur.execute("""
-                INSERT INTO sale_items (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO sale_items (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, gain_frozen)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1)
             """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name))
 
             if product_id != common_product_id:

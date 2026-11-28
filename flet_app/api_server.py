@@ -254,7 +254,10 @@ def create_app():
         if product is None or not product["is_active"]:
             return _err("Producto no existe o esta desactivado.", 404)
         # El precio lo fija el servidor: una caja no puede vender a otro precio.
-        ts.add_item(ticket_id, product_id, qty, product["sale_price"])
+        try:
+            ts.add_item(ticket_id, product_id, qty, product["sale_price"])
+        except ValueError as exc:  # el ticket se cobró o borró tras la revisión de arriba
+            return _err(str(exc), 409)
         return jsonify({"items": ts.list_items(ticket_id), "product": ps.get_product(product_id),
                         "ticket": ts.get_ticket(ticket_id)}), 201
 
