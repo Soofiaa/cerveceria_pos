@@ -1,6 +1,7 @@
 # core/db_manager.py
 import sqlite3
 import os
+from datetime import datetime
 
 # === Carpeta del usuario donde se guardarán los datos ===
 # MIGRACIÓN: De CerveceriaPOS a MiPOS
@@ -319,7 +320,55 @@ def migrate_products_add_category_id_if_missing():
         con.commit()
 
 
+def _backup_db_if_exists(db_path):
+    """Crea un respaldo diario de la base existente antes de tocarla.
+
+    - Carpeta respaldos/ junto a la base (~/MiPOS/respaldos/).
+    - Copia con Connection.backup a respaldos/cerveceria-<AAAA-MM-DD>.db.
+    - No duplica si el respaldo de hoy ya existe.
+    - Podar: conserva solo los 14 más recientes, borra los demás.
+    - Un fallo del respaldo nunca impide el arranque (captura y sigue).
+    """
+    if not os.path.exists(db_path):
+        return
+    backup_path = None
+    try:
+        backup_dir = os.path.join(os.path.dirname(db_path), "respaldos")
+        os.makedirs(backup_dir, exist_ok=True)
+        today = datetime.now().strftime("%Y-%m-%d")
+        backup_path = os.path.join(backup_dir, f"cerveceria-{today}.db")
+        if os.path.exists(backup_path):
+            return  # el respaldo de hoy ya existe, no se repite
+        src = sqlite3.connect(db_path)
+        try:
+            dst = sqlite3.connect(backup_path)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        backup_path = None  # respaldo completo: un fallo de la poda no debe borrarlo
+        # Conservar solo los 14 respaldos más recientes (el nombre ordena por fecha)
+        respaldos = sorted(
+            f for f in os.listdir(backup_dir)
+            if f.startswith("cerveceria-") and f.endswith(".db")
+        )
+        for viejo in respaldos[:-14]:
+            os.remove(os.path.join(backup_dir, viejo))
+    except Exception as e:
+        print(f"Warning: no se pudo respaldar la base ({e}). La app sigue arrancando.")
+        if backup_path and os.path.exists(backup_path):
+            try:
+                os.remove(backup_path)  # no dejar un respaldo a medias
+            except OSError:
+                pass
+
+
 def bootstrap():
+    # Respaldo automático de la base existente ANTES de crear tablas/migrar
+    _backup_db_if_exists(DB_PATH)
+
     # Crear estructura base
     with get_conn() as con:
         con.executescript(DDL)
