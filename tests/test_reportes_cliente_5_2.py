@@ -241,7 +241,7 @@ def test_reportes_view_exporta_csv_por_el_backend(tmp_path):
     destino = tmp_path / "v.csv"
     view._save_csv_to(str(destino), "2026-11-25", "2026-11-25")
     lineas = destino.read_text(encoding="utf-8-sig").splitlines()
-    assert lineas[1] == "2026-11-25 10:00:00,7,5000"
+    assert lineas[1] == "25-11-2026 10:00,7,5000"
 
 
 def test_reportes_view_exportar_sin_conexion_avisa_y_no_escribe(tmp_path):

@@ -12,3 +12,32 @@ def fmt_money(value: int | float | None) -> str:
         return "$0"
     sign = "-" if n < 0 else ""
     return sign + "$" + f"{abs(n):,}".replace(",", ".")
+
+
+def _parse_fecha(valor):
+    """datetime desde 'AAAA-MM-DD' o 'AAAA-MM-DD HH:MM[:SS]' (tambien con 'T'); None si no se entiende."""
+    from datetime import datetime
+
+    txt = str(valor).strip().replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(txt, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def fmt_fecha(valor) -> str:
+    """'2026-11-29' o '2026-11-29 19:47:53' -> '29-11-2026'. None/'' -> ''; lo ilegible vuelve igual."""
+    if valor is None or valor == "":
+        return ""
+    d = _parse_fecha(valor)
+    return d.strftime("%d-%m-%Y") if d else valor
+
+
+def fmt_fecha_hora(valor) -> str:
+    """'2026-11-29 19:47:53' -> '29-11-2026 19:47'. Una fecha sola sale con 00:00."""
+    if valor is None or valor == "":
+        return ""
+    d = _parse_fecha(valor)
+    return d.strftime("%d-%m-%Y %H:%M") if d else valor

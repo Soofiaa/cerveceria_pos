@@ -4,6 +4,7 @@ Nada sale del equipo: el SMTP es un servidor falso y la termica de red es
 un socket local. No se imprime en ninguna impresora real.
 """
 
+from core.utils_format import fmt_fecha_hora
 import os
 import re
 import shutil
@@ -293,7 +294,7 @@ def test_pdf_mantiene_titulo_aviso_numero_fecha_y_gracias(temp_db, tmp_path, mon
     text = _pdf_text(bol.build_pdf(data, str(tmp_path / "c.pdf")))
     assert bol.DOC_TITLE in text
     assert "no válido como boleta tributaria" in text
-    assert f"N° {sale_id}" in text and data["created_at"] in text
+    assert f"N° {sale_id}" in text and fmt_fecha_hora(data["created_at"]) in text
     assert bol.THANKS.replace("¡", "") in text.replace("¡", "")
 
 
