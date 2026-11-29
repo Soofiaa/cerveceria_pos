@@ -261,6 +261,28 @@ def create_app():
         return jsonify({"items": ts.list_items(ticket_id), "product": ps.get_product(product_id),
                         "ticket": ts.get_ticket(ticket_id)}), 201
 
+    @app.post("/api/tickets/<int:ticket_id>/common-item")
+    def common_item_add(ticket_id):
+        body = _json_body()
+        name = body.get("name")
+        if name is not None and not isinstance(name, str):
+            return _err("name debe ser texto.", 400)
+        try:
+            qty = _int(body.get("qty"), "qty", 1)
+            unit_price = _int(body.get("unit_price"), "unit_price", 1)
+            gain = _int(body.get("gain_per_unit", 0), "gain_per_unit")
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        if ts.get_ticket(ticket_id) is None:
+            return _err("Ticket no existe.", 404)
+        try:
+            item_id = ts.add_common_item(ticket_id, name, qty, unit_price, gain)
+        except ValueError as exc:
+            # "Ticket no existe." aqui es una carrera (se cobro o borro tras el chequeo): 409.
+            return _err(str(exc), 409 if str(exc) == "Ticket no existe." else 400)
+        item = next(i for i in ts.list_items(ticket_id) if i["id"] == item_id)
+        return jsonify(item), 201
+
     @app.get("/api/items/<int:item_id>")
     def item_get(item_id):
         item = ts.get_item(item_id)
