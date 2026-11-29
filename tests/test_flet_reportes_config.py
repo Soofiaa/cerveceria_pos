@@ -196,8 +196,8 @@ def test_reportes_totales_y_ticket_promedio(temp_db):
 
 def test_reportes_rango_sin_ventas_lo_dice(temp_db):
     view = ReportesView(FakePage(), get_theme("lila"))
-    view.in_desde.value = "2020-01-01"
-    view.in_hasta.value = "2020-01-01"
+    view.in_desde.value = "01-01-2020"
+    view.in_hasta.value = "01-01-2020"
     view.load_data()
     assert view.txt_total.value == "$0"
     assert view.txt_count.value == "0"
@@ -207,8 +207,8 @@ def test_reportes_rango_sin_ventas_lo_dice(temp_db):
 
 def test_reportes_rango_invertido_no_consulta(temp_db):
     view = ReportesView(FakePage(), get_theme("lila"))
-    view.in_desde.value = "2026-12-02"
-    view.in_hasta.value = "2026-12-01"
+    view.in_desde.value = "02-12-2026"
+    view.in_hasta.value = "01-12-2026"
     view.load_data()
     assert "posterior" in view.msg.value
     assert view.txt_total.value == "$0"
@@ -389,13 +389,13 @@ def test_cambio_de_tema_conserva_rango_de_reportes(temp_db, cfg_file):
     pos_main.main(page)
     asyncio.run(_pestanas(page)["Reportes"].on_click(None))
     rep = _area(page).controls[0].content.controls[1]
-    rep.in_desde.value = "2026-11-01"
-    rep.in_hasta.value = "2026-11-05"
+    rep.in_desde.value = "01-11-2026"
+    rep.in_hasta.value = "05-11-2026"
     asyncio.run(_pestanas(page)["Configuración"].on_click(None))
     next(b for b in _area(page).controls[0].content.theme_row.controls if b.content == "Menta").on_click(None)
     asyncio.run(_pestanas(page)["Reportes"].on_click(None))
     rep2 = _area(page).controls[0].content.controls[1]
-    assert (rep2.in_desde.value, rep2.in_hasta.value) == ("2026-11-01", "2026-11-05")
+    assert (rep2.in_desde.value, rep2.in_hasta.value) == ("01-11-2026", "05-11-2026")
 
 
 def test_tema_oscuro_pide_modo_oscuro(temp_db, cfg_file):
@@ -444,25 +444,25 @@ def test_selector_de_prefijo_tiene_nombre_accesible(temp_db, cfg_file):
 
 
 # ---------- 10. M2: fecha invalida = aviso amigable, sin error crudo ----------
-@pytest.mark.parametrize("texto", ["19/11/2026", "hola", "2026-02-30", "2026-13-01", "2026-1-5x"])
+@pytest.mark.parametrize("texto", ["19/11/2026", "hola", "30-02-2026", "01-13-2026", "1-5x-2026", "2026-11-19"])
 def test_fecha_invalida_da_mensaje_amigable(texto):
     with pytest.raises(ValueError) as exc:
         parse_range(texto, "")
     msg = str(exc.value)
-    assert "AAAA-MM-DD" in msg and texto in msg and "Desde" in msg
+    assert "DD-MM-AAAA" in msg and texto in msg and "Desde" in msg
     # Nada de texto tecnico de Python en lo que ve la cajera.
     assert "unconverted" not in msg and "strptime" not in msg and "does not match" not in msg
 
 
 def test_fecha_invalida_en_hasta_nombra_el_campo_hasta():
     with pytest.raises(ValueError, match="Hasta"):
-        parse_range("2026-11-01", "mañana")
+        parse_range("01-11-2026", "mañana")
 
 
 def test_rango_invertido_mensaje_amigable_con_las_fechas():
     with pytest.raises(ValueError) as exc:
-        parse_range("2026-11-19", "2026-11-01")
-    assert "2026-11-19" in str(exc.value) and "2026-11-01" in str(exc.value)
+        parse_range("19-11-2026", "01-11-2026")
+    assert "19-11-2026" in str(exc.value) and "01-11-2026" in str(exc.value)
 
 
 def test_fecha_invalida_avisa_en_pantalla_y_vacia_los_resultados(temp_db):
@@ -477,7 +477,7 @@ def test_fecha_invalida_avisa_en_pantalla_y_vacia_los_resultados(temp_db):
 
     view.in_desde.value = "19/11/2026"
     view.load_data()
-    assert "no es válida" in view.msg.value and "AAAA-MM-DD" in view.msg.value
+    assert "no es válida" in view.msg.value and "DD-MM-AAAA" in view.msg.value
     assert view.msg.color == THEMES["lila"]["danger"]
     # No queda el total anterior a la vista como si fuera de las fechas escritas.
     assert view.txt_total.value == "$0" and view.txt_count.value == "0"
@@ -485,7 +485,7 @@ def test_fecha_invalida_avisa_en_pantalla_y_vacia_los_resultados(temp_db):
     assert page.updates > 0
 
     # Corregir la fecha vuelve a mostrar los datos y quita el aviso.
-    view.in_desde.value = hoy
+    view.in_desde.value = rv._vis(rv.date.today())
     view.load_data()
     assert view.txt_total.value == "$3.000" and view.msg.value == ""
 
@@ -496,7 +496,7 @@ def test_exportar_con_fecha_invalida_muestra_aviso_y_no_abre_selector(temp_db):
     view.in_desde.value = "abc"
     asyncio.run(view._export_csv())
     dialogos = [c for c in page.overlay if isinstance(c, ft.AlertDialog)]
-    assert len(dialogos) == 1 and "AAAA-MM-DD" in dialogos[0].content.value
+    assert len(dialogos) == 1 and "DD-MM-AAAA" in dialogos[0].content.value
 
 
 # ---------- 11. M2: el DatePicker elige fecha y actualiza el rango ----------
@@ -505,15 +505,15 @@ def test_datepicker_elegir_fecha_actualiza_el_rango(temp_db):
     s1 = _cobrar(p1, 1, 1500)
     _set_created_at(s1, "2026-11-05 12:00:00")
     view = ReportesView(FakePage(), get_theme("lila"))
-    view.in_hasta.value = "2026-11-30"
+    view.in_hasta.value = "30-11-2026"
     view.dp_desde.value = rv.datetime(2026, 11, 5)
     view.dp_desde.on_change(None)
-    assert view.in_desde.value == "2026-11-05"
+    assert view.in_desde.value == "05-11-2026"
     assert view.txt_total.value == "$1.500" and view.txt_count.value == "1"
 
     view.dp_hasta.value = rv.datetime(2026, 11, 4)
     view.dp_hasta.on_change(None)
-    assert view.in_hasta.value == "2026-11-04"
+    assert view.in_hasta.value == "04-11-2026"
     assert "posterior" in view.msg.value  # 05 > 04: rango invertido avisa
 
 
@@ -522,7 +522,7 @@ def test_boton_calendario_abre_datepicker_con_show_dialog(temp_db):
     abiertos = []
     page.show_dialog = abiertos.append
     view = ReportesView(page, get_theme("lila"))
-    fila = view.controls[0]
+    fila = view.controls[1]  # la fila 0 son los rangos rapidos
     botones = [c for c in fila.controls if isinstance(c, ft.IconButton)]
     assert len(botones) == 2
     botones[0].on_click(None)

@@ -15,7 +15,7 @@ Reglas:
 """
 
 import csv
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import flet as ft
 
@@ -23,15 +23,21 @@ from core import config as core_config
 from flet_app.api_client import ApiError, SinConexion
 from flet_app.backend import LocalBackend
 from flet_app.lista_compras_pdf import build_lista_compras_pdf
-from core.utils_format import fmt_money as _fmt_money
+from core.utils_format import fmt_fecha, fmt_fecha_hora, fmt_money as _fmt_money
 
 
 def _iso(d):
     return d.strftime("%Y-%m-%d")
 
 
+def _vis(d):
+    """Fecha como la ve la cajera: DD-MM-AAAA."""
+    return d.strftime("%d-%m-%Y")
+
+
 def parse_range(desde_txt, hasta_txt):
-    """Valida el rango. Devuelve (desde, hasta) como 'YYYY-MM-DD' o lanza ValueError.
+    """Valida el rango escrito en DD-MM-AAAA. Devuelve (desde, hasta) en ISO 'YYYY-MM-DD'
+    (el contrato del backend) o lanza ValueError.
 
     Vacio = hoy. El mensaje de ValueError ya es para la cajera (sin texto
     tecnico de Python): se muestra tal cual en pantalla.
@@ -43,17 +49,17 @@ def parse_range(desde_txt, hasta_txt):
         if not raw:
             return hoy
         try:
-            return datetime.strptime(raw, "%Y-%m-%d").strftime("%Y-%m-%d")
+            return datetime.strptime(raw, "%d-%m-%Y").strftime("%Y-%m-%d")
         except ValueError:
             raise ValueError(
                 f"La fecha «{nombre}» no es válida: «{raw}». "
-                f"Escríbela como AAAA-MM-DD, por ejemplo {hoy}."
+                f"Escríbela como DD-MM-AAAA, por ejemplo {fmt_fecha(hoy)}."
             ) from None
 
     d1, d2 = one(desde_txt, "Desde"), one(hasta_txt, "Hasta")
     if d1 > d2:
         raise ValueError(
-            f"La fecha «Desde» ({d1}) es posterior a «Hasta» ({d2}). Revisa el rango."
+            f"La fecha «Desde» ({fmt_fecha(d1)}) es posterior a «Hasta» ({fmt_fecha(d2)}). Revisa el rango."
         )
     return d1, d2
 
@@ -68,13 +74,13 @@ class ReportesView(ft.Column):
         self.backend = backend or LocalBackend()
         self.picker = ft.FilePicker()
 
-        today = _iso(date.today())
+        today = _vis(date.today())
         self.in_desde = ft.TextField(
-            label="Desde (AAAA-MM-DD)", value=today, width=200, color=colors["text"],
+            label="Desde (DD-MM-AAAA)", value=today, width=200, color=colors["text"],
             on_submit=lambda e: self.load_data(),
         )
         self.in_hasta = ft.TextField(
-            label="Hasta (AAAA-MM-DD)", value=today, width=200, color=colors["text"],
+            label="Hasta (DD-MM-AAAA)", value=today, width=200, color=colors["text"],
             on_submit=lambda e: self.load_data(),
         )
         self.dp_desde = ft.DatePicker(
@@ -110,6 +116,9 @@ class ReportesView(ft.Column):
         )
 
         self.btn_ver = ft.FilledButton("Ver", on_click=lambda e: self.load_data())
+        self.btn_hoy = ft.OutlinedButton("Hoy", on_click=lambda e: self.set_rango("hoy"))
+        self.btn_7dias = ft.OutlinedButton("Últimos 7 días", on_click=lambda e: self.set_rango("7dias"))
+        self.btn_mes = ft.OutlinedButton("Este mes", on_click=lambda e: self.set_rango("mes"))
         self.btn_pdf = ft.TextButton("Exportar PDF...", on_click=self._export_pdf, style=ft.ButtonStyle(color=self.colors["primary"]))
         self.lista_compras_container = ft.Column(spacing=10, expand=True)
 
@@ -124,6 +133,7 @@ class ReportesView(ft.Column):
             spacing=14,
         )
         self.controls = [
+            ft.Row([self.btn_hoy, self.btn_7dias, self.btn_mes], spacing=10),
             ft.Row(
                 [
                     self.in_desde,
@@ -194,13 +204,22 @@ class ReportesView(ft.Column):
 
     def _on_dp_desde(self, e):
         if self.dp_desde.value:
-            self.in_desde.value = _iso(self.dp_desde.value)
+            self.in_desde.value = _vis(self.dp_desde.value)
             self.load_data()
 
     def _on_dp_hasta(self, e):
         if self.dp_hasta.value:
-            self.in_hasta.value = _iso(self.dp_hasta.value)
+            self.in_hasta.value = _vis(self.dp_hasta.value)
             self.load_data()
+
+    # ---------- Rangos rapidos ----------
+    def set_rango(self, cual):
+        """Fija Desde/Hasta (visibles) y recarga: "hoy", "7dias" (hoy-6 a hoy) o "mes"."""
+        hoy = date.today()
+        desde = {"hoy": hoy, "7dias": hoy - timedelta(days=6), "mes": hoy.replace(day=1)}[cual]
+        self.in_desde.value = _vis(desde)
+        self.in_hasta.value = _vis(hoy)
+        self.load_data()
 
     # ---------- Datos ----------
     def _rango(self):
@@ -244,7 +263,7 @@ class ReportesView(ft.Column):
         prof = s.get("profit", 0)
         margin_val = (prof / tot * 100) if tot > 0 else 0.0
         self.txt_margin.value = f"{margin_val:.1f}%" if tot > 0 else "0%"
-        self.msg.value = "" if sales else f"No hay ventas entre {d1} y {d2}."
+        self.msg.value = "" if sales else f"No hay ventas entre {fmt_fecha(d1)} y {fmt_fecha(d2)}."
         self.sales_table.rows = [self._build_sale_row(v) for v in sales]
         self.top_table.rows = [
             ft.DataRow(cells=[
@@ -328,7 +347,7 @@ class ReportesView(ft.Column):
                 w = csv.writer(f)
                 w.writerow(["Fecha/hora", "N° venta", "Total"])
                 for v in sales:
-                    w.writerow([v["created_at"], v["id"], v["total"]])
+                    w.writerow([fmt_fecha_hora(v["created_at"]), v["id"], v["total"]])
         except Exception as exc:
             self._show_message(f"No se pudo guardar el reporte: {exc}")
             return
@@ -353,7 +372,7 @@ class ReportesView(ft.Column):
     def _build_sale_row(self, v):
         is_annulled = v.get("status", "pagada") == "anulada"
         cells = [
-            ft.DataCell(ft.Text(v["created_at"], color=self.colors["danger"] if is_annulled else None)),
+            ft.DataCell(ft.Text(fmt_fecha_hora(v["created_at"]), color=self.colors["danger"] if is_annulled else None)),
             ft.DataCell(ft.Text(str(v["id"]), color=self.colors["danger"] if is_annulled else None)),
             ft.DataCell(ft.Text(_fmt_money(v["total"]), color=self.colors["danger"] if is_annulled else None)),
         ]

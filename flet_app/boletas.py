@@ -32,7 +32,7 @@ from urllib.parse import quote
 from core import config as core_config
 from core import db_manager
 from core import sales_service as ss
-from core.utils_format import fmt_money
+from core.utils_format import fmt_fecha_hora, fmt_money
 
 PAY_LABELS = {
     "efectivo": "Efectivo",
@@ -245,7 +245,7 @@ def receipt_blocks(data, cols=42):
     center(DOC_TITLE, "bold_center")
     center(DOC_DISCLAIMER)
     out.append(rule)
-    pair(f"N° {data['sale_id']}", data["created_at"])
+    pair(f"N° {data['sale_id']}", fmt_fecha_hora(data["created_at"]))
     out.append(rule)
     for it in data["items"]:
         for chunk in textwrap.wrap(it["name"], cols) or [""]:

@@ -110,8 +110,11 @@ INVENTARIO_HTML = """<!DOCTYPE html>
   }
 
   function fechaHora(iso){
-    try { return new Date(iso).toLocaleString("es-ES", { weekday:"short", day:"numeric", month:"short", year:"numeric", hour:"2-digit", minute:"2-digit" }); }
-    catch(e){ return iso; }
+    // dd-mm-aaaa HH:MM; si la fecha no se entiende, se muestra tal cual.
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    const dos = function(n){ return String(n).padStart(2, "0"); };
+    return dos(d.getDate()) + "-" + dos(d.getMonth() + 1) + "-" + d.getFullYear() + " " + dos(d.getHours()) + ":" + dos(d.getMinutes());
   }
 
   function horaAhora(){

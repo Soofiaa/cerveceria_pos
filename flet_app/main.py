@@ -30,6 +30,7 @@ import asyncio
 import os
 import sys
 import webbrowser
+from datetime import date
 
 import flet as ft
 
@@ -462,6 +463,16 @@ def main(page: ft.Page, restore=None):
     subtotal_lbl = ft.Text("$0", color=TEXT, font_family=MONO, weight=ft.FontWeight.W_600)
     items_lbl = ft.Text("0", color=TEXT, font_family=MONO, weight=ft.FontWeight.W_600)
     ticket_title = ft.Text("Ticket actual", size=15, weight=ft.FontWeight.BOLD, color=TEXT)
+    hoy_lbl = ft.Text("Hoy: …", size=13, color=MUTED)
+
+    def refresh_hoy():
+        """Total y N° de ventas de hoy (las anuladas ya no cuentan). Nunca bloquea la venta."""
+        try:
+            hoy = date.today().strftime("%Y-%m-%d")
+            s = backend.report_summary(hoy, hoy)
+            hoy_lbl.value = f"Hoy: {fmt_money(s['total'])} · {s['tickets']} ventas"
+        except (SinConexion, ApiError):
+            hoy_lbl.value = "Hoy: sin conexión"
 
     # ---------- Dialogos (page.overlay) ----------
     def any_dialog_open():
@@ -988,6 +999,7 @@ def main(page: ft.Page, restore=None):
         nonlocal current_ticket_id
         current_ticket_id = backend.create_ticket(new_ticket_name())
         stock_bar.visible = False
+        refresh_hoy()
         refresh_ui()
 
     # ---------- Boleta (comprobante interno): imprimir y enviar ----------
@@ -1373,6 +1385,7 @@ def main(page: ft.Page, restore=None):
                 ft.Row(
                     [
                         ticket_title,
+                        hoy_lbl,
                         ft.TextButton(
                             "Limpiar ticket",
                             on_click=lambda e: ask_clear_ticket(),
@@ -1574,6 +1587,7 @@ def main(page: ft.Page, restore=None):
             content_area.controls = [main_col, right_col]
             tickets_box.visible = True
             refresh_grid()
+            refresh_hoy()
             refresh_ui()
         page.update()
 
@@ -1670,6 +1684,7 @@ def main(page: ft.Page, restore=None):
         set_offline(str(exc))
     search_input.value = restore.get("search", "")
     refresh_grid()
+    refresh_hoy()
     refresh_ui()
     if not backend.is_remote:
         # Productos y Reportes leen la base local directo: en una caja cliente
