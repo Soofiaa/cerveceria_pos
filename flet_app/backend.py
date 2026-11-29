@@ -54,6 +54,9 @@ class LocalBackend:
     def cobrar(self, ticket_id, method, expected_total=None):
         return ss.cobrar_ticket(ticket_id, pay_method=method, expected_total=expected_total)
 
+    def annul_sale(self, sale_id):
+        return ss.annul_sale(sale_id)
+
     def receipt(self, sale_id, received=None):
         return bol.build_receipt(sale_id, received=received)
 

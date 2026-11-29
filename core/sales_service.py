@@ -141,6 +141,73 @@ def cobrar_ticket(
         return sale_id, stock_warnings
 
 
+def annul_sale(sale_id: int) -> Dict[str, Any]:
+    """
+    Anula una venta:
+    - Pasa status a 'anulada' y asigna annulled_at local.
+    - Devuelve el stock de cada producto (excepto 'Producto común').
+    - Lanza ValueError si no existe o ya está anulada.
+    """
+    with get_conn() as con:
+        cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+
+        cur.execute("SELECT id, status FROM sales WHERE id=?", (sale_id,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("La venta no existe.")
+        _, status = row
+        if status == 'anulada':
+            raise ValueError("La venta ya está anulada.")
+
+        annulled_at = now_local_str()
+        cur.execute("""
+            UPDATE sales
+               SET status='anulada',
+                   annulled_at=?
+             WHERE id=?
+        """, (annulled_at, sale_id))
+
+        # ID de producto común
+        cur.execute("SELECT id FROM products WHERE name='Producto común' LIMIT 1")
+        common_row = cur.fetchone()
+        common_product_id = common_row[0] if common_row else None
+
+        # Ítems para devolver stock
+        cur.execute("""
+            SELECT product_id, qty
+            FROM sale_items
+            WHERE sale_id=?
+        """, (sale_id,))
+        items = cur.fetchall()
+
+        for product_id, qty in items:
+            if product_id != common_product_id:
+                cur.execute("""
+                    UPDATE products
+                       SET stock = stock + ?
+                     WHERE id=?
+                """, (int(qty), product_id))
+
+        con.commit()
+
+        # Devolver dict actualizado de la venta
+        cur.execute("""
+            SELECT id, created_at, subtotal, total, pay_method, status, annulled_at
+            FROM sales WHERE id=?
+        """, (sale_id,))
+        r = cur.fetchone()
+        return {
+            "id": r[0],
+            "created_at": r[1],
+            "subtotal": r[2],
+            "total": r[3],
+            "pay_method": r[4],
+            "status": r[5],
+            "annulled_at": r[6],
+        }
+
+
 # --------- Consultas de ventas (útil para vistas rápidas o utilidades) ---------
 
 def ventas_del_dia(fecha_iso: Optional[str] = None) -> List[Dict[str, Any]]:

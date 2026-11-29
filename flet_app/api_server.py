@@ -330,6 +330,17 @@ def create_app():
             return _err(str(exc), 409)
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
 
+    @app.post("/api/sales/<int:sale_id>/annul")
+    def annul_sale(sale_id):
+        try:
+            sale = ss.annul_sale(sale_id)
+        except ValueError as exc:
+            msg = str(exc)
+            if "no existe" in msg:
+                return _err(msg, 404)
+            return _err(msg, 409)
+        return jsonify(sale), 200
+
     @app.get("/api/sales/<int:sale_id>/receipt")
     def receipt(sale_id):
         """Datos del comprobante: los arma el servidor, la caja imprime."""

@@ -303,6 +303,15 @@ def migrate_sale_items_add_gain_frozen_if_missing():
         con.commit()
 
 
+def migrate_sales_add_annulled_at_if_missing():
+    """Añade annulled_at a sales si no existe (anulación de venta)."""
+    with get_conn() as con:
+        if _column_exists(con, "sales", "annulled_at"):
+            return
+        con.execute("ALTER TABLE sales ADD COLUMN annulled_at TEXT;")
+        con.commit()
+
+
 def migrate_sale_items_add_display_name_if_missing():
     """Añade display_name a sale_items si no existe (nombre propio del producto común)."""
     with get_conn() as con:
@@ -406,6 +415,7 @@ def bootstrap():
     migrate_sale_items_add_display_name_if_missing()
     migrate_sale_items_add_gain_per_unit_if_missing()
     migrate_sale_items_add_gain_frozen_if_missing()
+    migrate_sales_add_annulled_at_if_missing()
     migrate_products_add_stock_columns_if_missing()
     migrate_products_add_is_active_if_missing()
     migrate_products_add_category_id_if_missing()
