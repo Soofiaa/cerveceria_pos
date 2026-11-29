@@ -97,6 +97,7 @@ class ReportesView(ft.Column):
                 ft.DataColumn(ft.Text("Fecha / hora")),
                 ft.DataColumn(ft.Text("N° venta")),
                 ft.DataColumn(ft.Text("Total"), numeric=True),
+                ft.DataColumn(ft.Text("Acción")),
             ],
         )
         self.top_table = ft.DataTable(
@@ -244,14 +245,7 @@ class ReportesView(ft.Column):
         margin_val = (prof / tot * 100) if tot > 0 else 0.0
         self.txt_margin.value = f"{margin_val:.1f}%" if tot > 0 else "0%"
         self.msg.value = "" if sales else f"No hay ventas entre {d1} y {d2}."
-        self.sales_table.rows = [
-            ft.DataRow(cells=[
-                ft.DataCell(ft.Text(v["created_at"])),
-                ft.DataCell(ft.Text(str(v["id"]))),
-                ft.DataCell(ft.Text(_fmt_money(v["total"]))),
-            ])
-            for v in sales
-        ]
+        self.sales_table.rows = [self._build_sale_row(v) for v in sales]
         self.top_table.rows = [
             ft.DataRow(cells=[
                 ft.DataCell(ft.Text(p["name"])),
@@ -356,6 +350,71 @@ class ReportesView(ft.Column):
             return
         self._save_pdf_to(path)
 
+    def _build_sale_row(self, v):
+        is_annulled = v.get("status", "pagada") == "anulada"
+        cells = [
+            ft.DataCell(ft.Text(v["created_at"], color=self.colors["danger"] if is_annulled else None)),
+            ft.DataCell(ft.Text(str(v["id"]), color=self.colors["danger"] if is_annulled else None)),
+            ft.DataCell(ft.Text(_fmt_money(v["total"]), color=self.colors["danger"] if is_annulled else None)),
+        ]
+        if is_annulled:
+            cells.append(ft.DataCell(ft.Text("Anulada", color=self.colors["danger"], weight=ft.FontWeight.BOLD)))
+        else:
+            cells.append(ft.DataCell(ft.FilledButton("Anular", style=ft.ButtonStyle(bgcolor=self.colors["danger"], color=ft.Colors.WHITE),
+                                                   on_click=lambda e, id=v["id"], tot=v["total"]: self._confirm_annul(id, tot))))
+        return ft.DataRow(cells=cells)
+
+    def _confirm_annul(self, sale_id, total):
+        dlg = ft.AlertDialog(
+            title=ft.Text(f"Anular venta #{sale_id}", color=self.colors["text"]),
+            content=ft.Text(
+                f"¿Anular la venta #{sale_id} por {_fmt_money(total)}? "
+                "El stock de sus productos vuelve al inventario y la venta deja de contar en los reportes. "
+                "Esta acción no se puede deshacer.",
+                color=self.colors["text"],
+            ),
+            bgcolor=self.colors["surface"],
+        )
+
+        def close(e):
+            dlg.open = False
+            self._page.update()
+
+        def confirm(e):
+            dlg.open = False
+            self._page.update()
+            self._do_annul(sale_id)
+
+        dlg.actions = [
+            ft.TextButton("Cancelar", on_click=close, style=ft.ButtonStyle(color=self.colors["secondary"])),
+            ft.FilledButton("Anular", on_click=confirm, style=ft.ButtonStyle(bgcolor=self.colors["danger"], color=ft.Colors.WHITE)),
+        ]
+
+        async def on_dismiss(e):
+            if dlg in self._page.overlay:
+                self._page.overlay.remove(dlg)
+            self._page.update()
+
+        dlg.on_dismiss = on_dismiss
+        self._page.overlay.append(dlg)
+        dlg.open = True
+        self._page.update()
+
+    def _do_annul(self, sale_id):
+        try:
+            if hasattr(self.backend, "annul_sale"):
+                self.backend.annul_sale(sale_id)
+            else:
+                from core import sales_service as ss
+                ss.annul_sale(sale_id)
+        except (SinConexion, ApiError) as exc:
+            msg = str(exc) if isinstance(exc, ApiError) else "Sin conexión con la Caja 1: no se pudo anular la venta."
+            self._show_message(msg)
+            return
+        except ValueError as exc:
+            self._show_message(str(exc))
+            return
+        self.load_data()
     def _save_pdf_to(self, path):
         try:
             items = self.backend.shopping_list()

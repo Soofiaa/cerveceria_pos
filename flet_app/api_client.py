@@ -167,6 +167,9 @@ class ApiClient:
         body = self._request("POST", f"/api/tickets/{int(ticket_id)}/charge", json=payload)
         return body["sale_id"], body["warnings"]
 
+    def annul_sale(self, sale_id):
+        return self._request("POST", f"/api/sales/{int(sale_id)}/annul")
+
     def receipt(self, sale_id):
         """Datos del comprobante tal como los arma el servidor (se imprime en esta caja)."""
         return self._request("GET", f"/api/sales/{int(sale_id)}/receipt")

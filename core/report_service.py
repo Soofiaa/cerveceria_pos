@@ -12,13 +12,14 @@ def list_sales(date_from, date_to) -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT id, created_at, IFNULL(total,0)
+            SELECT id, created_at, IFNULL(total,0), status, annulled_at
             FROM sales
             WHERE date(created_at) BETWEEN ? AND ?
             ORDER BY datetime(created_at) DESC, id DESC   -- más nuevas primero
         """, (d1, d2))
         return [
-            {"id": r[0], "created_at": r[1], "total": int(r[2] or 0)}
+            {"id": r[0], "created_at": r[1], "total": int(r[2] or 0),
+             "status": r[3], "annulled_at": r[4]}
             for r in cur.fetchall()
         ]
 
@@ -43,6 +44,7 @@ def summary(date_from, date_to) -> Dict[str, Any]:
             JOIN sale_items si ON si.sale_id = s.id
             JOIN products p ON p.id = si.product_id
             WHERE date(s.created_at) BETWEEN ? AND ?
+              AND s.status <> 'anulada'
         """, (d1, d2))
 
         total_revenue = 0
@@ -75,6 +77,7 @@ def summary(date_from, date_to) -> Dict[str, Any]:
             JOIN sale_items si ON si.sale_id = s.id
             JOIN products p ON p.id = si.product_id
             WHERE date(s.created_at) BETWEEN ? AND ?
+              AND s.status <> 'anulada'
         """, (d1, d2))
         tickets = cur.fetchone()[0] or 0
 
@@ -103,6 +106,7 @@ def top_products(date_from, date_to, limit:int=10) -> List[Dict[str, Any]]:
             JOIN sales    s ON s.id = si.sale_id
             JOIN products p ON p.id = si.product_id
             WHERE date(s.created_at) BETWEEN ? AND ?
+              AND s.status <> 'anulada'
             GROUP BY shown_name
             ORDER BY revenue DESC
             LIMIT ?
@@ -126,6 +130,7 @@ def daily_totals(date_from, date_to) -> List[Dict[str, Any]]:
             SELECT date(created_at) AS d, IFNULL(SUM(total),0) AS t
             FROM sales
             WHERE date(created_at) BETWEEN ? AND ?
+              AND status <> 'anulada'
             GROUP BY date(created_at)
             ORDER BY d ASC
         """, (d1, d2))
@@ -142,6 +147,7 @@ def hourly_totals(day) -> List[Dict[str, Any]]:
             SELECT strftime('%H', created_at) AS hh, IFNULL(SUM(total),0)
             FROM sales
             WHERE date(created_at)=?
+              AND status <> 'anulada'
             GROUP BY hh
             ORDER BY hh
         """, (d,))
@@ -159,6 +165,7 @@ def monthly_totals(date_from, date_to) -> List[Dict[str, Any]]:
             SELECT strftime('%Y-%m', created_at) AS ym, IFNULL(SUM(total),0)
             FROM sales
             WHERE date(created_at) BETWEEN ? AND ?
+              AND status <> 'anulada'
             GROUP BY ym
             ORDER BY ym ASC
         """, (d1, d2))
