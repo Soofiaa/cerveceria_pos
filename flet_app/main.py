@@ -1014,6 +1014,79 @@ def main(page: ft.Page, restore=None):
             **kwargs,
         )
 
+    # ---------- Producto comun ----------
+    def open_common_dialog():
+        def entero(txt):
+            """'1.500', '$1500' -> 1500; vacio -> None; texto no numerico -> -1 (invalido)."""
+            raw = (txt or "").strip().replace("$", "").replace(".", "").replace(" ", "")
+            if not raw:
+                return None
+            return int(raw) if raw.isdigit() else -1
+
+        nombre = _field("Nombre (opcional)", autofocus=True)
+        cantidad = _field("Cantidad", "1", width=120)
+        precio = _field("Precio", width=160)
+        costo = _field("Costo (opcional)", width=160)
+        error = ft.Text("", color=ERROR, size=13, visible=False)
+        ayuda = ft.Text(
+            "Si no sabes el costo, déjalo vacío: la venta cuenta igual y la ganancia de este ítem queda en $0.",
+            color=MUTED,
+            size=12.5,
+        )
+        dlg = ft.AlertDialog(
+            title=ft.Text("Producto común", color=TEXT),
+            content=ft.Column(
+                [nombre, ft.Row([cantidad, precio, costo], spacing=10), ayuda, error],
+                tight=True,
+                width=520,
+            ),
+            bgcolor=WHITE,
+        )
+
+        def fail(msg):
+            error.value = msg
+            error.visible = True
+            page.update()
+
+        def accept(e=None):
+            qty, price, cost = entero(cantidad.value), entero(precio.value), entero(costo.value)
+            if qty is None or qty < 1:
+                return fail("La cantidad debe ser un número entero mayor que 0.")
+            if price is None or price < 1:
+                return fail("El precio debe ser un número entero mayor que 0.")
+            if cost == -1:
+                return fail("El costo, si lo escribes, debe ser un número entero de 0 o más.")
+            gain = price - cost if cost is not None else 0
+            try:
+                ensure_ticket()
+                backend.add_common_item(current_ticket_id, nombre.value, qty, price, gain)
+            except SinConexion:
+                close_dialog(dlg)
+                set_offline()
+                page.update()
+                return
+            except ApiError as exc:
+                if exc.status == 401:
+                    close_dialog(dlg)
+                    set_offline(str(exc))
+                    page.update()
+                    return
+                return fail(str(exc))
+            except ValueError as exc:
+                return fail(str(exc))
+            close_dialog(dlg)
+            refresh_ui()
+
+        for tf in (nombre, cantidad, precio, costo):
+            tf.on_submit = accept
+        dlg.actions = [
+            ft.FilledButton(
+                "Agregar", on_click=accept, style=_state_style(PRIMARY, PRIMARY_TEXT, radius=10)
+            ),
+            ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg), style=ft.ButtonStyle(color=PRIMARY)),
+        ]
+        open_dialog(dlg)
+
     def receipt_for(sale_id, received):
         return backend.receipt(sale_id, received)
 
@@ -1386,6 +1459,12 @@ def main(page: ft.Page, restore=None):
                     [
                         ticket_title,
                         hoy_lbl,
+                        ft.TextButton(
+                            "Producto común",
+                            icon=ft.Icons.EDIT_NOTE,
+                            on_click=lambda e: open_common_dialog(),
+                            style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
+                        ),
                         ft.TextButton(
                             "Limpiar ticket",
                             on_click=lambda e: ask_clear_ticket(),

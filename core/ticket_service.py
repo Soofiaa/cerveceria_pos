@@ -239,11 +239,15 @@ def add_common_item(
 
     with get_conn() as con:
         cur = con.cursor()
-        cur.execute("""
-            INSERT INTO open_ticket_items
-                (ticket_id, product_id, qty, unit_price, display_name, gain_per_unit)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (ticket_id, common_product_id, qty, unit_price, display_name, gain_per_unit))
+        try:
+            cur.execute("""
+                INSERT INTO open_ticket_items
+                    (ticket_id, product_id, qty, unit_price, display_name, gain_per_unit)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (ticket_id, common_product_id, qty, unit_price, display_name, gain_per_unit))
+        except sqlite3.IntegrityError:
+            # La FK falla si el ticket no existe (se cobró o borró antes del INSERT).
+            raise ValueError("Ticket no existe.")
         line_id = cur.lastrowid
 
         _recalc_ticket_totals(con, ticket_id)

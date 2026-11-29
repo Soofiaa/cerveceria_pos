@@ -43,6 +43,7 @@ class LocalBackend:
     list_items = staticmethod(ts.list_items)
     get_item = staticmethod(ts.get_item)
     add_item = staticmethod(ts.add_item)
+    add_common_item = staticmethod(ts.add_common_item)
     update_item_qty = staticmethod(ts.update_item_qty)
     adjust_item_qty = staticmethod(ts.adjust_item_qty)
     remove_item = staticmethod(ts.remove_item)

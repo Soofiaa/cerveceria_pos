@@ -133,6 +133,18 @@ class ApiClient:
         """Misma firma que core.ticket_service.add_item. unit_price se ignora: manda el servidor."""
         return self.add_product(ticket_id, product_id, qty)["items"][-1]["id"]
 
+    def add_common_item(self, ticket_id, name, qty, unit_price, gain_per_unit=0):
+        """Misma firma que core.ticket_service.add_common_item. Devuelve el id de la linea."""
+        body = {"name": name, "qty": int(qty), "unit_price": int(unit_price), "gain_per_unit": int(gain_per_unit)}
+        try:
+            return self._request("POST", f"/api/tickets/{int(ticket_id)}/common-item", json=body)["id"]
+        except ApiError as exc:
+            if exc.status in (404, 409):  # como el core: el ticket ya no existe
+                raise ValueError("Ticket no existe.") from exc
+            if exc.status == 400:
+                raise ValueError(str(exc)) from exc
+            raise
+
     def adjust_item_qty(self, item_id, delta):
         try:
             return self._request("POST", f"/api/items/{int(item_id)}/adjust", json={"delta": int(delta)})["new_qty"]
