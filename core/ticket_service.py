@@ -27,16 +27,54 @@ def _recalc_ticket_totals(con, ticket_id: int) -> Tuple[int, int]:
     return subtotal, total
 
 # -------- Tickets (cabecera) --------
-def create_ticket(name: Optional[str] = None) -> int:
+def _insert_ticket(cur, name, table_name):
+    ts_now = now_local_str()
+    cur.execute("""
+        INSERT INTO open_tickets (name, created_at, updated_at, pay_method, pending_total, table_name)
+        VALUES (?, ?, ?, NULL, 0, ?)
+    """, (table_name or name, ts_now, ts_now, table_name))
+    return cur.lastrowid
+
+
+def create_ticket(name: Optional[str] = None, table_name: Optional[str] = None) -> int:
+    """Con table_name el nombre visible es el de la mesa. Para no duplicar una mesa usa ticket_for_table."""
     with get_conn() as con:
         cur = con.cursor()
-        ts_now = now_local_str()
-        cur.execute("""
-            INSERT INTO open_tickets (name, created_at, updated_at, pay_method, pending_total)
-            VALUES (?, ?, ?, NULL, 0)
-        """, (name, ts_now, ts_now))
+        tid = _insert_ticket(cur, name, table_name)
         con.commit()
-        return cur.lastrowid
+        return tid
+
+
+def ticket_for_table(table_name: str) -> int:
+    """Id del ticket abierto de la mesa; si no hay, lo crea. Nunca dos para la misma mesa."""
+    with get_conn() as con:
+        cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute("SELECT id FROM open_tickets WHERE table_name=? ORDER BY id LIMIT 1", (table_name,))
+        row = cur.fetchone()
+        tid = row[0] if row else _insert_ticket(cur, None, table_name)
+        con.commit()
+        return tid
+
+
+def tables_state() -> List[Dict[str, Any]]:
+    """Estado de cada mesa configurada y de "Mostrador" (siempre al final):
+    {name, ticket_id | None, total, created_at | None}."""
+    from core import config as core_config
+
+    names = core_config.get_tables(core_config.load_config()) + [core_config.MOSTRADOR]
+    with get_conn() as con:
+        rows = con.execute(
+            "SELECT table_name, id, pending_total, created_at FROM open_tickets "
+            "WHERE table_name IS NOT NULL ORDER BY id DESC"
+        ).fetchall()
+    by_table = {r[0]: r for r in rows}  # ORDER BY id DESC: gana el ticket mas antiguo si hubiera dos
+    out = []
+    for n in names:
+        r = by_table.get(n)
+        out.append({"name": n, "ticket_id": r[1] if r else None,
+                    "total": int(r[2] or 0) if r else 0, "created_at": r[3] if r else None})
+    return out
 
 def rename_ticket(ticket_id: int, name: Optional[str]) -> None:
     with get_conn() as con:
@@ -69,7 +107,7 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT id, name, created_at, updated_at, pay_method, pending_total
+            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name
               FROM open_tickets
              WHERE id=?
         """, (ticket_id,))
@@ -83,13 +121,14 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
             "updated_at": r[3],
             "pay_method": r[4],
             "pending_total": r[5],
+            "table_name": r[6],
         }
 
 def list_open_tickets() -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT id, name, created_at, updated_at, pay_method, pending_total
+            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name
               FROM open_tickets
           ORDER BY updated_at DESC, id DESC
         """)
@@ -101,6 +140,7 @@ def list_open_tickets() -> List[Dict[str, Any]]:
             "updated_at": r[3],
             "pay_method": r[4],
             "pending_total": r[5],
+            "table_name": r[6],
         } for r in rows]
 
 # -------- Ítems de ticket --------

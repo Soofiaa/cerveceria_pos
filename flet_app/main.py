@@ -30,7 +30,7 @@ import asyncio
 import os
 import sys
 import webbrowser
-from datetime import date
+from datetime import date, datetime
 
 import flet as ft
 
@@ -38,7 +38,7 @@ import flet as ft
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import config as core_config  # noqa: E402
-from core.utils_format import fmt_money  # noqa: E402
+from core.utils_format import fmt_fecha, fmt_money  # noqa: E402
 from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, SinConexion  # noqa: E402
 from flet_app.backend import LocalBackend, make_backend  # noqa: E402
@@ -609,8 +609,80 @@ def main(page: ft.Page, restore=None):
 
         return handler
 
+    # ---------- Modo mesas ----------
+    def tables_mode_on():
+        """Modo mesas segun la Caja 1 (en una caja cliente, de /api/config); apagado por defecto."""
+        try:
+            cfg_now = backend.config() if backend.is_remote else core_config.load_config()
+        except (SinConexion, ApiError):
+            return False
+        return bool(cfg_now.get("tables_enabled"))
+
+    def hace_cuanto(created_at):
+        """'hace N min' (o 'hace N h'); si es de otro dia, la fecha dd-mm-aaaa."""
+        try:
+            d = datetime.strptime(str(created_at)[:19], "%Y-%m-%d %H:%M:%S")
+        except (TypeError, ValueError):
+            return ""
+        if d.date() != date.today():
+            return fmt_fecha(created_at)
+        mins = max(0, int((datetime.now() - d).total_seconds() // 60))
+        return f"hace {mins} min" if mins < 60 else f"hace {mins // 60} h"
+
+    def make_table_handler(name):
+        async def handler(e):
+            open_table(name)
+            await focus_search()
+
+        return handler
+
+    @guarded
+    def open_table(name):
+        """Deja la mesa como ticket activo (el servidor lo crea si estaba libre)."""
+        nonlocal current_ticket_id
+        current_ticket_id = backend.ticket_for_table(name)
+        stock_bar.visible = False
+        refresh_ui()
+
+    def refresh_tables_grid():
+        state = backend.tables_state()
+        cards = []
+        for m in state:
+            ocupada = m["ticket_id"] is not None
+            is_current = ocupada and m["ticket_id"] == current_ticket_id
+            lineas = [ft.Text(m["name"], size=18, weight=ft.FontWeight.BOLD, color=TEXT)]
+            if ocupada:
+                lineas.append(ft.Text(fmt_money(m["total"]), color=PRIMARY, font_family=MONO,
+                                      weight=ft.FontWeight.W_700, size=14))
+                lineas.append(ft.Text(hace_cuanto(m["created_at"]), color=MUTED, size=12))
+            else:
+                lineas.append(ft.Text("Libre", color=MUTED, size=12))
+            cards.append(
+                ft.Container(
+                    content=ft.Column(lineas, spacing=2, tight=True),
+                    bgcolor=SURFACE2 if ocupada else WHITE,
+                    border=ft.Border.all(2 if is_current else 1, PRIMARY if (ocupada or is_current) else BORDER),
+                    border_radius=12,
+                    padding=ft.Padding.symmetric(horizontal=12, vertical=10),
+                    on_click=make_table_handler(m["name"]),
+                    ink=True,
+                )
+            )
+        ticket_list.controls = [ft.GridView(cards, runs_count=1, max_extent=190, child_aspect_ratio=1.9,
+                                            spacing=8, run_spacing=8, expand=True)]
+
     def refresh_ticket_list():
         ticket_list.controls = []
+        if tables_mode_on():
+            try:
+                refresh_tables_grid()
+            except (SinConexion, ApiError) as exc:
+                if isinstance(exc, ApiError) and exc.status != 401:
+                    raise
+                set_offline(str(exc) if isinstance(exc, ApiError) else None)
+            new_ticket_btn.visible = False
+            return
+        new_ticket_btn.visible = True
         try:
             open_tickets_now = backend.list_open_tickets()
         except (SinConexion, ApiError) as exc:
@@ -668,6 +740,10 @@ def main(page: ft.Page, restore=None):
         nonlocal current_ticket_id
         if current_ticket_id is not None and backend.get_ticket(current_ticket_id) is not None:
             return current_ticket_id
+        # Modo mesas: sin mesa elegida se trabaja en "Mostrador" (la mesa fija).
+        if tables_mode_on():
+            current_ticket_id = backend.ticket_for_table(core_config.MOSTRADOR)
+            return current_ticket_id
         # En modo cliente nunca se adopta un ticket abierto del servidor:
         # si no hay ticket en memoria, se crea uno nuevo.
         if backend.is_remote:
@@ -694,11 +770,15 @@ def main(page: ft.Page, restore=None):
         def do_delete():
             nonlocal current_ticket_id
             backend.delete_ticket(current_ticket_id)
-            remaining = backend.list_open_tickets()
-            if remaining:
-                current_ticket_id = remaining[0]["id"]
+            if tables_mode_on():
+                # La mesa vuelve a libre; se trabaja en Mostrador hasta tocar otra.
+                current_ticket_id = backend.ticket_for_table(core_config.MOSTRADOR)
             else:
-                current_ticket_id = backend.create_ticket(new_ticket_name())
+                remaining = backend.list_open_tickets()
+                if remaining:
+                    current_ticket_id = remaining[0]["id"]
+                else:
+                    current_ticket_id = backend.create_ticket(new_ticket_name())
             stock_bar.visible = False
             refresh_ui()
 
@@ -997,7 +1077,11 @@ def main(page: ft.Page, restore=None):
     def after_charge():
         """Tras cobrar: siempre crea un ticket nuevo, nunca reutiliza uno vacio."""
         nonlocal current_ticket_id
-        current_ticket_id = backend.create_ticket(new_ticket_name())
+        if tables_mode_on():
+            # La mesa cobrada ya quedo libre; se vuelve a Mostrador (sin ticket suelto fuera de la grilla).
+            current_ticket_id = backend.ticket_for_table(core_config.MOSTRADOR)
+        else:
+            current_ticket_id = backend.create_ticket(new_ticket_name())
         stock_bar.visible = False
         refresh_hoy()
         refresh_ui()
@@ -1406,6 +1490,17 @@ def main(page: ft.Page, restore=None):
     # izquierda y el total en su propia tarjeta a la derecha.
 
     # Columna izquierda: tickets abiertos (solo se ve en el POS).
+    tickets_caption = _caps("Tickets abiertos")
+    new_ticket_btn = ft.FilledButton(
+        content=ft.Row(
+            [ft.Icon(ft.Icons.ADD, size=18), ft.Text("Nuevo ticket", weight=ft.FontWeight.BOLD)],
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=6,
+        ),
+        on_click=new_ticket,
+        style=_state_style(PRIMARY, PRIMARY_TEXT, radius=10),
+        height=44,
+    )
     tickets_box = ft.Container(
         width=220,
         bgcolor=WHITE,
@@ -1413,18 +1508,9 @@ def main(page: ft.Page, restore=None):
         padding=ft.Padding.only(left=12, right=12, top=16, bottom=12),
         content=ft.Column(
             [
-                _caps("Tickets abiertos"),
+                tickets_caption,
                 ticket_list,
-                ft.FilledButton(
-                    content=ft.Row(
-                        [ft.Icon(ft.Icons.ADD, size=18), ft.Text("Nuevo ticket", weight=ft.FontWeight.BOLD)],
-                        alignment=ft.MainAxisAlignment.CENTER,
-                        spacing=6,
-                    ),
-                    on_click=new_ticket,
-                    style=_state_style(PRIMARY, PRIMARY_TEXT, radius=10),
-                    height=44,
-                ),
+                new_ticket_btn,
                 ft.TextButton(
                     "Eliminar ticket",
                     icon=ft.Icons.DELETE_OUTLINE,

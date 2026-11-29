@@ -14,8 +14,33 @@ DEFAULT_CONFIG = {
     "address": "",
     "phone": "",
     "logo_path": "",
-    "theme": "neutro"
+    "theme": "neutro",
+    # Modo mesas (restaurantes): apagado por defecto; "Mostrador" es fijo y no se lista.
+    "tables_enabled": False,
+    "tables": [f"Mesa {i}" for i in range(1, 7)],
 }
+
+MOSTRADOR = "Mostrador"
+
+
+def clean_table_names(names):
+    """Lista limpia de mesas: recorta espacios, ignora vacias y repetidas (conserva el orden)
+    y no admite "Mostrador" (siempre existe)."""
+    out = []
+    for n in names or []:
+        n = str(n).strip()
+        if n and n != MOSTRADOR and n not in out:
+            out.append(n)
+    return out
+
+
+def get_tables(cfg):
+    """Mesas configuradas (limpias). Una clave ausente o rota vuelve a las de fabrica."""
+    tables = cfg.get("tables")
+    if not isinstance(tables, list):
+        tables = DEFAULT_CONFIG["tables"]
+    return clean_table_names(tables)
+
 
 def load_config(config_path=None):
     if config_path is None:

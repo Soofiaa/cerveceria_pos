@@ -321,6 +321,16 @@ def migrate_sale_items_add_display_name_if_missing():
         con.commit()
 
 
+def migrate_tables_columns_if_missing():
+    """Modo mesas: table_name en open_tickets y en sales (nullable)."""
+    with get_conn() as con:
+        if not _column_exists(con, "open_tickets", "table_name"):
+            con.execute("ALTER TABLE open_tickets ADD COLUMN table_name TEXT;")
+        if not _column_exists(con, "sales", "table_name"):
+            con.execute("ALTER TABLE sales ADD COLUMN table_name TEXT;")
+        con.commit()
+
+
 def migrate_products_add_stock_columns_if_missing():
     """Añade 'stock' y 'min_stock' a products si no existen."""
     with get_conn() as con:
@@ -416,6 +426,7 @@ def bootstrap():
     migrate_sale_items_add_gain_per_unit_if_missing()
     migrate_sale_items_add_gain_frozen_if_missing()
     migrate_sales_add_annulled_at_if_missing()
+    migrate_tables_columns_if_missing()
     migrate_products_add_stock_columns_if_missing()
     migrate_products_add_is_active_if_missing()
     migrate_products_add_category_id_if_missing()

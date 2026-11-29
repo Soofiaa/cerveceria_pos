@@ -157,6 +157,8 @@ def create_app():
             "address": str(cfg.get("address") or ""),
             "phone": str(cfg.get("phone") or ""),
             "ticket_prefix": cfg.get("ticket_prefix") if cfg.get("ticket_prefix") in ("Ticket", "Mesa") else "Ticket",
+            "tables_enabled": bool(cfg.get("tables_enabled")),
+            "tables": core_config.get_tables(cfg),
         })
 
     # ---------- Productos ----------
@@ -203,11 +205,22 @@ def create_app():
 
     @app.post("/api/tickets")
     def tickets_create():
-        name = _json_body().get("name")
+        body = _json_body()
+        name, table_name = body.get("name"), body.get("table_name")
         if name is not None and not isinstance(name, str):
             return _err("name debe ser texto.", 400)
-        tid = ts.create_ticket(name)
+        if table_name is not None and (not isinstance(table_name, str) or not table_name.strip()):
+            return _err("table_name debe ser texto.", 400)
+        if table_name is not None:
+            # Misma mesa: se devuelve su ticket abierto en vez de crear otro.
+            tid = ts.ticket_for_table(table_name.strip())
+        else:
+            tid = ts.create_ticket(name)
         return jsonify(ts.get_ticket(tid)), 201
+
+    @app.get("/api/tables")
+    def tables_list():
+        return jsonify(ts.tables_state())
 
     @app.get("/api/tickets/<int:ticket_id>")
     def ticket_get(ticket_id):
