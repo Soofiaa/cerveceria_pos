@@ -61,13 +61,13 @@ def cobrar_ticket(
 
         # Obtener ticket
         cur.execute("""
-            SELECT id, COALESCE(pay_method,''), COALESCE(pending_total,0)
+            SELECT id, COALESCE(pay_method,''), COALESCE(pending_total,0), table_name
             FROM open_tickets WHERE id=?
         """, (ticket_id,))
         t = cur.fetchone()
         if not t:
             raise ValueError("Ticket no existe.")
-        _, ticket_pay_method, ticket_pending_total = t
+        _, ticket_pay_method, ticket_pending_total, table_name = t
 
         # Ítems del ticket
         cur.execute("""
@@ -99,9 +99,9 @@ def cobrar_ticket(
         # Insertar venta
         created_at = now_local_str()
         cur.execute("""
-            INSERT INTO sales (subtotal, total, pay_method, status, created_at)
-            VALUES (?, ?, ?, 'pagada', ?)
-        """, (subtotal, total, final_pay_method, created_at))
+            INSERT INTO sales (subtotal, total, pay_method, status, created_at, table_name)
+            VALUES (?, ?, ?, 'pagada', ?, ?)
+        """, (subtotal, total, final_pay_method, created_at, table_name))
         sale_id = cur.lastrowid
 
         # Producto común

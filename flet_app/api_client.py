@@ -93,8 +93,18 @@ class ApiClient:
                 return None
             raise
 
-    def create_ticket(self, name=None):
-        return self._request("POST", "/api/tickets", json={"name": name})["id"]
+    def create_ticket(self, name=None, table_name=None):
+        body = {"name": name}
+        if table_name is not None:
+            body["table_name"] = table_name
+        return self._request("POST", "/api/tickets", json=body)["id"]
+
+    def ticket_for_table(self, table_name):
+        """Id del ticket abierto de la mesa (el servidor lo crea si no hay)."""
+        return self.create_ticket(table_name=table_name)
+
+    def tables_state(self):
+        return self._request("GET", "/api/tables")
 
     def delete_ticket(self, ticket_id):
         try:

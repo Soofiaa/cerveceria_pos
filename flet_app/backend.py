@@ -38,6 +38,8 @@ class LocalBackend:
     list_open_tickets = staticmethod(ts.list_open_tickets)
     get_ticket = staticmethod(ts.get_ticket)
     create_ticket = staticmethod(ts.create_ticket)
+    ticket_for_table = staticmethod(ts.ticket_for_table)
+    tables_state = staticmethod(ts.tables_state)
     delete_ticket = staticmethod(ts.delete_ticket)
     set_pay_method = staticmethod(ts.set_pay_method)
     list_items = staticmethod(ts.list_items)

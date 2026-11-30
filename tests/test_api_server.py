@@ -81,7 +81,8 @@ def test_config_devuelve_datos_del_negocio_para_el_comprobante(client, tmp_path)
     core_config.save_config(cfg)
     body = client.get("/api/config").get_json()
     assert body == {"business_name": "Cervecería Ñandú", "rut": "76.1-7", "address": "Calle 1",
-                    "phone": "56912345678", "ticket_prefix": "Mesa"}
+                    "phone": "56912345678", "ticket_prefix": "Mesa",
+                    "tables_enabled": False, "tables": [f"Mesa {i}" for i in range(1, 7)]}
 
 
 def test_ruta_inexistente_y_metodo_no_permitido_son_json(client):

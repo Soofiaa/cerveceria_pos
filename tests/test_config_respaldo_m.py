@@ -46,7 +46,7 @@ def test_save_config_atomic_write_and_load_roundtrip(tmp_path, monkeypatch):
     assert len(tmp_files) == 0, f"Quedaron archivos temporales: {tmp_files}"
 
     loaded = config.load_config()
-    assert loaded == custom
+    assert loaded == {**config.DEFAULT_CONFIG, **custom}  # las claves no guardadas salen por defecto
 
 
 def test_load_config_corrupt_json_renames_and_returns_defaults(tmp_path, monkeypatch):

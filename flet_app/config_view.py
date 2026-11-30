@@ -115,6 +115,24 @@ class ConfigView(ft.Column):
             on_select=self._on_prefix_select,
         )
 
+        # Mesas (modo restaurante). En una caja adicional se configuran en la Caja 1.
+        self.sw_tables = ft.Switch(label="Modo mesas", value=bool(cfg.get("tables_enabled")),
+                                   disabled=self.is_remote)
+        self.in_tables = ft.TextField(
+            label="Mesas (una por línea)", value="\n".join(core_config.get_tables(cfg)),
+            multiline=True, min_lines=3, max_lines=8, width=400, color=colors["text"],
+        )
+        self.tables_note = ft.Text(
+            "Las mesas se configuran en la Caja 1." if self.is_remote else
+            "«Mostrador» siempre existe: no hace falta escribirlo.",
+            size=12, color=colors["secondary"],
+        )
+        self.tables_box = ft.Column(
+            [_caps("Mesas", colors), self.tables_note]
+            + ([] if self.is_remote else [self.sw_tables, self.in_tables]),
+            tight=True,
+        )
+
         theme = cfg.get("theme", "lila")
         self.theme_active = theme if theme in THEMES else "lila"
         self.theme_row = ft.Row(wrap=True, spacing=8)
@@ -269,6 +287,8 @@ class ConfigView(ft.Column):
             self.dd_prefix,
             ft.Text("Los tickets nuevos se llaman «Ticket N» o «Mesa N» con el número libre más bajo.",
                     size=12, color=colors["secondary"]),
+            ft.Divider(),
+            self.tables_box,
             ft.Divider(),
             _caps("Tema visual", colors),
             self.theme_row,
@@ -479,6 +499,8 @@ class ConfigView(ft.Column):
                 "address": (self.in_address.value or "").strip(),
                 "phone": (self.in_phone.value or "").strip(),
                 "logo_path": (self.in_logo.value or "").strip(),
+                "tables_enabled": bool(self.sw_tables.value),
+                "tables": core_config.clean_table_names((self.in_tables.value or "").splitlines()),
             })
         cfg.update(cfg_data)
         core_config.save_config(cfg)
@@ -511,13 +533,14 @@ class ConfigView(ft.Column):
     # ---------- Estado al reconstruir la interfaz por cambio de tema ----------
     _FIELDS = ("in_name", "in_rut", "in_address", "in_phone", "in_logo", "in_host", "in_port",
                "in_caja_name", "in_caja_number", "in_server_url", "in_api_token",
-               "in_smtp_host", "in_smtp_port", "in_smtp_user", "in_smtp_pass")
+               "in_smtp_host", "in_smtp_port", "in_smtp_user", "in_smtp_pass", "in_tables")
     _DROPS = ("dd_prefix", "dd_mode", "dd_printer", "dd_paper", "dd_smtp_sec", "dd_caja_mode")
 
     def snapshot(self):
         """Lo escrito (aun sin guardar), para no perderlo al cambiar de tema."""
         data = {n: getattr(self, n).value for n in self._FIELDS + self._DROPS}
         data["chk_email"] = self.chk_email.value
+        data["sw_tables"] = self.sw_tables.value
         return data
 
     def restore(self, data):
@@ -527,6 +550,7 @@ class ConfigView(ft.Column):
             if n in data:
                 getattr(self, n).value = data[n]
         self.chk_email.value = data.get("chk_email", self.chk_email.value)
+        self.sw_tables.value = data.get("sw_tables", self.sw_tables.value)
         self._sync_printer_visibility()
         self._sync_caja_visibility()
         self._armar_inv_url()
@@ -540,7 +564,7 @@ class ConfigView(ft.Column):
         for tf in (self.in_name, self.in_rut, self.in_address, self.in_phone, self.in_logo,
                    self.in_host, self.in_port, self.in_smtp_host, self.in_smtp_port,
                    self.in_smtp_user, self.in_smtp_pass, self.in_caja_name, self.in_caja_number,
-                   self.in_server_url, self.in_api_token, self.txt_token):
+                   self.in_server_url, self.in_api_token, self.txt_token, self.in_tables):
             tf.color = colors["text"]
         self.no_printers.color = colors["danger"]
         self.btn_guardar.style = ft.ButtonStyle(bgcolor=colors["primary"], color=colors["primary_text"])
