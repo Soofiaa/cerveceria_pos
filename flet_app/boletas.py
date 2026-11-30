@@ -31,6 +31,7 @@ from urllib.parse import quote
 
 from core import config as core_config
 from core import db_manager
+from core import dte_service as dte
 from core import sales_service as ss
 from core.utils_format import fmt_fecha_hora, fmt_money
 
@@ -44,6 +45,7 @@ PAY_LABELS = {
 DOC_TITLE = "COMPROBANTE DE VENTA"
 DOC_DISCLAIMER = "Documento no válido como boleta tributaria"
 THANKS = "¡Gracias por su compra!"
+DTE_SIMULADO = "DOCUMENTO SIMULADO — SIN VALOR TRIBUTARIO"
 
 # Columnas de texto por ancho de papel (fuente monoespaciada estandar).
 COLS_BY_PAPER = {58: 32, 80: 42}
@@ -201,6 +203,8 @@ def build_receipt(sale_id, received=None, cfg=None):
         "received": None,
         "change": None,
     }
+    doc = dte.documento_de_venta(sale["id"])
+    data["dte_estado"] = doc["estado"] if doc else None
     if method == "efectivo" and received is not None and int(received) >= total:
         data["received"] = int(received)
         data["change"] = int(received) - total
@@ -259,6 +263,8 @@ def receipt_blocks(data, cols=42):
         pair("Vuelto", fmt_money(data["change"]))
     out.append(rule)
     center(THANKS)
+    if data.get("dte_estado") == "simulada":
+        center(DTE_SIMULADO)
     return out
 
 

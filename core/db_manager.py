@@ -101,6 +101,24 @@ CREATE TABLE IF NOT EXISTS open_ticket_items (
   FOREIGN KEY(product_id) REFERENCES products(id)
 );
 
+-- Boletas electronicas (Fase S, preparacion interna sin proveedor).
+-- solo se registran documentos simulados: folio None hasta que haya proveedor real.
+CREATE TABLE IF NOT EXISTS dte_documentos (
+  id INTEGER PRIMARY KEY,
+  sale_id INTEGER NOT NULL UNIQUE,
+  tipo_dte INTEGER NOT NULL DEFAULT 39,
+  folio INTEGER,
+  estado TEXT NOT NULL DEFAULT 'pendiente',
+  proveedor TEXT,
+  referencia TEXT,
+  neto INTEGER,
+  iva INTEGER,
+  total INTEGER,
+  error TEXT,
+  created_at TEXT,
+  updated_at TEXT
+);
+
 -- Nota: el esquema histórico tenía 'datetime'. Lo conservamos para compatibilidad,
 -- y añadimos 'created_at' vía migración.
 CREATE TABLE IF NOT EXISTS sales (

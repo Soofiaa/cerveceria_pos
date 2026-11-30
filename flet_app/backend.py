@@ -11,6 +11,7 @@ etc. Las diferencias estan en cobrar() y receipt(), que cubren las dos formas.
 """
 
 from core import db_manager
+from core import dte_service as dte
 from core import product_service as ps
 from core import report_service as rs
 from core import sales_service as ss
@@ -55,10 +56,14 @@ class LocalBackend:
     report_top_products = staticmethod(rs.top_products)
 
     def cobrar(self, ticket_id, method, expected_total=None):
-        return ss.cobrar_ticket(ticket_id, pay_method=method, expected_total=expected_total)
+        sale_id, warnings = ss.cobrar_ticket(ticket_id, pay_method=method, expected_total=expected_total)
+        dte.tras_cobro(sale_id)
+        return sale_id, warnings
 
     def annul_sale(self, sale_id):
-        return ss.annul_sale(sale_id)
+        sale = ss.annul_sale(sale_id)
+        dte.tras_anulacion(sale_id)
+        return sale
 
     def receipt(self, sale_id, received=None):
         return bol.build_receipt(sale_id, received=received)

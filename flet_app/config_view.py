@@ -133,6 +133,29 @@ class ConfigView(ft.Column):
             tight=True,
         )
 
+        # Boleta electronica (Fase S). En una caja adicional se configura en la Caja 1.
+        self.sw_dte = ft.Switch(label="Emitir boleta electrónica", value=bool(cfg.get("dte_enabled")),
+                                on_change=self._sync_dte_warning)
+        self.dte_warning = ft.Text(
+            "Faltan los datos del negocio: completa el nombre y el RUT del local en esta misma pantalla.",
+            size=12, color=colors.get("warning", colors["danger"]),
+        )
+        self.dte_box = ft.Column(
+            [_caps("Boleta electrónica", colors)]
+            + ([ft.Text("La boleta electrónica se configura en la Caja 1.", size=12, color=colors["secondary"])]
+               if self.is_remote else [
+                   self.sw_dte,
+                   ft.Text("Proveedor: por definir.", size=12, color=colors["secondary"]),
+                   ft.Text("Por ahora la emisión es solo una simulación interna, sin valor tributario: "
+                           "ningún documento sale de la aplicación ni llega al SII. Sirve para dejar el "
+                           "sistema preparado para conectar un proveedor más adelante.",
+                           size=12, color=colors["secondary"]),
+                   self.dte_warning,
+               ]),
+            tight=True,
+        )
+        self._sync_dte_warning()
+
         theme = cfg.get("theme", "lila")
         self.theme_active = theme if theme in THEMES else "lila"
         self.theme_row = ft.Row(wrap=True, spacing=8)
@@ -290,6 +313,8 @@ class ConfigView(ft.Column):
             ft.Divider(),
             self.tables_box,
             ft.Divider(),
+            self.dte_box,
+            ft.Divider(),
             _caps("Tema visual", colors),
             self.theme_row,
             ft.Divider(),
@@ -444,6 +469,12 @@ class ConfigView(ft.Column):
         self.email_box.visible = bool(self.chk_email.value)
         self._page.update()
 
+    def _sync_dte_warning(self, e=None):
+        # Aviso, no bloqueo: la simulacion funciona igual sin RUT.
+        self.dte_warning.visible = bool(self.sw_dte.value) and not (self.in_rut.value or "").strip()
+        if e is not None:
+            self._page.update()
+
     def _on_prefix_select(self, e):
         pass  # se guarda al pulsar Guardar
 
@@ -500,6 +531,7 @@ class ConfigView(ft.Column):
                 "phone": (self.in_phone.value or "").strip(),
                 "logo_path": (self.in_logo.value or "").strip(),
                 "tables_enabled": bool(self.sw_tables.value),
+                "dte_enabled": bool(self.sw_dte.value),
                 "tables": core_config.clean_table_names((self.in_tables.value or "").splitlines()),
             })
         cfg.update(cfg_data)
@@ -541,6 +573,7 @@ class ConfigView(ft.Column):
         data = {n: getattr(self, n).value for n in self._FIELDS + self._DROPS}
         data["chk_email"] = self.chk_email.value
         data["sw_tables"] = self.sw_tables.value
+        data["sw_dte"] = self.sw_dte.value
         return data
 
     def restore(self, data):
@@ -551,6 +584,8 @@ class ConfigView(ft.Column):
                 getattr(self, n).value = data[n]
         self.chk_email.value = data.get("chk_email", self.chk_email.value)
         self.sw_tables.value = data.get("sw_tables", self.sw_tables.value)
+        self.sw_dte.value = data.get("sw_dte", self.sw_dte.value)
+        self._sync_dte_warning()
         self._sync_printer_visibility()
         self._sync_caja_visibility()
         self._armar_inv_url()
