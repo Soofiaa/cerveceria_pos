@@ -12,14 +12,16 @@ def list_sales(date_from, date_to) -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT id, created_at, IFNULL(total,0), status, annulled_at
-            FROM sales
-            WHERE date(created_at) BETWEEN ? AND ?
-            ORDER BY datetime(created_at) DESC, id DESC   -- más nuevas primero
+            SELECT s.id, s.created_at, IFNULL(s.total,0), s.status, s.annulled_at,
+                   d.estado AS dte_estado
+            FROM sales s
+            LEFT JOIN dte_documentos d ON d.sale_id = s.id
+            WHERE date(s.created_at) BETWEEN ? AND ?
+            ORDER BY datetime(s.created_at) DESC, s.id DESC   -- más nuevas primero
         """, (d1, d2))
         return [
             {"id": r[0], "created_at": r[1], "total": int(r[2] or 0),
-             "status": r[3], "annulled_at": r[4]}
+             "status": r[3], "annulled_at": r[4], "dte_estado": r[5]}
             for r in cur.fetchall()
         ]
 

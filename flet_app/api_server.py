@@ -22,6 +22,7 @@ from werkzeug.serving import run_simple
 
 from core import config as core_config
 from core import db_manager
+from core import dte_service as dte
 from core import product_service as ps
 from core import report_service as rs
 from core import sales_service as ss
@@ -363,6 +364,7 @@ def create_app():
             sale_id, warnings = ss.cobrar_ticket(ticket_id, pay_method=method, expected_total=expected_total)
         except ValueError as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
+        dte.tras_cobro(sale_id)  # emite la Caja 1, nunca la caja cliente
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
 
     @app.post("/api/sales/<int:sale_id>/annul")
@@ -374,6 +376,7 @@ def create_app():
             if "no existe" in msg:
                 return _err(msg, 404)
             return _err(msg, 409)
+        dte.tras_anulacion(sale_id)
         return jsonify(sale), 200
 
     @app.get("/api/sales/<int:sale_id>/receipt")

@@ -104,6 +104,7 @@ class ReportesView(ft.Column):
                 ft.DataColumn(ft.Text("N° venta")),
                 ft.DataColumn(ft.Text("Total"), numeric=True),
                 ft.DataColumn(ft.Text("Acción")),
+                ft.DataColumn(ft.Text("Boleta")),
             ],
         )
         self.top_table = ft.DataTable(
@@ -369,6 +370,15 @@ class ReportesView(ft.Column):
             return
         self._save_pdf_to(path)
 
+    @staticmethod
+    def _dte_label(estado):
+        return {
+            "simulada": "Simulada",
+            "pendiente": "Pendiente",
+            "error": "Error",
+            "anulada": "Anulada",
+        }.get(estado, "—")
+
     def _build_sale_row(self, v):
         is_annulled = v.get("status", "pagada") == "anulada"
         cells = [
@@ -381,6 +391,7 @@ class ReportesView(ft.Column):
         else:
             cells.append(ft.DataCell(ft.FilledButton("Anular", style=ft.ButtonStyle(bgcolor=self.colors["danger"], color=ft.Colors.WHITE),
                                                    on_click=lambda e, id=v["id"], tot=v["total"]: self._confirm_annul(id, tot))))
+        cells.append(ft.DataCell(ft.Text(self._dte_label(v.get("dte_estado")))))
         return ft.DataRow(cells=cells)
 
     def _confirm_annul(self, sale_id, total):
