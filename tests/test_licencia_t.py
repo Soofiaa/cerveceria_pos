@@ -99,6 +99,29 @@ def test_estados_por_fecha(vence, estado, dias):
     assert r == {"estado": estado, "dias_restantes": dias}
 
 
+# Formato exacto del emisor: ISO con microsegundos y +00:00. Mediodía UTC cae en
+# el mismo día local en cualquier zona entre UTC-11 y UTC+11.
+@pytest.mark.parametrize("vence, estado, dias", [
+    ("2026-12-15T12:00:00.123456+00:00", "vigente", 8),
+    ("2026-12-08T12:00:00.123456+00:00", "por_vencer", 1),
+    ("2026-11-26T12:00:00.123456+00:00", "vencida", -11),
+])
+def test_estados_formato_emisor(vence, estado, dias):
+    assert licencia.estado_licencia(_payload(vence_en=vence), HOY) == {"estado": estado, "dias_restantes": dias}
+
+
+def test_describir_formato_emisor_muestra_fecha():
+    lineas, aviso = licencia.describir(_ok(_payload(vence_en="2026-12-08T12:00:00.123456+00:00")), HOY)
+    assert "Vence el 08-12-2026 (quedan 1 días)." in lineas
+    assert lineas[-1] == "Estado: Por vencer" and aviso == "La licencia vence en 1 días."
+
+
+def test_formato_emisor_se_pasa_a_fecha_local():
+    from datetime import datetime
+    txt = "2026-12-08T23:30:00.123456+00:00"
+    assert licencia._parse_fecha_dia(txt) == datetime.fromisoformat(txt).astimezone().date()
+
+
 def test_mensual_sin_vencimiento_cuenta_como_vencida():
     assert licencia.estado_licencia(_payload(vence_en=None), HOY)["estado"] == "vencida"
 

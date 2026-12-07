@@ -40,16 +40,15 @@ def _json_canonico(payload):
 
 
 def _parse_fecha_dia(valor):
-    """'AAAA-MM-DD' (o con hora) -> date. None si no se entiende."""
+    """ISO 'AAAA-MM-DD' (o con hora, microsegundos y offset) -> date local. None si no se entiende."""
     if not valor:
         return None
-    txt = str(valor).strip().replace("T", " ")
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(txt, fmt).date()
-        except ValueError:
-            continue
-    return None
+    try:
+        dt = datetime.fromisoformat(str(valor).strip())
+    except ValueError:
+        return None
+    # Con offset (el emisor manda +00:00) se pasa a la hora local antes de tomar el día.
+    return (dt.astimezone() if dt.tzinfo else dt).date()
 
 
 def _cargar_clave_publica(clave_publica_pem):
