@@ -17,6 +17,8 @@ dependencies = [
     "requests==2.34.2",
     # E2: codigo QR del enlace de inventario para el telefono.
     "qrcode==7.4.2",
+    # Fase T: verificacion Ed25519 de la licencia firmada.
+    "cryptography==46.0.3",
 ]
 
 [tool.flet]

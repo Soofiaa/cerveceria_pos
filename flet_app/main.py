@@ -38,6 +38,7 @@ import flet as ft
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import config as core_config  # noqa: E402
+from core import licencia as core_licencia  # noqa: E402
 from core.utils_format import fmt_fecha, fmt_money  # noqa: E402
 from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, SinConexion  # noqa: E402
@@ -1708,6 +1709,7 @@ def main(page: ft.Page, restore=None):
             "hasta": reportes_view.in_hasta.value,
             "cfg_fields": config_view.snapshot(),
             "backend": backend,
+            "licencia": licencia_state["r"],
         }
         # Los dialogos abiertos se pierden (pertenecen a la interfaz vieja).
         page.overlay.clear()
@@ -1721,9 +1723,29 @@ def main(page: ft.Page, restore=None):
         brand_initial.value = (new_name[:1] or "M").upper()
         page.update()
 
+    # Licencia (Fase T): se lee y verifica al partir; nada se bloquea, solo se avisa.
+    licencia_state = {"r": restore.get("licencia") or core_licencia.leer_licencia_archivo()}
+    lic_text = ft.Text("", color=WARN_TEXT, size=12.5, weight=ft.FontWeight.W_600)
+    lic_badge = ft.Container(
+        content=ft.Row([ft.Icon(ft.Icons.INFO_OUTLINE, color=WARN_TEXT, size=16), lic_text], spacing=6, tight=True),
+        bgcolor=WARN_BG, border_radius=8, padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+        tooltip="Ver la licencia en Configuración", visible=False,
+    )
+
+    def paint_licencia_badge():
+        _lineas, aviso = core_licencia.describir(licencia_state["r"])
+        lic_text.value = aviso or ""
+        lic_badge.visible = bool(aviso)
+
+    def on_licencia_change(resultado):
+        licencia_state["r"] = resultado
+        paint_licencia_badge()
+        page.update()
+
     # Vistas de la barra: se muestran dentro del area central (un Column).
     reportes_view = ReportesView(page, _colors(), backend=backend)
-    config_view = ConfigView(page, _colors(), on_theme_change=change_theme, on_saved=on_config_saved, backend=backend)
+    config_view = ConfigView(page, _colors(), on_theme_change=change_theme, on_saved=on_config_saved, backend=backend,
+                             licencia=licencia_state["r"], on_licencia_change=on_licencia_change)
     reportes_card = _card(
         ft.Column([ft.Text("Reportes", size=22, weight=ft.FontWeight.BOLD, color=TEXT), reportes_view],
                   spacing=6, expand=True),
@@ -1779,6 +1801,8 @@ def main(page: ft.Page, restore=None):
     nav_prod_btn.on_click = show_productos
     nav_rep_btn.on_click = show_reportes
     nav_cfg_btn.on_click = show_config
+    lic_badge.on_click = show_config
+    paint_licencia_badge()
     paint_tabs("pos")
 
     brand_initial = ft.Text(
@@ -1815,6 +1839,7 @@ def main(page: ft.Page, restore=None):
                 nav_rep_btn,
                 nav_cfg_btn,
                 ft.Container(expand=True),
+                lic_badge,
                 conn_badge,
             ],
             spacing=6,
