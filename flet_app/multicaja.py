@@ -85,7 +85,7 @@ def ensure_api_token():
         return token
     token = secrets.token_urlsafe(16)
     cfg["api_token"] = token
-    core_config.save_config(cfg)
+    core_config.save_config(cfg, interno=True)  # arranque: nunca bloquea en solo lectura
     return token
 
 
@@ -101,7 +101,8 @@ def ensure_inventory_key(regenerate=False):
         return key
     key = secrets.token_urlsafe(16)
     cfg["inventory_key"] = key
-    core_config.save_config(cfg)
+    # Generarla al arrancar es interno; regenerarla es un cambio de la persona.
+    core_config.save_config(cfg, interno=not regenerate)
     return key
 
 

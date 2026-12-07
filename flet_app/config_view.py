@@ -308,13 +308,6 @@ class ConfigView(ft.Column):
         )
         self._show_licencia(licencia if licencia is not None else core_licencia.leer_licencia_archivo())
 
-        # Si el reloj esta atrasado, avisar y marcar como solo lectura.
-        atrasado, hoy = core_licencia.verificar_reloj()
-        if atrasado:
-            self._licencia_msg(core_licencia.MENSAJE_RELOJ_ATRASADO, ok=False)
-            if self._on_licencia_change:
-                self._on_licencia_change({"valida": False, "existe": True, "motivo": "Reloj atrasado", "payload": None}, modo=core_licencia.SOLO_LECTURA)
-
         self.msg = ft.Text("", color=colors["secondary"])
         self.btn_guardar = ft.FilledButton("Guardar", on_click=self._ask_save)
 
@@ -398,7 +391,10 @@ class ConfigView(ft.Column):
         # El tema se guarda al elegirlo (el brief: se aplica y se guarda).
         cfg = dict(core_config.load_config())  # copia: load_config puede devolver DEFAULT_CONFIG
         cfg["theme"] = name
-        core_config.save_config(cfg)
+        try:
+            core_config.save_config(cfg)
+        except core_licencia.SoloLecturaError:
+            pass  # solo lectura: el tema se ve ahora pero no se guarda
         self._page.update()
         self._on_theme_change(name)
 
@@ -462,7 +458,13 @@ class ConfigView(ft.Column):
         self._open_message(dlg)
 
     def _regenerar_inv_key(self):
-        key = multicaja.ensure_inventory_key(regenerate=True)
+        try:
+            key = multicaja.ensure_inventory_key(regenerate=True)
+        except core_licencia.SoloLecturaError as exc:
+            self.msg.value = exc.mensaje
+            self.msg.color = self.colors["danger"]
+            self._page.update()
+            return
         self._inventory_key_completo = str(key or "")
         self.txt_inv_key.value = self._mascarar_token(self._inventory_key_completo)
         self._armar_inv_url()
@@ -512,8 +514,8 @@ class ConfigView(ft.Column):
         self._show_licencia(r)
         self._licencia_msg("Licencia cargada y guardada.", ok=True)
         if self._on_licencia_change:
-            # Al cargar licencia valida, la app vuelve a operar normal.
-            self._on_licencia_change(r, modo="normal")
+            # main() decide si la licencia nueva desbloquea (Fase U).
+            self._on_licencia_change(r)
 
     def _licencia_msg(self, texto, ok):
         self.lic_msg.value = texto
@@ -561,9 +563,8 @@ class ConfigView(ft.Column):
         self._open_message(dlg)
 
     def _save(self):
-        from core import licencia as lic_mod
-        if lic_mod.solo_lectura():
-            self.msg.value = lic_mod.MENSAJE_SOLO_LECTURA
+        if core_licencia.solo_lectura():
+            self.msg.value = core_licencia.get_aviso() or core_licencia.MENSAJE_SOLO_LECTURA
             self.msg.color = self.colors["danger"]
             self._page.update()
             return

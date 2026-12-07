@@ -170,9 +170,9 @@ def test_nav_switches_views(temp_db):
     page = FakePage()
     pos_main.main(page)
     # Layout: barra superior con pestanas; debajo, tickets a la izquierda y
-    # el area central (POS o Productos).
+    # el area central (POS o Productos); al final la franja de licencia.
     root = page.controls[0]
-    top_bar, body = root.controls
+    top_bar, body = root.controls[0], root.controls[1]
     tickets_box = body.controls[0]
     content_area = body.controls[1].content
     _brand, _gap, pos_btn, prod_btn = top_bar.content.controls[:4]

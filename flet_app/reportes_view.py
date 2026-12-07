@@ -20,6 +20,7 @@ from datetime import date, datetime, timedelta
 import flet as ft
 
 from core import config as core_config
+from core import licencia
 from flet_app.api_client import ApiError, SinConexion
 from flet_app.backend import LocalBackend
 from flet_app.lista_compras_pdf import build_lista_compras_pdf
@@ -72,6 +73,7 @@ class ReportesView(ft.Column):
         self._page = page
         self.colors = colors
         self.backend = backend or LocalBackend()
+        self.read_only = False  # Fase U: lo fija main() segun la licencia
         self.picker = ft.FilePicker()
 
         today = _vis(date.today())
@@ -168,6 +170,15 @@ class ReportesView(ft.Column):
             ft.Column([self.lista_compras_container], scroll=ft.ScrollMode.AUTO, expand=True),
         ]
         self.apply_colors(colors)
+
+    # ---------- Solo lectura (Fase U) ----------
+    def set_read_only(self, value):
+        """Deshabilita Anular. Ver, filtrar y exportar siguen disponibles."""
+        self.read_only = bool(value)
+        for row in self.sales_table.rows or []:
+            btn = row.cells[3].content
+            if isinstance(btn, ft.FilledButton):
+                btn.disabled = self.read_only
 
     # ---------- Colores (se repintan al cambiar de tema) ----------
     def apply_colors(self, colors):
@@ -390,13 +401,14 @@ class ReportesView(ft.Column):
             cells.append(ft.DataCell(ft.Text("Anulada", color=self.colors["danger"], weight=ft.FontWeight.BOLD)))
         else:
             cells.append(ft.DataCell(ft.FilledButton("Anular", style=ft.ButtonStyle(bgcolor=self.colors["danger"], color=ft.Colors.WHITE),
+                                                   disabled=self.read_only,
                                                    on_click=lambda e, id=v["id"], tot=v["total"]: self._confirm_annul(id, tot))))
         cells.append(ft.DataCell(ft.Text(self._dte_label(v.get("dte_estado")))))
         return ft.DataRow(cells=cells)
 
     def _confirm_annul(self, sale_id, total):
         if licencia.solo_lectura():
-            self._show_message(licencia.MENSAJE_SOLO_LECTURA)
+            self._show_message(licencia.get_aviso() or licencia.MENSAJE_SOLO_LECTURA)
             return
         dlg = ft.AlertDialog(
             title=ft.Text(f"Anular venta #{sale_id}", color=self.colors["text"]),
@@ -443,6 +455,9 @@ class ReportesView(ft.Column):
         except (SinConexion, ApiError) as exc:
             msg = str(exc) if isinstance(exc, ApiError) else "Sin conexión con la Caja 1: no se pudo anular la venta."
             self._show_message(msg)
+            return
+        except licencia.SoloLecturaError as exc:
+            self._show_message(exc.mensaje)
             return
         except ValueError as exc:
             self._show_message(str(exc))
