@@ -395,6 +395,9 @@ class ReportesView(ft.Column):
         return ft.DataRow(cells=cells)
 
     def _confirm_annul(self, sale_id, total):
+        if licencia.solo_lectura():
+            self._show_message(licencia.MENSAJE_SOLO_LECTURA)
+            return
         dlg = ft.AlertDialog(
             title=ft.Text(f"Anular venta #{sale_id}", color=self.colors["text"]),
             content=ft.Text(

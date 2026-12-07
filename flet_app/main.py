@@ -360,6 +360,24 @@ def main(page: ft.Page, restore=None):
         if os.path.exists(icon_path):
             page.window.icon = icon_path
     backend.start()
+    # Licencia (Fase U): el modo se decide UNA vez al abrir y queda fijo; si la
+    # licencia vence con la app abierta, el bloqueo rige en el proximo arranque.
+    # Al reconstruir por cambio de tema se conserva. En una caja cliente manda
+    # la Caja 1 (su /api/config trae el modo). Va antes de levantar la API: la
+    # Caja 1 comparte este modo con sus cajas cliente.
+    licencia_state = {"r": restore.get("licencia") or core_licencia.leer_licencia_archivo()}
+    if backend.is_remote:
+        lic_mode = {"modo": "normal", "aviso": None}
+        try:
+            server_cfg = backend.config()
+            lic_mode = {"modo": server_cfg.get("licencia_modo") or "normal",
+                        "aviso": server_cfg.get("licencia_aviso")}
+        except (SinConexion, ApiError):
+            pass  # sin conexion no se vende igual; el aviso llega al reconectar
+    elif restore:
+        lic_mode = {"modo": core_licencia.get_modo(), "aviso": core_licencia.get_aviso()}
+    else:
+        lic_mode = core_licencia.decidir_modo_al_abrir(licencia_state["r"])
     start_api_server_if_needed()
 
     current_view = {"name": "pos"}
@@ -546,9 +564,33 @@ def main(page: ft.Page, restore=None):
         ]
         open_dialog(dlg)
 
+    # ---------- Licencia: solo lectura (Fase U) ----------
+    def read_only():
+        return lic_mode["modo"] == core_licencia.SOLO_LECTURA
+
+    def read_only_message(exc=None):
+        """Mensaje claro de solo lectura (nunca el error crudo)."""
+        if isinstance(exc, core_licencia.SoloLecturaError):
+            return exc.mensaje
+        if isinstance(exc, ApiError) and str(exc):
+            return str(exc)  # el 403 de la Caja 1 ya trae el mensaje claro
+        return lic_mode.get("aviso") or core_licencia.MENSAJE_SOLO_LECTURA
+
+    def blocked():
+        """True (y avisa) si la app esta en solo lectura: el boton no escribe."""
+        if read_only():
+            show_message(read_only_message())
+            return True
+        return False
+
+    def _is_read_only_error(exc):
+        return isinstance(exc, core_licencia.SoloLecturaError) or (
+            isinstance(exc, ApiError) and exc.status == 403)
+
     def guarded(fn):
         """Handler de la UI que tolera la caida de la Caja 1: marca "sin conexion"
-        y sigue, en vez de dejar escapar la excepcion de red (sync o async)."""
+        y sigue, en vez de dejar escapar la excepcion de red (sync o async).
+        Una escritura rechazada por solo lectura se muestra como mensaje claro."""
         if asyncio.iscoroutinefunction(fn):
             async def awrapper(*a, **k):
                 try:
@@ -556,7 +598,10 @@ def main(page: ft.Page, restore=None):
                 except SinConexion:
                     set_offline()
                     page.update()
-                except ApiError as exc:
+                except (ApiError, core_licencia.SoloLecturaError) as exc:
+                    if _is_read_only_error(exc):
+                        show_message(read_only_message(exc))
+                        return
                     if exc.status != 401:
                         raise
                     set_offline(str(exc))
@@ -569,7 +614,10 @@ def main(page: ft.Page, restore=None):
             except SinConexion:
                 set_offline()
                 page.update()
-            except ApiError as exc:
+            except (ApiError, core_licencia.SoloLecturaError) as exc:
+                if _is_read_only_error(exc):
+                    show_message(read_only_message(exc))
+                    return
                 if exc.status != 401:
                     raise
                 set_offline(str(exc))
@@ -738,9 +786,21 @@ def main(page: ft.Page, restore=None):
         refresh_ui()
 
     def ensure_ticket():
+        """Ticket activo. En solo lectura no se crea ninguno: puede quedar None
+        (sin ticket la tabla sale vacia y Cobrar deshabilitado)."""
         nonlocal current_ticket_id
         if current_ticket_id is not None and backend.get_ticket(current_ticket_id) is not None:
             return current_ticket_id
+        try:
+            return _find_or_create_ticket()
+        except (core_licencia.SoloLecturaError, ApiError) as exc:
+            if not _is_read_only_error(exc):
+                raise
+            current_ticket_id = None
+            return None
+
+    def _find_or_create_ticket():
+        nonlocal current_ticket_id
         # Modo mesas: sin mesa elegida se trabaja en "Mostrador" (la mesa fija).
         if tables_mode_on():
             current_ticket_id = backend.ticket_for_table(core_config.MOSTRADOR)
@@ -760,12 +820,16 @@ def main(page: ft.Page, restore=None):
     @guarded
     async def new_ticket(e):
         nonlocal current_ticket_id
+        if blocked():
+            return
         current_ticket_id = backend.create_ticket(new_ticket_name())
         stock_bar.visible = False
         refresh_ui()
         await focus_search()
 
     def ask_delete_ticket():
+        if blocked():
+            return
         ensure_ticket()
 
         def do_delete():
@@ -787,7 +851,10 @@ def main(page: ft.Page, restore=None):
 
     # ---------- Tabla y total ----------
     def make_qty_handler(item_id, delta):
+        @guarded
         async def handler(e):
+            if blocked():
+                return
             item = backend.get_item(item_id)
             if item is None:
                 return
@@ -803,7 +870,7 @@ def main(page: ft.Page, restore=None):
     def refresh_ui():
         try:
             ensure_ticket()
-            items = backend.list_items(current_ticket_id)
+            items = backend.list_items(current_ticket_id) if current_ticket_id is not None else []
         except SinConexion:
             set_offline()
             page.update()
@@ -883,13 +950,15 @@ def main(page: ft.Page, restore=None):
         total_lbl.value = fmt_money(total)
         subtotal_lbl.value = fmt_money(total)
         items_lbl.value = str(sum(int(i["qty"]) for i in items))
-        current = backend.get_ticket(current_ticket_id)
+        current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
         ticket_title.value = f'Ticket actual · {(current or {}).get("name") or ""}'.rstrip(" ·")
-        cobrar_btn.disabled = not items or not conn["online"]
+        cobrar_btn.disabled = not items or not conn["online"] or read_only()
         refresh_ticket_list()
         page.update()
 
     def ask_delete_item(item_id):
+        if blocked():
+            return
         item = backend.get_item(item_id)
         if item is None:
             return
@@ -901,6 +970,8 @@ def main(page: ft.Page, restore=None):
         ask_confirm("Quitar línea", f'¿Quitar "{item["product_name"]}" del ticket?', do_delete)
 
     def ask_clear_ticket():
+        if blocked():
+            return
         ensure_ticket()
         items = backend.list_items(current_ticket_id)
         if not items:
@@ -1004,6 +1075,8 @@ def main(page: ft.Page, restore=None):
 
     @guarded
     def add_product(product):
+        if blocked():
+            return
         ensure_ticket()
         backend.add_item(current_ticket_id, product["id"], 1, product["sale_price"])
         prod = backend.get_product(product["id"]) or product
@@ -1101,6 +1174,9 @@ def main(page: ft.Page, restore=None):
 
     # ---------- Producto comun ----------
     def open_common_dialog():
+        if blocked():
+            return
+
         def entero(txt):
             """'1.500', '$1500' -> 1500; vacio -> None; texto no numerico -> -1 (invalido)."""
             raw = (txt or "").strip().replace("$", "").replace(".", "").replace(" ", "")
@@ -1150,6 +1226,8 @@ def main(page: ft.Page, restore=None):
                 set_offline()
                 page.update()
                 return
+            except core_licencia.SoloLecturaError as exc:
+                return fail(exc.mensaje)
             except ApiError as exc:
                 if exc.status == 401:
                     close_dialog(dlg)
@@ -1338,6 +1416,8 @@ def main(page: ft.Page, restore=None):
         open_dialog(dlg)
 
     def open_charge_dialog(e):
+        if blocked():
+            return
         if backend.is_remote and not conn["online"]:
             show_message("Sin conexión con la Caja 1. No se puede cobrar hasta que vuelva.")
             return
@@ -1453,10 +1533,10 @@ def main(page: ft.Page, restore=None):
                     )
                     page.update()
                     return
-                except (ValueError, ApiError) as exc:
+                except (ValueError, ApiError, core_licencia.SoloLecturaError) as exc:
                     state["charging"] = False
                     update_charge_state()
-                    show_message(str(exc))
+                    show_message(read_only_message(exc) if _is_read_only_error(exc) else str(exc))
                     # Si el total no calza, refrescar para que la cajera vea
                     # el total nuevo antes de reintentar.
                     refresh_ui()
@@ -1502,6 +1582,12 @@ def main(page: ft.Page, restore=None):
         style=_state_style(PRIMARY, PRIMARY_TEXT, radius=10),
         height=44,
     )
+    delete_ticket_btn = ft.TextButton(
+        "Eliminar ticket",
+        icon=ft.Icons.DELETE_OUTLINE,
+        on_click=lambda e: ask_delete_ticket(),
+        style=ft.ButtonStyle(color=ERROR, shape=ft.RoundedRectangleBorder(radius=10)),
+    )
     tickets_box = ft.Container(
         width=220,
         bgcolor=WHITE,
@@ -1512,12 +1598,7 @@ def main(page: ft.Page, restore=None):
                 tickets_caption,
                 ticket_list,
                 new_ticket_btn,
-                ft.TextButton(
-                    "Eliminar ticket",
-                    icon=ft.Icons.DELETE_OUTLINE,
-                    on_click=lambda e: ask_delete_ticket(),
-                    style=ft.ButtonStyle(color=ERROR, shape=ft.RoundedRectangleBorder(radius=10)),
-                ),
+                delete_ticket_btn,
             ],
             expand=True,
             spacing=10,
@@ -1539,6 +1620,21 @@ def main(page: ft.Page, restore=None):
     )
 
     # Tarjeta del ticket actual.
+    common_btn = ft.TextButton(
+        "Producto común",
+        icon=ft.Icons.EDIT_NOTE,
+        on_click=lambda e: open_common_dialog(),
+        style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
+    )
+    clear_btn = ft.TextButton(
+        "Limpiar ticket",
+        on_click=lambda e: ask_clear_ticket(),
+        style=ft.ButtonStyle(
+            color=ERROR,
+            shape=ft.RoundedRectangleBorder(radius=10),
+            side=ft.BorderSide(width=1, color=BORDER),
+        ),
+    )
     ticket_card = _card(
         ft.Column(
             [
@@ -1546,21 +1642,8 @@ def main(page: ft.Page, restore=None):
                     [
                         ticket_title,
                         hoy_lbl,
-                        ft.TextButton(
-                            "Producto común",
-                            icon=ft.Icons.EDIT_NOTE,
-                            on_click=lambda e: open_common_dialog(),
-                            style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
-                        ),
-                        ft.TextButton(
-                            "Limpiar ticket",
-                            on_click=lambda e: ask_clear_ticket(),
-                            style=ft.ButtonStyle(
-                                color=ERROR,
-                                shape=ft.RoundedRectangleBorder(radius=10),
-                                side=ft.BorderSide(width=1, color=BORDER),
-                            ),
-                        ),
+                        common_btn,
+                        clear_btn,
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
@@ -1723,23 +1806,53 @@ def main(page: ft.Page, restore=None):
         brand_initial.value = (new_name[:1] or "M").upper()
         page.update()
 
-    # Licencia (Fase T): se lee y verifica al partir; nada se bloquea, solo se avisa.
-    licencia_state = {"r": restore.get("licencia") or core_licencia.leer_licencia_archivo()}
+    # Licencia (Fase U): aviso visible en "aviso" y permanente en gracia y solo
+    # lectura. El modo (lic_mode) se decidio al abrir, arriba.
     lic_text = ft.Text("", color=WARN_TEXT, size=12.5, weight=ft.FontWeight.W_600)
+    lic_icon = ft.Icon(ft.Icons.INFO_OUTLINE, color=WARN_TEXT, size=16)
     lic_badge = ft.Container(
-        content=ft.Row([ft.Icon(ft.Icons.INFO_OUTLINE, color=WARN_TEXT, size=16), lic_text], spacing=6, tight=True),
+        content=ft.Row([lic_icon, lic_text], spacing=6, tight=True),
         bgcolor=WARN_BG, border_radius=8, padding=ft.Padding.symmetric(horizontal=10, vertical=6),
         tooltip="Ver la licencia en Configuración", visible=False,
     )
+    # Franja bajo la barra superior: no se puede cerrar mientras dure la gracia
+    # o el solo lectura.
+    lic_banner_text = ft.Text("", color=WARN_TEXT, weight=ft.FontWeight.W_700, size=13.5, expand=True)
+    lic_banner_icon = ft.Icon(ft.Icons.LOCK_OUTLINE, color=WARN_TEXT, size=20)
+    lic_banner = ft.Container(
+        content=ft.Row([lic_banner_icon, lic_banner_text], spacing=8),
+        bgcolor=WARN_BG, padding=ft.Padding.symmetric(horizontal=16, vertical=8), visible=False,
+    )
 
     def paint_licencia_badge():
-        _lineas, aviso = core_licencia.describir(licencia_state["r"])
+        modo, aviso = lic_mode["modo"], lic_mode.get("aviso")
         lic_text.value = aviso or ""
-        lic_badge.visible = bool(aviso)
+        lic_badge.visible = modo == "aviso" and bool(aviso)
+        lic_banner.visible = modo in ("gracia", core_licencia.SOLO_LECTURA)
+        if modo == core_licencia.SOLO_LECTURA:
+            lic_banner_icon.name = ft.Icons.LOCK_OUTLINE
+            lic_banner_icon.color = lic_banner_text.color = ERROR
+            lic_banner_text.value = f"Solo lectura. {aviso or core_licencia.MENSAJE_SOLO_LECTURA}"
+        else:
+            lic_banner_icon.name = ft.Icons.WARNING_AMBER
+            lic_banner_icon.color = lic_banner_text.color = WARN_TEXT
+            lic_banner_text.value = aviso or ""
+        # Botones de escritura del POS: deshabilitados en solo lectura.
+        for b in (new_ticket_btn, delete_ticket_btn, common_btn, clear_btn):
+            b.disabled = read_only()
+        productos_view.set_read_only(read_only())
+        reportes_view.set_read_only(read_only())
 
     def on_licencia_change(resultado):
+        """Se cargo una licencia en Configuracion. Si permite operar, la app
+        desbloquea sin reiniciar; nunca se bloquea a mitad de la sesion."""
         licencia_state["r"] = resultado
+        if backend.is_remote:
+            pass  # en una caja cliente manda la Caja 1: se carga alla
+        else:
+            lic_mode.update(core_licencia.aplicar_licencia_cargada(resultado))
         paint_licencia_badge()
+        refresh_ui()
         page.update()
 
     # Vistas de la barra: se muestran dentro del area central (un Column).
@@ -1856,6 +1969,8 @@ def main(page: ft.Page, restore=None):
                     spacing=0,
                     vertical_alignment=ft.CrossAxisAlignment.STRETCH,
                 ),
+                # Al final para no mover la barra ni el area central (indices fijos).
+                lic_banner,
             ],
             expand=True,
             spacing=0,

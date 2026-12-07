@@ -78,6 +78,12 @@ class ConfigView(ft.Column):
         self._on_saved = on_saved
         self.backend = backend
         self.is_remote = getattr(backend, "is_remote", False)
+        self._on_licencia_change = on_licencia_change
+        self.lic_info = ft.Column(spacing=2, tight=True)
+        self.lic_msg = ft.Text("", size=12, visible=False)
+        self.lic_picker = ft.FilePicker()  # servicio: se registra solo en la pagina
+        self.btn_licencia = ft.OutlinedButton("Cargar archivo de licencia", icon=ft.Icons.UPLOAD_FILE,
+                                              on_click=self._pick_licencia)
 
         cfg = core_config.load_config()
         _cfg, boleta_cfg, smtp_cfg = bol.load_settings()
@@ -296,17 +302,18 @@ class ConfigView(ft.Column):
         )
         self._sync_caja_visibility()
 
-        # Licencia (Fase T): solo informa, no bloquea nada.
-        self._on_licencia_change = on_licencia_change
-        self.lic_info = ft.Column(spacing=2, tight=True)
-        self.lic_msg = ft.Text("", size=12, visible=False)
-        self.lic_picker = ft.FilePicker()  # servicio: se registra solo en la pagina
-        self.btn_licencia = ft.OutlinedButton("Cargar archivo de licencia", icon=ft.Icons.UPLOAD_FILE,
-                                              on_click=self._pick_licencia)
+        # Licencia (Fase T/U): modo de operacion (normal, solo_lectura, etc.)
         self.lic_box = ft.Column(
             [_caps("Licencia", colors), self.lic_info, self.btn_licencia, self.lic_msg], tight=True,
         )
         self._show_licencia(licencia if licencia is not None else core_licencia.leer_licencia_archivo())
+
+        # Si el reloj esta atrasado, avisar y marcar como solo lectura.
+        atrasado, hoy = core_licencia.verificar_reloj()
+        if atrasado:
+            self._licencia_msg(core_licencia.MENSAJE_RELOJ_ATRASADO, ok=False)
+            if self._on_licencia_change:
+                self._on_licencia_change({"valida": False, "existe": True, "motivo": "Reloj atrasado", "payload": None}, modo=core_licencia.SOLO_LECTURA)
 
         self.msg = ft.Text("", color=colors["secondary"])
         self.btn_guardar = ft.FilledButton("Guardar", on_click=self._ask_save)
@@ -505,7 +512,8 @@ class ConfigView(ft.Column):
         self._show_licencia(r)
         self._licencia_msg("Licencia cargada y guardada.", ok=True)
         if self._on_licencia_change:
-            self._on_licencia_change(r)
+            # Al cargar licencia valida, la app vuelve a operar normal.
+            self._on_licencia_change(r, modo="normal")
 
     def _licencia_msg(self, texto, ok):
         self.lic_msg.value = texto
@@ -553,6 +561,12 @@ class ConfigView(ft.Column):
         self._open_message(dlg)
 
     def _save(self):
+        from core import licencia as lic_mod
+        if lic_mod.solo_lectura():
+            self.msg.value = lic_mod.MENSAJE_SOLO_LECTURA
+            self.msg.color = self.colors["danger"]
+            self._page.update()
+            return
         mode = self.dd_caja_mode.value or multicaja.DEFAULT_MODE
         if mode == "client":
             error = multicaja.validate_client_url(self.in_server_url.value)

@@ -1,6 +1,7 @@
 # core/sales_service.py
 from typing import List, Dict, Any, Optional, Tuple
 from core.db_manager import get_conn
+from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
 
 
@@ -52,6 +53,7 @@ def cobrar_ticket(
     - Descuenta stock de cada producto (excepto 'Producto común')
     - Borra ticket e ítems abiertos
     """
+    exigir_escritura()
     if pay_method and pay_method not in ["efectivo", "credito", "debito", "transferencia"]:
         raise ValueError("Método de pago inválido.")
 
@@ -148,6 +150,7 @@ def annul_sale(sale_id: int) -> Dict[str, Any]:
     - Devuelve el stock de cada producto (excepto 'Producto común').
     - Lanza ValueError si no existe o ya está anulada.
     """
+    exigir_escritura()
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
