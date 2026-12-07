@@ -18,6 +18,7 @@ import socket
 import flet as ft
 
 from core import config as core_config
+from core import licencia as core_licencia
 from flet_app import boletas as bol
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
@@ -68,7 +69,8 @@ def _caps(text, colors):
 
 
 class ConfigView(ft.Column):
-    def __init__(self, page, colors, on_theme_change, on_saved, backend=None):
+    def __init__(self, page, colors, on_theme_change, on_saved, backend=None, licencia=None,
+                 on_licencia_change=None):
         super().__init__(expand=True, spacing=12, scroll=ft.ScrollMode.AUTO)
         self._page = page
         self.colors = colors
@@ -294,6 +296,18 @@ class ConfigView(ft.Column):
         )
         self._sync_caja_visibility()
 
+        # Licencia (Fase T): solo informa, no bloquea nada.
+        self._on_licencia_change = on_licencia_change
+        self.lic_info = ft.Column(spacing=2, tight=True)
+        self.lic_msg = ft.Text("", size=12, visible=False)
+        self.lic_picker = ft.FilePicker()  # servicio: se registra solo en la pagina
+        self.btn_licencia = ft.OutlinedButton("Cargar archivo de licencia", icon=ft.Icons.UPLOAD_FILE,
+                                              on_click=self._pick_licencia)
+        self.lic_box = ft.Column(
+            [_caps("Licencia", colors), self.lic_info, self.btn_licencia, self.lic_msg], tight=True,
+        )
+        self._show_licencia(licencia if licencia is not None else core_licencia.leer_licencia_archivo())
+
         self.msg = ft.Text("", color=colors["secondary"])
         self.btn_guardar = ft.FilledButton("Guardar", on_click=self._ask_save)
 
@@ -337,6 +351,8 @@ class ConfigView(ft.Column):
             ),
             self.dd_mode, self.dd_printer, self.no_printers, self.net_row, self.dd_paper,
             self.chk_email, self.email_box,
+            ft.Divider(),
+            self.lic_box,
             ft.Divider(),
             self.btn_guardar,
             self.msg,
@@ -461,6 +477,41 @@ class ConfigView(ft.Column):
             self.qr_img.src = ""
             self.qr_img.visible = False
             self.qr_no_img.visible = True
+
+    # ---------- Licencia ----------
+    def _show_licencia(self, resultado):
+        lineas, _aviso = core_licencia.describir(resultado)
+        self.lic_info.controls = [ft.Text(t, size=13, color=self.colors["text"]) for t in lineas]
+
+    async def _pick_licencia(self, e=None):
+        try:
+            files = await self.lic_picker.pick_files(
+                dialog_title="Elegir archivo de licencia",
+                file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=["json", "lic"],
+            )
+        except Exception as exc:
+            self._licencia_msg(f"No se pudo abrir el diálogo: {exc}", ok=False)
+            return
+        if not files or not files[0].path:
+            return
+        self.cargar_licencia(files[0].path)
+
+    def cargar_licencia(self, origen):
+        """Verifica y guarda; si no vale, muestra el motivo y no toca licencia.json."""
+        r = core_licencia.cargar_licencia(origen)
+        if not r["valida"]:
+            self._licencia_msg(f"Licencia rechazada: {r['motivo']} No se guardó nada.", ok=False)
+            return
+        self._show_licencia(r)
+        self._licencia_msg("Licencia cargada y guardada.", ok=True)
+        if self._on_licencia_change:
+            self._on_licencia_change(r)
+
+    def _licencia_msg(self, texto, ok):
+        self.lic_msg.value = texto
+        self.lic_msg.color = self.colors["primary"] if ok else self.colors["danger"]
+        self.lic_msg.visible = True
+        self._page.update()
 
     # ---------- Impresora / correo ----------
     def _sync_printer_visibility(self, e=None):
