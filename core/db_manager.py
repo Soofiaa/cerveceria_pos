@@ -427,6 +427,12 @@ def _backup_db_if_exists(db_path):
                 pass
 
 
+def backup_diario_if_needed():
+    """Crea un respaldo diario de la base existente si no existe el de hoy.
+    Mismo comportamiento que el respaldo automático del arranque."""
+    _backup_db_if_exists(DB_PATH)
+
+
 def bootstrap():
     # Respaldo automático de la base existente ANTES de crear tablas/migrar
     _backup_db_if_exists(DB_PATH)

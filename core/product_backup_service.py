@@ -9,28 +9,31 @@ def export_products_csv(path: str):
     """
     Exporta la tabla de productos a un CSV.
     Formato columnas:
-        Nombre;PrecioVenta;PrecioCompra;CodigoBarra;Stock;StockMinimo
+        Nombre;PrecioVenta;PrecioCompra;CodigoBarra;Stock;StockMinimo;Categoria;Activo
     """
     # Leemos los productos desde la BD
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT name,
-                   COALESCE(sale_price, 0),
-                   COALESCE(purchase_price, 0),
-                   COALESCE(barcode, ''),
-                   COALESCE(stock, 0),
-                   COALESCE(min_stock, 0)
-            FROM products
-            ORDER BY name COLLATE NOCASE
+            SELECT p.name,
+                   COALESCE(p.sale_price, 0),
+                   COALESCE(p.purchase_price, 0),
+                   COALESCE(p.barcode, ''),
+                   COALESCE(p.stock, 0),
+                   COALESCE(p.min_stock, 0),
+                   COALESCE(c.name, ''),
+                   COALESCE(p.is_active, 1)
+            FROM products p
+            LEFT JOIN categories c ON p.category_id = c.id
+            ORDER BY p.name COLLATE NOCASE
         """)
         rows = cur.fetchall()
 
     # utf-8 con BOM: Excel lo reconoce y no pierde tildes, ñ ni emojis
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=";")
-        writer.writerow(["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarra", "Stock", "StockMinimo"])
-        for name, sale_price, purchase_price, barcode, stock, min_stock in rows:
+        writer.writerow(["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarra", "Stock", "StockMinimo", "Categoria", "Activo"])
+        for name, sale_price, purchase_price, barcode, stock, min_stock, category, is_active in rows:
             writer.writerow([
                 name or "",
                 int(sale_price or 0),
@@ -38,6 +41,8 @@ def export_products_csv(path: str):
                 barcode or "",
                 int(stock or 0),
                 int(min_stock or 0),
+                category or "",
+                1 if is_active else 0,
             ])
 
 
@@ -82,6 +87,11 @@ def import_products_csv(path: str):
     header = [c.strip().lower() for c in rows[0]]
     if header and "nombre" in header[0]:
         start_index = 1
+        idx_categoria = next((i for i, h in enumerate(header) if h == "categoria"), None)
+        idx_activo = next((i for i, h in enumerate(header) if h == "activo"), None)
+    else:
+        idx_categoria = None
+        idx_activo = None
 
     with get_conn() as con:
         cur = con.cursor()
@@ -124,6 +134,35 @@ def import_products_csv(path: str):
                 skipped += 1
                 continue
 
+            # Filas con precio o stock negativos se saltan
+            if sale_price < 0 or purchase_price < 0:
+                skipped += 1
+                continue
+            if stock is not None and stock < 0:
+                skipped += 1
+                continue
+            if min_stock is not None and min_stock < 0:
+                skipped += 1
+                continue
+
+            # Categoría: crear por nombre si falta
+            category_name = ""
+            if idx_categoria is not None and len(row) > idx_categoria:
+                category_name = (row[idx_categoria] or "").strip()
+            category_id = None
+            if category_name:
+                from core import category_service as _cs
+                cat_id = _cs.get_category_id_or_create(category_name)
+                if cat_id:
+                    category_id = cat_id
+
+            # Activo/inactivo (default activo)
+            active = 1
+            if idx_activo is not None and len(row) > idx_activo:
+                activo_val = (row[idx_activo] or "").strip().lower()
+                if activo_val in ("0", "false", "no", "inactivo", "f"):
+                    active = 0
+
             # Buscar producto existente
             product_id = None
 
@@ -140,24 +179,27 @@ def import_products_csv(path: str):
                     product_id = r[0]
 
             if product_id:
-                # Actualizar (el stock solo se toca si el CSV trae esas columnas)
-                sets = ["name = ?", "sale_price = ?", "purchase_price = ?", "barcode = ?"]
-                values = [name, sale_price, purchase_price, barcode]
+                # Actualizar
+                sets = ["name = ?", "sale_price = ?", "purchase_price = ?", "barcode = ?", "is_active = ?"]
+                values = [name, sale_price, purchase_price, barcode, active]
                 if stock is not None:
                     sets.append("stock = ?")
                     values.append(stock)
                 if min_stock is not None:
                     sets.append("min_stock = ?")
                     values.append(min_stock)
+                if category_id is not None:
+                    sets.append("category_id = ?")
+                    values.append(category_id)
                 values.append(product_id)
                 cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id = ?", values)
                 updated += 1
             else:
                 # Crear nuevo
                 cur.execute("""
-                    INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                """, (name, sale_price, purchase_price, barcode, stock or 0, min_stock or 0))
+                    INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id, is_active)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, (name, sale_price, purchase_price, barcode, stock or 0, min_stock or 0, category_id, active))
                 created += 1
 
         con.commit()
