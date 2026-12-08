@@ -101,6 +101,15 @@ CREATE TABLE IF NOT EXISTS open_ticket_items (
   FOREIGN KEY(product_id) REFERENCES products(id)
 );
 
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  nombre TEXT NOT NULL UNIQUE,
+  rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero')),
+  pin_hash TEXT NOT NULL,
+  activo INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_users_nombre ON users (nombre);
+
 -- Boletas electronicas (Fase S, preparacion interna sin proveedor).
 -- solo se registran documentos simulados: folio None hasta que haya proveedor real.
 CREATE TABLE IF NOT EXISTS dte_documentos (
@@ -454,4 +463,21 @@ def bootstrap():
     migrate_products_add_stock_columns_if_missing()
     migrate_products_add_is_active_if_missing()
     migrate_products_add_category_id_if_missing()
+    
+    # Migración sales.user_id y tabla users
+    with get_conn() as con:
+        if not _column_exists(con, "sales", "user_id"):
+            con.execute("ALTER TABLE sales ADD COLUMN user_id INTEGER REFERENCES users(id);")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+              id INTEGER PRIMARY KEY,
+              nombre TEXT NOT NULL UNIQUE,
+              rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero')),
+              pin_hash TEXT NOT NULL,
+              activo INTEGER NOT NULL DEFAULT 1
+            );
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_users_nombre ON users (nombre);")
+        con.commit()
+
     ensure_common_product_exists()

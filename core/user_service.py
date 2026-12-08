@@ -1,0 +1,184 @@
+# core/user_service.py
+import hashlib
+import os
+import sqlite3
+from typing import List, Dict, Optional, Any
+from core.db_manager import get_conn
+from core.licencia import exigir_escritura
+from core import session
+
+
+def _hash_pin(pin: str, salt: bytes = None) -> str:
+    if salt is None:
+        salt = os.urandom(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt, 100000)
+    return f"{salt.hex()}${dk.hex()}"
+
+
+def verify_pin(pin: str, stored_hash: str) -> bool:
+    try:
+        parts = stored_hash.split("$")
+        if len(parts) != 2:
+            return False
+        salt = bytes.fromhex(parts[0])
+        expected_dk = parts[1]
+        dk = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt, 100000)
+        return dk.hex() == expected_dk
+    except Exception:
+        return False
+
+
+def validate_pin_format(pin: str) -> str:
+    pin = str(pin or "").strip()
+    if not pin.isdigit() or not (4 <= len(pin) <= 6):
+        raise ValueError("El PIN debe tener entre 4 y 6 dígitos numéricos.")
+    return pin
+
+
+def has_admin() -> bool:
+    with get_conn() as con:
+        cur = con.cursor()
+        cur.execute("SELECT COUNT(*) FROM users WHERE rol = 'admin' AND activo = 1")
+        return (cur.fetchone()[0] or 0) > 0
+
+
+def create_user(nombre: str, rol: str, pin: str, activo: int = 1) -> int:
+    if has_admin():
+        exigir_escritura()
+        session.exigir_admin()
+    elif rol != "admin":
+        raise ValueError("El primer usuario debe ser un administrador.")
+    # Primer admin: se permite aun en solo lectura (como los guardados internos del
+    # arranque); sin el nadie podria entrar a Configuracion a cargar la licencia.
+
+    nombre = str(nombre or "").strip()
+    if not nombre:
+        raise ValueError("El nombre de usuario no puede estar vacío.")
+    if rol not in ("admin", "cajero"):
+        raise ValueError("Rol inválido.")
+    pin = validate_pin_format(pin)
+    pin_hash = _hash_pin(pin)
+
+    with get_conn() as con:
+        cur = con.cursor()
+        try:
+            cur.execute("""
+                INSERT INTO users (nombre, rol, pin_hash, activo)
+                VALUES (?, ?, ?, ?)
+            """, (nombre, rol, pin_hash, int(bool(activo))))
+            con.commit()
+            return cur.lastrowid
+        except sqlite3.IntegrityError:
+            raise ValueError("Ya existe un usuario con ese nombre.")
+
+
+def authenticate(nombre: str, pin: str) -> Optional[Dict[str, Any]]:
+    nombre = str(nombre or "").strip()
+    pin = str(pin or "").strip()
+    if not nombre or not pin:
+        return None
+    with get_conn() as con:
+        cur = con.cursor()
+        cur.execute("""
+            SELECT id, nombre, rol, pin_hash, activo
+            FROM users
+            WHERE nombre = ? AND activo = 1
+        """, (nombre,))
+        row = cur.fetchone()
+        if not row:
+            return None
+        user_id, uname, urol, upin_hash, uactivo = row
+        if verify_pin(pin, upin_hash):
+            return {
+                "id": user_id,
+                "nombre": uname,
+                "rol": urol,
+                "activo": uactivo,
+            }
+    return None
+
+
+def get_user(user_id: int) -> Optional[Dict[str, Any]]:
+    with get_conn() as con:
+        cur = con.cursor()
+        cur.execute("""
+            SELECT id, nombre, rol, activo
+            FROM users
+            WHERE id = ?
+        """, (user_id,))
+        row = cur.fetchone()
+        if not row:
+            return None
+        return {
+            "id": row[0],
+            "nombre": row[1],
+            "rol": row[2],
+            "activo": row[3],
+        }
+
+
+def list_users(solo_activos: bool = False) -> List[Dict[str, Any]]:
+    with get_conn() as con:
+        cur = con.cursor()
+        query = "SELECT id, nombre, rol, activo FROM users "
+        if solo_activos:
+            query += "WHERE activo = 1 "
+        query += "ORDER BY nombre"
+        cur.execute(query)
+        return [
+            {"id": r[0], "nombre": r[1], "rol": r[2], "activo": r[3]}
+            for r in cur.fetchall()
+        ]
+
+
+def update_user_pin(user_id: int, new_pin: str) -> None:
+    exigir_escritura()
+    session.exigir_admin()
+    new_pin = validate_pin_format(new_pin)
+    pin_hash = _hash_pin(new_pin)
+    with get_conn() as con:
+        cur = con.cursor()
+        cur.execute("UPDATE users SET pin_hash = ? WHERE id = ?", (pin_hash, user_id))
+        if cur.rowcount == 0:
+            raise ValueError("Usuario no existe.")
+        con.commit()
+
+
+def update_user_status(user_id: int, activo: int) -> None:
+    exigir_escritura()
+    session.exigir_admin()
+    activo = int(bool(activo))
+    with get_conn() as con:
+        cur = con.cursor()
+        if activo == 0:
+            # Comprobar si es el último admin activo
+            cur.execute("SELECT rol, activo FROM users WHERE id = ?", (user_id,))
+            u = cur.fetchone()
+            if u and u[0] == "admin" and u[1] == 1:
+                cur.execute("SELECT COUNT(*) FROM users WHERE rol = 'admin' AND activo = 1 AND id <> ?", (user_id,))
+                if cur.fetchone()[0] == 0:
+                    raise ValueError("No se puede desactivar al último administrador activo.")
+        cur.execute("UPDATE users SET activo = ? WHERE id = ?", (activo, user_id))
+        if cur.rowcount == 0:
+            raise ValueError("Usuario no existe.")
+        con.commit()
+
+
+def update_user_role(user_id: int, rol: str) -> None:
+    exigir_escritura()
+    session.exigir_admin()
+    if rol not in ("admin", "cajero"):
+        raise ValueError("Rol inválido.")
+    with get_conn() as con:
+        cur = con.cursor()
+        if rol == "cajero":
+            cur.execute("SELECT rol, activo FROM users WHERE id = ?", (user_id,))
+            u = cur.fetchone()
+            if u and u[0] == "admin" and u[1] == 1:
+                cur.execute("SELECT COUNT(*) FROM users WHERE rol = 'admin' AND activo = 1 AND id <> ?", (user_id,))
+                if cur.fetchone()[0] == 0:
+                    raise ValueError("No se puede cambiar el rol del último administrador activo.")
+        cur.execute("UPDATE users SET rol = ? WHERE id = ?", (rol, user_id))
+        if cur.rowcount == 0:
+            raise ValueError("Usuario no existe.")
+        con.commit()

@@ -1,0 +1,186 @@
+"""Mi POS - Usuarios con rol y PIN (Fase W).
+
+- Primer arranque sin usuarios: pide crear el admin antes de vender.
+- Al abrir: elegir usuario + PIN. La sesion (core.session) queda activa
+  hasta "Cambiar usuario".
+- Admin: gestionar usuarios (crear, desactivar/activar, cambiar PIN, rol).
+
+Los dialogos son modales: sin sesion no se puede cerrar el login ni vender.
+Los permisos los vuelven a revisar core/ y la API; aqui solo se pregunta.
+"""
+
+import flet as ft
+
+from core import session
+from core import user_service as us
+from flet_app.api_client import ApiError, SinConexion
+
+
+def _open(page, dlg):
+    page.overlay.append(dlg)
+    dlg.open = True
+    page.update()
+
+
+def _close(page, dlg):
+    dlg.open = False
+    if dlg in page.overlay:
+        page.overlay.remove(dlg)
+    page.update()
+
+
+def _pin_field(label="PIN"):
+    return ft.TextField(label=label, password=True, can_reveal_password=True, width=300,
+                        keyboard_type=ft.KeyboardType.NUMBER, max_length=6)
+
+
+def open_first_admin(page, on_done):
+    """Sin usuarios todavia: crear el administrador (nombre y PIN)."""
+    nombre = ft.TextField(label="Nombre del administrador", width=300, autofocus=True)
+    pin, pin2 = _pin_field("PIN (4 a 6 dígitos)"), _pin_field("Repite el PIN")
+    error = ft.Text("", color=ft.Colors.RED_700, size=12)
+
+    def crear(e=None):
+        if (pin.value or "") != (pin2.value or ""):
+            error.value = "Los PIN no coinciden."
+            page.update()
+            return
+        try:
+            uid = us.create_user(nombre.value, "admin", pin.value)
+        except ValueError as exc:
+            error.value = str(exc)
+            page.update()
+            return
+        _close(page, dlg)
+        on_done(us.get_user(uid))
+
+    pin2.on_submit = crear
+    dlg = ft.AlertDialog(
+        modal=True,
+        title=ft.Text("Crear administrador"),
+        content=ft.Column([ft.Text("Antes de vender, crea el usuario administrador de esta caja.", size=13),
+                           nombre, pin, pin2, error], tight=True, width=320),
+        actions=[ft.FilledButton("Crear y entrar", on_click=crear)],
+    )
+    _open(page, dlg)
+
+
+def open_login(page, backend, on_done):
+    """Elegir usuario e ingresar PIN. En una caja cliente valida contra la Caja 1."""
+    error = ft.Text("", color=ft.Colors.RED_700, size=12)
+    try:
+        users = backend.list_users()
+    except (SinConexion, ApiError):
+        users = []
+        error.value = "Sin conexión con la Caja 1: no se puede iniciar sesión."
+    elegido = ft.Dropdown(label="Usuario", width=300, tooltip="Usuario",
+                          options=[ft.DropdownOption(key=u["nombre"], text=f'{u["nombre"]} ({u["rol"]})')
+                                   for u in users],
+                          value=users[0]["nombre"] if len(users) == 1 else None)
+    pin = _pin_field()
+
+    def entrar(e=None):
+        try:
+            user = backend.login(elegido.value, pin.value)
+        except (SinConexion, ApiError):
+            error.value = "Sin conexión con la Caja 1: no se puede iniciar sesión."
+            page.update()
+            return
+        if not user:
+            error.value = "PIN incorrecto o usuario desactivado."
+            pin.value = ""
+            page.update()
+            return
+        _close(page, dlg)
+        on_done(user)
+
+    def reintentar(e=None):
+        _close(page, dlg)
+        open_login(page, backend, on_done)
+
+    pin.on_submit = entrar
+    dlg = ft.AlertDialog(
+        modal=True,
+        title=ft.Text("Iniciar sesión"),
+        content=ft.Column([elegido, pin, error], tight=True, width=320),
+        actions=[ft.TextButton("Reintentar", on_click=reintentar), ft.FilledButton("Entrar", on_click=entrar)],
+    )
+    _open(page, dlg)
+
+
+def require_session(page, backend, on_done):
+    """Pide crear el admin (solo base local y sin usuarios) o iniciar sesion."""
+    if not backend.is_remote and not us.has_admin():
+        open_first_admin(page, lambda u: (session.iniciar(u), on_done()))
+    else:
+        open_login(page, backend, lambda u: (session.iniciar(u), on_done()))
+
+
+def open_users_admin(page):
+    """Gestion de usuarios (solo admin, solo en la base local / Caja 1)."""
+    lista = ft.Column(tight=True, spacing=4, scroll=ft.ScrollMode.AUTO, height=260)
+    msg = ft.Text("", size=12)
+    nombre = ft.TextField(label="Nombre", width=160)
+    rol = ft.Dropdown(label="Rol", width=130, value="cajero", tooltip="Rol",
+                      options=[ft.DropdownOption(key="cajero", text="Cajero"),
+                               ft.DropdownOption(key="admin", text="Admin")])
+    pin = _pin_field()
+    pin.width = 120
+
+    def show(text, ok):
+        msg.value = text
+        msg.color = ft.Colors.GREEN_700 if ok else ft.Colors.RED_700
+
+    def run(fn, ok_text):
+        try:
+            fn()
+            show(ok_text, True)
+        except (ValueError, PermissionError) as exc:
+            show(getattr(exc, "mensaje", None) or str(exc), False)
+        refresh()
+
+    def cambiar_pin(u):
+        nuevo = _pin_field("PIN nuevo")
+
+        def ok(e=None):
+            _close(page, sub)
+            run(lambda: us.update_user_pin(u["id"], nuevo.value), f'PIN de {u["nombre"]} cambiado.')
+
+        nuevo.on_submit = ok
+        sub = ft.AlertDialog(modal=True, title=ft.Text(f'Cambiar PIN de {u["nombre"]}'), content=nuevo,
+                             actions=[ft.TextButton("Cancelar", on_click=lambda e: _close(page, sub)),
+                                      ft.FilledButton("Guardar", on_click=ok)])
+        _open(page, sub)
+
+    def refresh():
+        lista.controls = []
+        for u in us.list_users():
+            activo = bool(u["activo"])
+            lista.controls.append(ft.Row([
+                ft.Text(f'{u["nombre"]} · {u["rol"]}' + ("" if activo else " · desactivado"), expand=True),
+                ft.TextButton("Cambiar PIN", on_click=lambda e, u=u: cambiar_pin(u)),
+                ft.TextButton("Hacer cajero" if u["rol"] == "admin" else "Hacer admin",
+                              on_click=lambda e, u=u: run(
+                                  lambda: us.update_user_role(u["id"], "cajero" if u["rol"] == "admin" else "admin"),
+                                  "Rol actualizado.")),
+                ft.TextButton("Desactivar" if activo else "Activar",
+                              on_click=lambda e, u=u, a=activo: run(
+                                  lambda: us.update_user_status(u["id"], 0 if a else 1), "Estado actualizado.")),
+            ]))
+        page.update()
+
+    def crear(e=None):
+        run(lambda: us.create_user(nombre.value, rol.value, pin.value), "Usuario creado.")
+        if msg.color == ft.Colors.GREEN_700:
+            nombre.value = pin.value = ""
+            page.update()
+
+    dlg = ft.AlertDialog(
+        title=ft.Text("Usuarios"),
+        content=ft.Column([lista, ft.Divider(), ft.Text("Nuevo usuario", weight=ft.FontWeight.BOLD),
+                           ft.Row([nombre, rol, pin]), msg], tight=True, width=560),
+        actions=[ft.FilledButton("Crear usuario", on_click=crear),
+                 ft.TextButton("Cerrar", on_click=lambda e: _close(page, dlg))],
+    )
+    refresh()
+    _open(page, dlg)

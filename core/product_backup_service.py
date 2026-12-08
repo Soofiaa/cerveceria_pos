@@ -3,6 +3,7 @@ import os
 import csv
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
+from core import session
 
 
 def export_products_csv(path: str):
@@ -66,6 +67,7 @@ def import_products_csv(path: str):
         {"created": n, "updated": m, "skipped": k}
     """
     exigir_escritura()
+    session.exigir_admin()  # Fase W: cajero solo ve productos
     created = 0
     updated = 0
     skipped = 0

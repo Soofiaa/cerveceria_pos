@@ -39,6 +39,8 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import config as core_config  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
+from core import session as core_session  # noqa: E402
+from flet_app import usuarios_view  # noqa: E402
 from core.utils_format import fmt_fecha, fmt_money  # noqa: E402
 from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, SinConexion  # noqa: E402
@@ -486,6 +488,10 @@ def main(page: ft.Page, restore=None):
 
     def refresh_hoy():
         """Total y N° de ventas de hoy (las anuladas ya no cuentan). Nunca bloquea la venta."""
+        # Fase W: el resumen trae ganancia, solo admin lo pide.
+        hoy_lbl.visible = core_session.es_admin()
+        if not hoy_lbl.visible:
+            return
         try:
             hoy = date.today().strftime("%Y-%m-%d")
             s = backend.report_summary(hoy, hoy)
@@ -1533,10 +1539,13 @@ def main(page: ft.Page, restore=None):
                     )
                     page.update()
                     return
-                except (ValueError, ApiError, core_licencia.SoloLecturaError) as exc:
+                except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
                     state["charging"] = False
                     update_charge_state()
-                    show_message(read_only_message(exc) if _is_read_only_error(exc) else str(exc))
+                    if isinstance(exc, PermissionError):  # Fase W: sin sesion no se vende
+                        show_message(getattr(exc, "mensaje", None) or str(exc))
+                    else:
+                        show_message(read_only_message(exc) if _is_read_only_error(exc) else str(exc))
                     # Si el total no calza, refrescar para que la cajera vea
                     # el total nuevo antes de reintentar.
                     refresh_ui()
@@ -1840,7 +1849,7 @@ def main(page: ft.Page, restore=None):
         # Botones de escritura del POS: deshabilitados en solo lectura.
         for b in (new_ticket_btn, delete_ticket_btn, common_btn, clear_btn):
             b.disabled = read_only()
-        productos_view.set_read_only(read_only())
+        productos_view.set_read_only(read_only() or not core_session.es_admin())
         reportes_view.set_read_only(read_only())
 
     def on_licencia_change(resultado):
@@ -1866,10 +1875,35 @@ def main(page: ft.Page, restore=None):
     )
     config_card = _card(config_view, expand=True)
 
+    def paint_session():
+        """Fase W: pestañas y botones segun el rol de la sesion."""
+        u = core_session.actual()
+        admin = core_session.es_admin()
+        user_lbl.value = f'{u["nombre"]} · {u["rol"]}' if u else "Sin sesión"
+        nav_rep_btn.visible = admin  # Reportes trae ganancia y margen
+        nav_cfg_btn.visible = admin
+        users_btn.visible = admin and not backend.is_remote  # los usuarios viven en la Caja 1
+        productos_view.set_read_only(read_only() or not admin)  # cajero: ver productos y stock
+        if not admin and current_view["name"] in ("reportes", "config"):
+            apply_view("pos")
+
+    def after_login():
+        paint_session()
+        refresh_hoy()
+        page.update()
+
+    def change_user(e=None):
+        core_session.cerrar()
+        paint_session()
+        page.update()
+        usuarios_view.require_session(page, backend, after_login)
+
     def apply_view(name):
         """Muestra la vista `name` en el area central (sin foco)."""
         if backend.is_remote and name == "productos":
             name = "pos"
+        if name in ("reportes", "config") and not core_session.es_admin():
+            name = "pos"  # Fase W: solo admin (ganancia, configuracion, licencia)
         current_view["name"] = name
         paint_tabs(name)
         if name == "productos":
@@ -1910,6 +1944,10 @@ def main(page: ft.Page, restore=None):
     async def show_config(e):
         await show_view("config")
 
+    user_lbl = ft.Text("", size=12.5, color=MUTED)
+    users_btn = ft.TextButton("Usuarios", icon=ft.Icons.MANAGE_ACCOUNTS,
+                              on_click=lambda e: usuarios_view.open_users_admin(page),
+                              style=ft.ButtonStyle(color=PRIMARY))
     nav_pos_btn.on_click = show_pos
     nav_prod_btn.on_click = show_productos
     nav_rep_btn.on_click = show_reportes
@@ -1952,6 +1990,10 @@ def main(page: ft.Page, restore=None):
                 nav_rep_btn,
                 nav_cfg_btn,
                 ft.Container(expand=True),
+                user_lbl,
+                users_btn,
+                ft.TextButton("Cambiar usuario", icon=ft.Icons.SWITCH_ACCOUNT, on_click=change_user,
+                              style=ft.ButtonStyle(color=PRIMARY)),
                 lic_badge,
                 conn_badge,
             ],
@@ -2004,6 +2046,11 @@ def main(page: ft.Page, restore=None):
         if restore.get("view") and restore["view"] != "pos":
             apply_view(restore["view"])
         page.update()
+    # Fase W: sin sesion no se vende. La sesion sobrevive al cambio de tema.
+    paint_session()
+    page.update()
+    if core_session.actual() is None:
+        usuarios_view.require_session(page, backend, after_login)
 
 
 if __name__ == "__main__":

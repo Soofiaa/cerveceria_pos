@@ -27,7 +27,9 @@ from core import licencia
 from core import product_service as ps
 from core import report_service as rs
 from core import sales_service as ss
+from core import session
 from core import ticket_service as ts
+from core import user_service
 from flet_app.multicaja import ensure_api_token, ensure_inventory_key
 
 API_VERSION = 1
@@ -86,6 +88,19 @@ def _json_body():
     return data if isinstance(data, dict) else {}
 
 
+def _user_id():
+    """Usuario que opera en la caja que llama (cabecera X-User-Id), o None.
+
+    La API nunca usa la sesion de este proceso: es la de quien esta en la
+    pantalla de la Caja 1, no la de la caja que llama.
+    shortcut: se confia en la cabecera de una caja con la clave valida; firmar la sesion si la red deja de ser de confianza.
+    """
+    try:
+        return int(request.headers.get("X-User-Id", ""))
+    except ValueError:
+        return None
+
+
 def _int(value, name, minimum=None):
     """Entero valido o ValueError con el nombre del campo (no acepta bool ni texto)."""
     if isinstance(value, bool) or not isinstance(value, int):
@@ -136,6 +151,12 @@ def create_app():
     def _solo_lectura(exc):
         # La Caja 1 esta en solo lectura: toda escritura (de esta caja o de una
         # cliente) la rechazan los servicios de core/ y aqui se informa con 403.
+        return _err(exc.mensaje, 403)
+
+    @app.errorhandler(session.SinSesionError)
+    @app.errorhandler(session.SinPermisoError)
+    def _sin_permiso(exc):
+        # Fase W: sin usuario valido o rol insuficiente (anular como cajero) -> 403.
         return _err(exc.mensaje, 403)
 
     @app.errorhandler(Exception)
@@ -350,12 +371,33 @@ def create_app():
             return _err("Ticket no existe.", 404)
         return jsonify(ss.stock_warnings_for_ticket(ticket_id))
 
+    @app.get("/api/users")
+    def users_list():
+        """Usuarios activos para la pantalla de inicio de sesion (sin hash)."""
+        return jsonify(user_service.list_users(solo_activos=True))
+
+    @app.post("/api/login")
+    def login():
+        """Valida nombre + PIN contra los usuarios de la Caja 1 (Fase W).
+
+        La caja cliente llama aqui para iniciar sesion: la sesion vive en su
+        maquina, pero los usuarios y sus PIN estan solo en la Caja 1.
+        """
+        body = _json_body()
+        user = user_service.authenticate(body.get("nombre"), body.get("pin"))
+        if user is None:
+            return _err("Usuario o PIN incorrecto, o usuario desactivado.", 403)
+        return jsonify(user)
+
     @app.post("/api/tickets/<int:ticket_id>/charge")
     def charge(ticket_id):
         body = _json_body()
         method = body.get("pay_method")
         if method not in PAY_METHODS:
             return _err("Medio de pago no valido.", 400)
+        # La caja cliente manda quien cobra; sin usuario valido no vende (403).
+        user_id = _user_id()
+        session.exigir_sesion_de(user_id if user_id is not None else 0)
         if ts.get_ticket(ticket_id) is None:
             return _err("Ticket no existe (puede haberlo cobrado otra caja).", 404)
         expected_total = body.get("expected_total")
@@ -365,7 +407,8 @@ def create_app():
             except ValueError as exc:
                 return _err(str(exc), 400)
         try:
-            sale_id, warnings = ss.cobrar_ticket(ticket_id, pay_method=method, expected_total=expected_total)
+            sale_id, warnings = ss.cobrar_ticket(
+                ticket_id, pay_method=method, expected_total=expected_total, user_id=user_id)
         except ValueError as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
         dte.tras_cobro(sale_id)  # emite la Caja 1, nunca la caja cliente
@@ -373,8 +416,10 @@ def create_app():
 
     @app.post("/api/sales/<int:sale_id>/annul")
     def annul_sale(sale_id):
+        # Anular es solo de admin: lo valida el servicio con el usuario que manda la caja.
+        uid = _user_id()
         try:
-            sale = ss.annul_sale(sale_id)
+            sale = ss.annul_sale(sale_id, user_id=uid if uid is not None else 0)
         except ValueError as exc:
             msg = str(exc)
             if "no existe" in msg:
@@ -425,7 +470,8 @@ def create_app():
         d1, d2, err = _validate_range_args()
         if err:
             return _err(err, 400)
-        return jsonify(rs.summary(d1, d2))
+        uid = _user_id()
+        return jsonify(rs.summary(d1, d2, user_id=uid if uid is not None else 0))
 
     @app.get("/api/reports/sales")
     def reports_sales():
