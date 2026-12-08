@@ -12,6 +12,7 @@ de juguete y nunca usan esta.
 import base64
 import json
 import os
+import sqlite3
 from datetime import date, datetime
 
 from cryptography.exceptions import InvalidSignature
@@ -178,18 +179,47 @@ def _leer_ultima_fecha(path):
         return None
 
 
-def verificar_reloj(hoy=None, path=None):
+def _max_venta_fecha(db_path=None):
+    """Fecha (date) de la venta más reciente según MAX(created_at) de sales.
+    None si no hay ventas, no hay base o la columna no existe."""
+    if db_path is None:
+        from core import db_manager as _dbm
+        db_path = _dbm.DB_PATH
+    if not os.path.exists(db_path):
+        return None
+    try:
+        con = sqlite3.connect(db_path)
+        try:
+            cur = con.cursor()
+            cur.execute("SELECT MAX(created_at) FROM sales")
+            r = cur.fetchone()
+            if r and r[0]:
+                return _parse_fecha_dia(r[0])
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError):
+        return None
+    return None
+
+
+def verificar_reloj(hoy=None, path=None, db_path=None):
     """Control de reloj atrasado. Devuelve (atrasado: bool, hoy: date).
 
     `atrasado` es True cuando hoy es anterior a la última fecha en que se abrió
-    la app (alguien movió el reloj del equipo hacia atrás). El archivo solo se
-    actualiza cuando hoy es mayor o igual: un reloj atrasado nunca puede
-    "desactualizar" el registro. Si no se puede escribir, se sigue comparando.
+    la app (alguien movió el reloj del equipo hacia atrás) O anterior a la
+    última venta registrada en sales (no se puede vender con el reloj atrás).
+    El archivo solo se actualiza cuando hoy es mayor o igual: un reloj atrasado
+    nunca puede "desactualizar" el registro. Si no se puede escribir, se sigue
+    comparando.
     """
     hoy = hoy or date.today()
     path = path or RELOJ_PATH
     ultima = _leer_ultima_fecha(path)
     if ultima is not None and hoy < ultima:
+        return True, hoy
+    # Comparar contra la última venta: no permitir reloj atrasado respecto a ventas.
+    max_venta = _max_venta_fecha(db_path)
+    if max_venta is not None and hoy < max_venta:
         return True, hoy
     if ultima is None or hoy > ultima:
         try:

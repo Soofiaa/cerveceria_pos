@@ -179,13 +179,7 @@ def create_app():
 
     @app.get("/api/inventory")
     def inventory():
-        key = request.headers.get("X-Inventory-Key", "")
         cfg = core_config.load_config()
-        stored_key = str(cfg.get("inventory_key") or "").strip()
-        if not stored_key or not hmac.compare_digest(key.encode("utf-8"), stored_key.encode("utf-8")):
-            _registrar_intento_fallido(request)
-            return _err("Clave de inventario incorrecta o ausente.", 401)
-        
         return jsonify({
             **ps.inventory_snapshot(),
             "business_name": str(cfg.get("business_name") or "Mi POS"),

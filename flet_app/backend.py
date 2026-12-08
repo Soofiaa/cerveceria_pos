@@ -57,6 +57,7 @@ class LocalBackend:
 
     def cobrar(self, ticket_id, method, expected_total=None):
         sale_id, warnings = ss.cobrar_ticket(ticket_id, pay_method=method, expected_total=expected_total)
+        db_manager.backup_diario_if_needed()
         dte.tras_cobro(sale_id)
         return sale_id, warnings
 

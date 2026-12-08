@@ -18,6 +18,30 @@ def create_category(name: str) -> int:
         except sqlite3.IntegrityError:
             raise ValueError("Ya existe una categoría con ese nombre.")
 
+
+def get_category_id_or_create(name: str) -> int | None:
+    """Devuelve el id de la categoría con ese nombre (case-insensitive),
+    creándola si no existe."""
+    exigir_escritura()
+    name = (name or "").strip()
+    if not name:
+        return None
+    with get_conn() as con:
+        cur = con.cursor()
+        cur.execute("SELECT id FROM categories WHERE name = ? COLLATE NOCASE", (name,))
+        r = cur.fetchone()
+        if r:
+            return r[0]
+        try:
+            cur.execute("INSERT INTO categories (name) VALUES (?)", (name,))
+            con.commit()
+            return cur.lastrowid
+        except sqlite3.IntegrityError:
+            # carrera: alguien la creó entre el SELECT y el INSERT
+            cur.execute("SELECT id FROM categories WHERE name = ? COLLATE NOCASE", (name,))
+            r = cur.fetchone()
+            return r[0] if r else None
+
 def list_categories() -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
