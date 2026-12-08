@@ -51,7 +51,7 @@ def load_config(config_path=None):
         config_path = CONFIG_PATH
     
     if not os.path.exists(config_path):
-        save_config(DEFAULT_CONFIG, config_path)
+        save_config(DEFAULT_CONFIG, config_path, interno=True)
         return DEFAULT_CONFIG
     
     try:
@@ -63,7 +63,14 @@ def load_config(config_path=None):
         os.replace(config_path, f"{config_path}.corrupt-{stamp}")
         return DEFAULT_CONFIG
 
-def save_config(config, config_path=None):
+def save_config(config, config_path=None, interno=False):
+    """Guarda config.json. En solo lectura (Fase U) rechaza los cambios de la
+    persona con SoloLecturaError; los guardados internos del arranque
+    (config por defecto, claves generadas) pasan interno=True y nunca
+    bloquean la apertura de la app."""
+    if not interno:
+        from core.licencia import exigir_escritura  # import local: licencia importa este modulo
+        exigir_escritura()
     if config_path is None:
         config_path = CONFIG_PATH
     

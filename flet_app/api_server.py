@@ -23,6 +23,7 @@ from werkzeug.serving import run_simple
 from core import config as core_config
 from core import db_manager
 from core import dte_service as dte
+from core import licencia
 from core import product_service as ps
 from core import report_service as rs
 from core import sales_service as ss
@@ -131,6 +132,12 @@ def create_app():
     def _bad_method(_e):
         return _err("Metodo no permitido.", 405)
 
+    @app.errorhandler(licencia.SoloLecturaError)
+    def _solo_lectura(exc):
+        # La Caja 1 esta en solo lectura: toda escritura (de esta caja o de una
+        # cliente) la rechazan los servicios de core/ y aqui se informa con 403.
+        return _err(exc.mensaje, 403)
+
     @app.errorhandler(Exception)
     def _unexpected(exc):
         # Un error inesperado nunca debe devolver el traceback a la red.
@@ -160,6 +167,9 @@ def create_app():
             "ticket_prefix": cfg.get("ticket_prefix") if cfg.get("ticket_prefix") in ("Ticket", "Mesa") else "Ticket",
             "tables_enabled": bool(cfg.get("tables_enabled")),
             "tables": core_config.get_tables(cfg),
+            # La Caja 1 manda: la caja cliente muestra este aviso (Fase U).
+            "licencia_modo": licencia.get_modo(),
+            "licencia_aviso": licencia.get_aviso(),
         })
 
     # ---------- Productos ----------
@@ -455,6 +465,9 @@ def run(host="0.0.0.0", port=8780, bootstrap=True):
     """
     if bootstrap:
         db_manager.bootstrap()
+        # API sola (sin la app): decide el modo de la licencia al partir.
+        # Con la app, main() ya lo decidio y lo comparte (mismo proceso).
+        licencia.decidir_modo_al_abrir()
     ensure_api_token()  # sin clave la API no arranca abierta: se genera y se guarda
     ensure_inventory_key()  # clave de solo lectura para el inventario del telefono
     run_simple(host, port, create_app(), threaded=True, use_reloader=False, use_debugger=False)

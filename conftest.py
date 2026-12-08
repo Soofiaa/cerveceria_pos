@@ -52,6 +52,36 @@ def _datos_reales_intactos():
         pytest.fail("La suite modifico datos reales del usuario: " + ", ".join(cambiados))
 
 
+@pytest.fixture(autouse=True)
+def _modo_licencia_normal_por_defecto(monkeypatch, tmp_path):
+    """Licencia (Fase U): cada test parte en modo "normal".
+
+    La app decide el modo al abrir leyendo licencia.json; en los tests no hay
+    licencia (USERPROFILE es temporal), asi que main() quedaria en solo lectura
+    y ningun test de UI podria escribir. Por eso aqui decidir_modo_al_abrir
+    conserva el modo vigente sin leer archivos. Los tests de la escalera piden
+    la fixture `escalera_real` (tests/test_licencia_u.py) para usar la real.
+    El reloj se guarda en una carpeta temporal por test.
+    """
+    from core import licencia
+
+    licencia.set_modo("normal")
+    monkeypatch.setattr(licencia, "RELOJ_PATH", str(tmp_path / "licencia.ultima_fecha_vista"))
+    monkeypatch.setattr(licencia, "_decidir_modo_real", licencia.decidir_modo_al_abrir, raising=False)
+    monkeypatch.setattr(licencia, "decidir_modo_al_abrir",
+                        lambda *a, **k: {"modo": licencia.get_modo(), "aviso": licencia.get_aviso()})
+    yield
+    licencia.set_modo("normal")
+
+
+@pytest.fixture
+def escalera_real(_modo_licencia_normal_por_defecto, monkeypatch):
+    """Usa la decision real de la licencia al abrir la app (tests de la escalera)."""
+    from core import licencia
+
+    monkeypatch.setattr(licencia, "decidir_modo_al_abrir", licencia._decidir_modo_real)
+
+
 @pytest.fixture
 def temp_db(monkeypatch):
     """

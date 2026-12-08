@@ -7,6 +7,7 @@ que deja el sistema listo para conectar un proveedor mas adelante.
 from typing import Any, Dict, List, Optional, Tuple
 from core import config as core_config
 from core import db_manager
+from core import licencia
 from core.time_utils import now_local_str
 
 
@@ -51,6 +52,7 @@ def registrar_documento(sale_id: int) -> Optional[Dict[str, Any]]:
     IDEMPOTENTE: si ya existe un documento para esa venta, lo devuelve sin
     duplicar (apoyado en el UNIQUE de sale_id).
     """
+    licencia.exigir_escritura()
     with db_manager.get_conn() as con:
         cur = con.cursor()
         cur.execute("SELECT total FROM sales WHERE id=?", (sale_id,))
@@ -119,6 +121,7 @@ def procesar_documento(
     proveedor='simulacion' y la referencia devuelta. Si lanza EmisorError,
     pasa a 'error' con el mensaje guardado. Nunca propaga la excepcion.
     """
+    licencia.exigir_escritura()
     if emisor is None:
         emisor = EmisorSimulado()
 
@@ -170,6 +173,7 @@ def procesar_documento(
 
 def procesar_pendientes(emisor: Optional[Any] = None) -> List[Dict[str, Any]]:
     """Procesa todos los documentos en 'pendiente' o 'error' (cola de reintentos)."""
+    licencia.exigir_escritura()
     with db_manager.get_conn() as con:
         cur = con.cursor()
         cur.execute("""
@@ -183,6 +187,8 @@ def procesar_pendientes(emisor: Optional[Any] = None) -> List[Dict[str, Any]]:
 
 def tras_cobro(sale_id: int, emisor: Optional[Any] = None) -> None:
     """Gancho post-cobro (LocalBackend y ruta de cobro de la API). Nunca lanza."""
+    if licencia.solo_lectura():  # no-op: el cobro ya lo bloquea sales_service
+        return
     try:
         if not core_config.load_config().get("dte_enabled"):
             return
@@ -195,6 +201,8 @@ def tras_cobro(sale_id: int, emisor: Optional[Any] = None) -> None:
 
 def tras_anulacion(sale_id: int) -> None:
     """Gancho post-anulacion. Nunca lanza."""
+    if licencia.solo_lectura():  # no-op: la anulacion ya la bloquea sales_service
+        return
     try:
         anular_documento(sale_id)
     except Exception:
@@ -206,6 +214,7 @@ def anular_documento(sale_id: int) -> None:
 
     Si no tiene documento, no hace nada.
     """
+    licencia.exigir_escritura()
     with db_manager.get_conn() as con:
         cur = con.cursor()
         cur.execute("""

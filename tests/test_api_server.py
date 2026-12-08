@@ -82,7 +82,9 @@ def test_config_devuelve_datos_del_negocio_para_el_comprobante(client, tmp_path)
     body = client.get("/api/config").get_json()
     assert body == {"business_name": "Cervecería Ñandú", "rut": "76.1-7", "address": "Calle 1",
                     "phone": "56912345678", "ticket_prefix": "Mesa",
-                    "tables_enabled": False, "tables": [f"Mesa {i}" for i in range(1, 7)]}
+                    "tables_enabled": False, "tables": [f"Mesa {i}" for i in range(1, 7)],
+                    # Fase U: la Caja 1 informa su modo de licencia a las cajas cliente.
+                    "licencia_modo": "normal", "licencia_aviso": None}
 
 
 def test_ruta_inexistente_y_metodo_no_permitido_son_json(client):

@@ -112,8 +112,8 @@ def test_estados_formato_emisor(vence, estado, dias):
 
 def test_describir_formato_emisor_muestra_fecha():
     lineas, aviso = licencia.describir(_ok(_payload(vence_en="2026-12-08T12:00:00.123456+00:00")), HOY)
-    assert "Vence el 08-12-2026 (quedan 1 días)." in lineas
-    assert lineas[-1] == "Estado: Por vencer" and aviso == "La licencia vence en 1 días."
+    assert "Vence el 08-12-2026 (queda 1 día)." in lineas
+    assert lineas[-1] == "Estado: Por vencer" and aviso == "La licencia vence en 1 día."
 
 
 def test_formato_emisor_se_pasa_a_fecha_local():
@@ -278,23 +278,29 @@ def _arrancar(cfg_aislada, contenido):
     return page, badge
 
 
-@pytest.mark.parametrize("contenido, aviso", [
-    (None, None),
-    ("{roto", None),
-    (json.dumps(_firmar(_payload(vence_en="2000-01-01"))), "vencida"),
+# Fase U cambio la regla de la Fase T ("nada se bloquea"): sin licencia valida
+# la app abre igual, pero en solo lectura y con el aviso permanente (banner).
+@pytest.mark.parametrize("contenido", [
+    None,
+    "{roto",
+    json.dumps(_firmar(_payload(vence_en="2000-01-01"))),
 ])
-def test_arranque_nunca_bloquea(temp_db, cfg_aislada, contenido, aviso):
-    _page, badge = _arrancar(cfg_aislada, contenido)
-    assert badge.visible is bool(aviso)
-    if aviso:
-        assert aviso in badge.content.controls[1].value
+def test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura(
+        temp_db, cfg_aislada, escalera_real, contenido):
+    page, badge = _arrancar(cfg_aislada, contenido)
+    banner = page.controls[0].controls[-1]
+    assert badge.visible is False
+    assert banner.visible is True and banner.content.controls[1].value.startswith("Solo lectura.")
+    assert licencia.get_modo() == licencia.SOLO_LECTURA
 
 
-def test_arranque_avisa_por_vencer(temp_db, cfg_aislada):
+def test_arranque_avisa_por_vencer(temp_db, cfg_aislada, escalera_real):
     from datetime import timedelta
     vence = (date.today() + timedelta(days=3)).isoformat()
-    _page, badge = _arrancar(cfg_aislada, json.dumps(_firmar(_payload(vence_en=vence))))
-    assert badge.visible and "vence en 3 días" in badge.content.controls[1].value
+    page, badge = _arrancar(cfg_aislada, json.dumps(_firmar(_payload(vence_en=vence))))
+    # El badge (aviso "faltan X días") sigue visible solo en modo "aviso".
+    assert badge.visible is True and "vence en 3 días" in badge.content.controls[1].value
+    assert licencia.get_modo() == "aviso"
 
 
 def test_licencia_json_corrupto(tmp_path):

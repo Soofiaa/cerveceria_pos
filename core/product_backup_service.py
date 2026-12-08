@@ -2,6 +2,7 @@
 import os
 import csv
 from core.db_manager import get_conn
+from core.licencia import exigir_escritura
 
 
 def export_products_csv(path: str):
@@ -59,6 +60,7 @@ def import_products_csv(path: str):
     Devuelve un dict con contadores:
         {"created": n, "updated": m, "skipped": k}
     """
+    exigir_escritura()
     created = 0
     updated = 0
     skipped = 0

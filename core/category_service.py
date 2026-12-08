@@ -1,8 +1,10 @@
 import sqlite3
 from typing import List, Dict, Any
 from core.db_manager import get_conn
+from core.licencia import exigir_escritura
 
 def create_category(name: str) -> int:
+    exigir_escritura()
     name = (name or "").strip()
     if not name:
         raise ValueError("El nombre de la categoría no puede estar vacío.")
@@ -30,6 +32,7 @@ def list_categories() -> List[Dict[str, Any]]:
         return [{"id": r[0], "name": r[1], "product_count": r[2]} for r in cur.fetchall()]
 
 def rename_category(category_id: int, name: str) -> None:
+    exigir_escritura()
     name = (name or "").strip()
     if not name:
         raise ValueError("El nombre de la categoría no puede estar vacío.")
@@ -42,6 +45,7 @@ def rename_category(category_id: int, name: str) -> None:
             raise ValueError("Ya existe una categoría con ese nombre.")
 
 def delete_category(category_id: int) -> None:
+    exigir_escritura()
     # Explícito: no depender de que la FK tenga ON DELETE SET NULL en bases antiguas.
     with get_conn() as con:
         con.execute("UPDATE products SET category_id=NULL WHERE category_id=?", (category_id,))

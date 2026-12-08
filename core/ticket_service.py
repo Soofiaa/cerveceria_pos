@@ -2,6 +2,7 @@
 import sqlite3
 from typing import List, Dict, Optional, Any, Tuple
 from core.db_manager import get_conn, ensure_common_product_exists
+from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
 
 # -------- Helpers internos --------
@@ -38,6 +39,7 @@ def _insert_ticket(cur, name, table_name):
 
 def create_ticket(name: Optional[str] = None, table_name: Optional[str] = None) -> int:
     """Con table_name el nombre visible es el de la mesa. Para no duplicar una mesa usa ticket_for_table."""
+    exigir_escritura()
     with get_conn() as con:
         cur = con.cursor()
         tid = _insert_ticket(cur, name, table_name)
@@ -52,6 +54,8 @@ def ticket_for_table(table_name: str) -> int:
         cur.execute("BEGIN IMMEDIATE")
         cur.execute("SELECT id FROM open_tickets WHERE table_name=? ORDER BY id LIMIT 1", (table_name,))
         row = cur.fetchone()
+        if not row:
+            exigir_escritura()  # devolver la mesa existente es lectura; crearla no
         tid = row[0] if row else _insert_ticket(cur, None, table_name)
         con.commit()
         return tid
@@ -77,6 +81,7 @@ def tables_state() -> List[Dict[str, Any]]:
     return out
 
 def rename_ticket(ticket_id: int, name: Optional[str]) -> None:
+    exigir_escritura()
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
@@ -88,6 +93,7 @@ def rename_ticket(ticket_id: int, name: Optional[str]) -> None:
         con.commit()
 
 def set_pay_method(ticket_id: int, pay_method: Optional[str]) -> None:
+    exigir_escritura()
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
@@ -99,6 +105,7 @@ def set_pay_method(ticket_id: int, pay_method: Optional[str]) -> None:
         con.commit()
 
 def delete_ticket(ticket_id: int) -> None:
+    exigir_escritura()
     with get_conn() as con:
         con.execute("DELETE FROM open_tickets WHERE id=?", (ticket_id,))
         con.commit()
@@ -211,6 +218,7 @@ def list_items(ticket_id: int) -> List[Dict[str, Any]]:
 
 def add_item(ticket_id: int, product_id: int, qty: int, unit_price: int) -> int:
     """Si existe línea del mismo producto y mismo precio, acumula cantidad; si no, crea línea nueva."""
+    exigir_escritura()
     qty = int(qty)
     unit_price = int(unit_price)
     if qty <= 0 or unit_price < 0:
@@ -263,6 +271,7 @@ def add_common_item(
     Agrega un producto común usando el product_id especial 'Producto común'.
     - gain_per_unit: ganancia por unidad (ya calculada en la UI).
     """
+    exigir_escritura()
     qty = int(qty)
     unit_price = int(unit_price)
     gain_per_unit = int(gain_per_unit)
@@ -296,6 +305,7 @@ def add_common_item(
 
 
 def remove_item(item_id: int) -> None:
+    exigir_escritura()
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("SELECT ticket_id FROM open_ticket_items WHERE id=?", (item_id,))
@@ -314,6 +324,7 @@ def adjust_item_qty(item_id: int, delta: int) -> Optional[int]:
     Si la cantidad resultante es <= 0, elimina la línea.
     Recalcula totales.
     """
+    exigir_escritura()
     if delta == 0:
         raise ValueError("El delta debe ser distinto de 0.")
 
@@ -343,6 +354,7 @@ def adjust_item_qty(item_id: int, delta: int) -> Optional[int]:
 
 def update_item_qty(item_id: int, new_qty: int) -> None:
     """Actualiza la cantidad de una línea. Si new_qty <= 0, elimina la línea."""
+    exigir_escritura()
     new_qty = int(new_qty)
     with get_conn() as con:
         cur = con.cursor()
@@ -362,6 +374,7 @@ def update_item_qty(item_id: int, new_qty: int) -> None:
 
 def calc_ticket_totals(ticket_id: int) -> Tuple[int, int, int]:
     """Devuelve (subtotal, 0, total). Segundo valor queda 0 por compatibilidad con UI previa."""
+    exigir_escritura()  # recalcula y guarda pending_total
     with get_conn() as con:
         subtotal, total = _recalc_ticket_totals(con, ticket_id)
         con.commit()

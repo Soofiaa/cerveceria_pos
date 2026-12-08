@@ -24,6 +24,7 @@ import base64
 from core import product_backup_service as pbs
 from core import product_service as ps
 from core import category_service as cs
+from core import licencia as core_licencia
 from core.utils_format import fmt_money as _fmt_money
 from flet_app import multicaja
 from flet_app.config_view import _ip_local, _qr_svg, INVENTARIO_PUERTO
@@ -79,6 +80,7 @@ class ProductosView(ft.Column):
         super().__init__(expand=True, spacing=10)
         self._page = page
         self.on_products_changed = on_products_changed
+        self.read_only = False  # Fase U: lo fija main() segun la licencia
 
         self.search = ft.TextField(
             hint_text="Buscar por nombre o código",
@@ -138,6 +140,16 @@ class ProductosView(ft.Column):
         # pagina. NO va en page.overlay: ahi el cliente lo trata como
         # control visual y muestra "Unknown control: FilePicker".
         self.picker = ft.FilePicker()
+        self.btn_add = ft.FilledButton(
+            "Agregar producto",
+            on_click=self._on_add,
+            style=_state_style(PRIMARY, PRIMARY_TEXT),
+        )
+        self.btn_categories = ft.TextButton(
+            "Categorías",
+            on_click=self._open_categories_dialog,
+            style=ft.ButtonStyle(color=PRIMARY),
+        )
 
         self.controls = [
             ft.Row(
@@ -158,16 +170,8 @@ class ProductosView(ft.Column):
             ),
             ft.Row(
                 [
-                    ft.FilledButton(
-                        "Agregar producto",
-                        on_click=self._on_add,
-                        style=_state_style(PRIMARY, PRIMARY_TEXT),
-                    ),
-                    ft.TextButton(
-                        "Categorías",
-                        on_click=self._open_categories_dialog,
-                        style=ft.ButtonStyle(color=PRIMARY),
-                    ),
+                    self.btn_add,
+                    self.btn_categories,
                     ft.TextButton(
                         "Ver en el teléfono",
                         on_click=self._open_telefono_dialog,
@@ -196,6 +200,20 @@ class ProductosView(ft.Column):
             await self.search.focus()
         except Exception:
             pass
+
+    # ---------- Solo lectura (Fase U) ----------
+    def set_read_only(self, value):
+        """Deshabilita crear/editar/quitar/reactivar y categorias. Ver, buscar,
+        exportar y el telefono siguen disponibles."""
+        self.read_only = bool(value)
+        self.btn_add.disabled = self.read_only
+        self.btn_categories.disabled = self.read_only
+
+    def _blocked(self):
+        if self.read_only:
+            self._show_message(core_licencia.get_aviso() or core_licencia.MENSAJE_SOLO_LECTURA)
+            return True
+        return False
 
     # ---------- Avisos y confirmaciones (page.overlay, como en main.py) ----------
     def _display_dialog(self, dlg):
@@ -299,6 +317,7 @@ class ProductosView(ft.Column):
                 ft.TextButton(
                     "Editar",
                     on_click=self._make_edit_handler(pid),
+                    disabled=self.read_only,
                     style=ft.ButtonStyle(color=PRIMARY),
                 )
             ]
@@ -309,7 +328,7 @@ class ProductosView(ft.Column):
                         tooltip="Producto especial, no se puede quitar"
                         if is_common_product(p)
                         else None,
-                        disabled=is_common_product(p),
+                        disabled=is_common_product(p) or self.read_only,
                         on_click=lambda e, pid=pid, name=p["name"]: self._confirm_delete(pid, name),
                         style=ft.ButtonStyle(color=ERROR),
                     )
@@ -318,6 +337,7 @@ class ProductosView(ft.Column):
                 acciones.append(
                     ft.TextButton(
                         "Reactivar",
+                        disabled=self.read_only,
                         on_click=lambda e, pid=pid, name=p["name"]: self._confirm_reactivar(pid, name),
                         style=ft.ButtonStyle(color=PRIMARY),
                     )
@@ -356,6 +376,8 @@ class ProductosView(ft.Column):
         return handler
 
     async def _open_dialog(self, product_id=None):
+        if self._blocked():
+            return
         is_edit = product_id is not None
         data = None
         if is_edit:
@@ -422,7 +444,7 @@ class ProductosView(ft.Column):
                 cname = (in_cat_name.value or "").strip()
                 try:
                     new_id = cs.create_category(cname)
-                except ValueError as exc:
+                except (ValueError, core_licencia.SoloLecturaError) as exc:
                     err_cat.value = str(exc)
                     self._page.update()
                     return
@@ -508,7 +530,7 @@ class ProductosView(ft.Column):
                         min_stock=min_stock,
                         category_id=category_id,
                     )
-            except ValueError as exc:
+            except (ValueError, core_licencia.SoloLecturaError) as exc:
                 error_lbl.value = str(exc)
                 self._page.update()
                 return
@@ -539,6 +561,8 @@ class ProductosView(ft.Column):
     # Son sincronas a proposito (no esperan nada): se llaman desde lambdas
     # de botones y desde do_delete, y asi siempre se ejecutan.
     def _confirm_delete(self, product_id, name):
+        if self._blocked():
+            return
         if name.strip().lower() == COMMON_PRODUCT_NAME.lower():
             self._show_message(
                 "Producto común es un producto especial y no se puede quitar."
@@ -548,6 +572,9 @@ class ProductosView(ft.Column):
         def do_delete():
             try:
                 ps.delete_product(product_id)
+            except core_licencia.SoloLecturaError as exc:
+                self._show_message(exc.mensaje)
+                return
             except ValueError as exc:
                 self._offer_deactivate(product_id, str(exc))
                 return
@@ -571,7 +598,7 @@ class ProductosView(ft.Column):
         def do_deactivate(e):
             try:
                 ps.desactivar_producto(product_id)
-            except ValueError as exc:
+            except (ValueError, core_licencia.SoloLecturaError) as exc:
                 self._close_dialog(dlg)
                 self._show_message(str(exc))
                 return
@@ -592,8 +619,15 @@ class ProductosView(ft.Column):
         self._display_dialog(dlg)
 
     def _confirm_reactivar(self, product_id, name):
+        if self._blocked():
+            return
+
         def do_reactivate():
-            ps.reactivar_producto(product_id)
+            try:
+                ps.reactivar_producto(product_id)
+            except core_licencia.SoloLecturaError as exc:
+                self._show_message(exc.mensaje)
+                return
             self.load_data()
             self._notify_changed()
             self._show_message("Producto reactivado.")
@@ -671,6 +705,8 @@ class ProductosView(ft.Column):
 
     # ---------- Categorías ----------
     def _open_categories_dialog(self, e=None):
+        if self._blocked():
+            return
         cats = cs.list_categories()
         rows = [
             ft.Row([
@@ -706,7 +742,7 @@ class ProductosView(ft.Column):
         def save(e):
             try:
                 cs.rename_category(category_id, in_name.value)
-            except ValueError as exc:
+            except (ValueError, core_licencia.SoloLecturaError) as exc:
                 err_cat.value = str(exc)
                 self._page.update()
                 return
@@ -722,7 +758,11 @@ class ProductosView(ft.Column):
 
     def _confirm_delete_category(self, list_dlg, category_id, name):
         def do_delete():
-            cs.delete_category(category_id)
+            try:
+                cs.delete_category(category_id)
+            except core_licencia.SoloLecturaError as exc:
+                self._show_message(exc.mensaje)
+                return
             self._close_dialog(list_dlg)
             self._open_categories_dialog()
 

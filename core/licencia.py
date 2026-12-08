@@ -27,7 +27,180 @@ MCowBQYDK2VwAyEAfjXecbCXrifWeXh3dd8rdmpfg3nZf6XDXWKHFfySi2s=
 
 LICENCIA_PATH = os.path.join(core_config.USER_DATA_DIR, "licencia.json")
 
+# Reloj atrasado: ultima fecha en que se vio la app abierta. Archivo aparte:
+# licencia.json es el archivo firmado y se guarda tal como llega del emisor.
+RELOJ_PATH = os.path.join(core_config.USER_DATA_DIR, "licencia.ultima_fecha_vista")
+
 ESTADOS = ("vigente", "por_vencer", "gracia", "vencida", "perpetua")
+
+# ---------- Escalera (Fase U) ----------
+MODOS = ("normal", "aviso", "gracia", "solo_lectura")
+SOLO_LECTURA = "solo_lectura"
+
+MENSAJE_SIN_LICENCIA = ("Sin licencia: la app abre en solo lectura. "
+                        "Carga una licencia vigente en Configuración para operar.")
+MENSAJE_SOLO_LECTURA = ("La licencia no permite escribir: la app está en solo lectura. "
+                        "Carga una licencia vigente en Configuración.")
+MENSAJE_RELOJ_ATRASADO = ("El reloj del equipo está atrasado: la fecha es anterior a la última vez que se abrió la app. "
+                          "Ajusta la fecha y hora del sistema; mientras tanto la app queda en solo lectura.")
+
+
+class SoloLecturaError(PermissionError):
+    """Se intentó escribir con la app en solo lectura.
+
+    Subclase de PermissionError a propósito: quien no la conozca la trata como
+    error de permisos, y la UI la atrapa para mostrar el mensaje claro.
+    """
+
+    def __init__(self, mensaje=None):
+        self.mensaje = mensaje or MENSAJE_SOLO_LECTURA
+        super().__init__(self.mensaje)
+
+
+# Modo vigente. Lo fija main() al abrir la app (o la API de la Caja 1) y solo
+# cambia al cargar una licencia válida en Configuración: nunca por el paso del
+# tiempo, para no bloquear a mitad de una venta.
+# shortcut: arranca en "normal" para no romper los tests de servicios, que
+# mutan datos sin pasar por la app. La app siempre llama a set_modo() al abrir.
+_estado = {"modo": "normal", "aviso": None}
+
+
+def set_modo(modo, aviso=None):
+    """Fija el modo de la app. Devuelve el modo efectivo (uno de MODOS)."""
+    _estado["modo"] = modo if modo in MODOS else SOLO_LECTURA
+    _estado["aviso"] = aviso
+    return _estado["modo"]
+
+
+def get_modo():
+    """Modo vigente (ver MODOS)."""
+    return _estado["modo"]
+
+
+def get_aviso():
+    """Aviso del modo vigente (None en normal)."""
+    return _estado["aviso"]
+
+
+def decidir_modo_al_abrir(resultado=None, hoy=None, reloj_path=None):
+    """Decide el modo UNA vez, al abrir la app, y lo deja fijo.
+
+    Si la licencia vence con la app abierta el modo no cambia: el bloqueo rige
+    en el próximo arranque y nunca interrumpe un cobro en curso. Devuelve
+    {"modo", "aviso"}.
+    """
+    atrasado, hoy = verificar_reloj(hoy, reloj_path)
+    if atrasado:
+        set_modo(SOLO_LECTURA, MENSAJE_RELOJ_ATRASADO)
+    else:
+        if resultado is None:
+            resultado = leer_licencia_archivo()
+        m = modo_licencia(resultado, hoy)
+        set_modo(m["modo"], m["aviso"])
+    return {"modo": get_modo(), "aviso": get_aviso()}
+
+
+def aplicar_licencia_cargada(resultado, hoy=None, reloj_path=None):
+    """Única vía para cambiar el modo con la app abierta: la persona cargó una
+    licencia en Configuración. Si la licencia permite operar, desbloquea sin
+    reiniciar. Nunca baja el modo a solo lectura a mitad de una sesión (una
+    licencia vencida cargada rige en el próximo arranque). Con el reloj
+    atrasado sigue en solo lectura. Devuelve {"modo", "aviso"}.
+    """
+    atrasado, hoy = verificar_reloj(hoy, reloj_path)
+    if atrasado:
+        set_modo(SOLO_LECTURA, MENSAJE_RELOJ_ATRASADO)
+    else:
+        m = modo_licencia(resultado, hoy)
+        if m["modo"] != SOLO_LECTURA:
+            set_modo(m["modo"], m["aviso"])
+    return {"modo": get_modo(), "aviso": get_aviso()}
+
+
+def solo_lectura():
+    """True si la app está en solo lectura (ninguna escritura debe pasar)."""
+    return _estado["modo"] == SOLO_LECTURA
+
+
+def exigir_escritura():
+    """Lanza SoloLecturaError si la app está en solo lectura.
+
+    La llaman los servicios de core/ antes de cualquier mutación (tickets,
+    productos, ventas, config): así el bloqueo cubre UI y API por igual, no
+    solo los botones.
+    """
+    if solo_lectura():
+        raise SoloLecturaError(_estado.get("aviso"))
+
+
+def _dias_texto(n):
+    n = int(n)
+    return f"{n} día" if abs(n) == 1 else f"{n} días"
+
+
+def modo_licencia(resultado, ahora=None):
+    """Modo de la app desde el resultado COMPLETO de la licencia.
+
+    Recibe {"existe": bool, "valida": bool, "motivo": str, "payload": dict|None}
+    porque sin licencia y con licencia inválida también son solo lectura.
+    Devuelve {"modo": uno de MODOS, "aviso": str|None}.
+    - perpetua y vigente -> "normal" (perpetua nunca entra a la escalera).
+    - por_vencer -> "aviso": se avisa y todo funciona.
+    - gracia -> "gracia": se avisa y todo funciona.
+    - vencida, sin licencia o inválida -> "solo_lectura".
+    """
+    ahora = ahora or date.today()
+    if not isinstance(resultado, dict) or not resultado.get("existe"):
+        return {"modo": SOLO_LECTURA, "aviso": MENSAJE_SIN_LICENCIA}
+    if not resultado.get("valida"):
+        motivo = resultado.get("motivo") or "firma incorrecta"
+        return {"modo": SOLO_LECTURA, "aviso": f"Licencia inválida ({motivo}). La app abre en solo lectura."}
+    est = estado_licencia(resultado.get("payload"), ahora)
+    estado, dias = est["estado"], est["dias_restantes"]
+    if estado == "perpetua":
+        return {"modo": "normal", "aviso": None}
+    if estado == "vigente":
+        return {"modo": "normal", "aviso": None}
+    if estado == "por_vencer":
+        return {"modo": "aviso", "aviso": f"La licencia vence en {_dias_texto(dias)}."}
+    if estado == "gracia":
+        return {"modo": "gracia",
+                "aviso": f"La licencia está vencida, en período de gracia (hace {_dias_texto(-dias)}). Todo sigue funcionando."}
+    return {"modo": SOLO_LECTURA,
+            "aviso": "La licencia está vencida. La app queda en solo lectura hasta que cargues una licencia vigente."}
+
+
+def _leer_ultima_fecha(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return _parse_fecha_dia(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def verificar_reloj(hoy=None, path=None):
+    """Control de reloj atrasado. Devuelve (atrasado: bool, hoy: date).
+
+    `atrasado` es True cuando hoy es anterior a la última fecha en que se abrió
+    la app (alguien movió el reloj del equipo hacia atrás). El archivo solo se
+    actualiza cuando hoy es mayor o igual: un reloj atrasado nunca puede
+    "desactualizar" el registro. Si no se puede escribir, se sigue comparando.
+    """
+    hoy = hoy or date.today()
+    path = path or RELOJ_PATH
+    ultima = _leer_ultima_fecha(path)
+    if ultima is not None and hoy < ultima:
+        return True, hoy
+    if ultima is None or hoy > ultima:
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = f"{path}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(hoy.isoformat())
+            os.replace(tmp, path)
+        except OSError:
+            pass
+    return False, hoy
 
 
 def _b64url_decode(texto):
@@ -191,11 +364,11 @@ def describir(resultado, ahora=None):
         if dias is None:
             lineas.append(f"Vencimiento: {vence}.")
         elif dias >= 0:
-            lineas.append(f"Vence el {vence} (quedan {dias} días).")
+            lineas.append(f"Vence el {vence} ({'queda' if dias == 1 else 'quedan'} {_dias_texto(dias)}).")
         else:
-            lineas.append(f"Venció el {vence} (hace {-dias} días).")
+            lineas.append(f"Venció el {vence} (hace {_dias_texto(-dias)}).")
         if est["estado"] == "por_vencer":
-            aviso = f"La licencia vence en {dias} días."
+            aviso = f"La licencia vence en {_dias_texto(dias)}."
         elif est["estado"] in ("gracia", "vencida"):
             aviso = "La licencia está vencida. Renuévala en Configuración."
     lineas.append(f"Estado: {ETIQUETAS[est['estado']]}")
