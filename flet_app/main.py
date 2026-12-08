@@ -1888,6 +1888,8 @@ def main(page: ft.Page, restore=None):
             apply_view("pos")
 
     def after_login():
+        if backend.is_remote and not conn["online"]:
+            retry_connection()  # la conexion pudo corregirse desde el login
         paint_session()
         refresh_hoy()
         page.update()

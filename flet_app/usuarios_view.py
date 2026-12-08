@@ -11,8 +11,10 @@ Los permisos los vuelven a revisar core/ y la API; aqui solo se pregunta.
 
 import flet as ft
 
+from core import config as core_config
 from core import session
 from core import user_service as us
+from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
 
 
@@ -98,14 +100,57 @@ def open_login(page, backend, on_done):
         _close(page, dlg)
         open_login(page, backend, on_done)
 
+    actions = [ft.TextButton("Reintentar", on_click=reintentar), ft.FilledButton("Entrar", on_click=entrar)]
+    if backend.is_remote:
+        # Sin sesion solo se puede corregir la conexion; el resto de Configuracion es de admin.
+        actions.insert(0, ft.TextButton("Conexión con la Caja 1", icon=ft.Icons.LAN,
+                                        on_click=lambda e: open_connection(page, backend, dlg, reintentar)))
     pin.on_submit = entrar
     dlg = ft.AlertDialog(
         modal=True,
         title=ft.Text("Iniciar sesión"),
         content=ft.Column([elegido, pin, error], tight=True, width=320),
-        actions=[ft.TextButton("Reintentar", on_click=reintentar), ft.FilledButton("Entrar", on_click=entrar)],
+        actions=actions,
     )
     _open(page, dlg)
+
+
+def open_connection(page, backend, login_dlg, reabrir_login):
+    """Caja cliente sin sesion: corregir direccion y clave de la Caja 1. Nada mas."""
+    cfg = core_config.load_config()
+    url = ft.TextField(label="Dirección de la Caja 1", value=cfg.get("server_url") or "", width=320)
+    clave = ft.TextField(label="Clave de la Caja 1", value=cfg.get("api_token") or "", width=320,
+                         password=True, can_reveal_password=True)
+    error = ft.Text("", color=ft.Colors.RED_700, size=12)
+
+    def guardar(e=None):
+        try:
+            nueva_url, nueva_clave = multicaja.save_client_connection(url.value, clave.value)
+        except (ValueError, OSError) as exc:
+            error.value = str(exc)
+            page.update()
+            return
+        # Se aplica al momento: el login vuelve a intentar con la Caja 1 corregida.
+        backend.base_url = nueva_url
+        backend._headers = {"X-Caja-Token": nueva_clave}
+        _close(page, sub)
+        reabrir_login()
+
+    def cancelar(e=None):
+        _close(page, sub)
+        login_dlg.open = True
+        page.update()
+
+    clave.on_submit = guardar
+    sub = ft.AlertDialog(
+        modal=True,
+        title=ft.Text("Conexión con la Caja 1"),
+        content=ft.Column([ft.Text("Si la Caja 1 cambió de dirección o de clave, corrígela aquí.", size=13),
+                           url, clave, error], tight=True, width=340),
+        actions=[ft.TextButton("Cancelar", on_click=cancelar), ft.FilledButton("Guardar y reintentar", on_click=guardar)],
+    )
+    login_dlg.open = False  # un modal a la vez; Cancelar lo vuelve a mostrar
+    _open(page, sub)
 
 
 def require_session(page, backend, on_done):

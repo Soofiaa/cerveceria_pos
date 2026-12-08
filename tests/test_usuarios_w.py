@@ -243,3 +243,98 @@ def test_ui_cajero_no_ve_reportes_ni_configuracion(temp_db, tmp_path, monkeypatc
     tabs = _pestanas(_main())
     assert tabs["POS"].visible is not False and tabs["Productos"].visible is not False
     assert tabs["Reportes"].visible is False and tabs["Configuración"].visible is False
+
+
+# ---------- Caja cliente: corregir la conexion desde el login ----------
+def _cliente_mal_configurado(api, tmp_path, monkeypatch):
+    """Caja cliente cuya config apunta a una Caja 1 vieja con una clave vieja."""
+    from flet_app import backend as backend_mod
+    from flet_app import main as pos_main
+
+    class Sesion:
+        """La Caja 1 solo responde en caja1-nueva con la clave correcta."""
+
+        def request(self, method, url, timeout=None, headers=None, json=None, params=None):
+            import requests
+            if not url.startswith("http://caja1-nueva:8780"):
+                raise requests.ConnectionError("no hay nada en esa direccion")
+            return _FlaskSession(api).request(method, url, headers=headers, json=json, params=params)
+
+    cfg = dict(core_config.load_config(), mode="client", server_url="http://caja1-vieja:8780",
+               api_token="clave-vieja")
+    core_config.save_config(cfg, interno=True)
+    monkeypatch.setattr(pos_main, "make_backend", lambda settings=None, session=None: backend_mod.RemoteBackend(
+        settings["server_url"], Sesion(), settings["api_token"]))
+    session.cerrar()
+
+
+def _abiertos(page):
+    import flet as ft
+    return [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open]
+
+
+def _boton(dlg, texto):
+    return next(b for b in dlg.actions if getattr(b, "content", None) == texto or getattr(b, "text", None) == texto)
+
+
+def test_login_de_caja_cliente_permite_corregir_la_conexion(api, tmp_path, monkeypatch):
+    us.create_user("Remota", "cajero", "2468")
+    _cliente_mal_configurado(api, tmp_path, monkeypatch)
+    page = _main()
+    (login,) = _abiertos(page)
+    assert login.title.value == "Iniciar sesión" and login.content.controls[0].options == []
+
+    _boton(login, "Conexión con la Caja 1").on_click(None)
+    (conexion,) = _abiertos(page)
+    assert conexion.title.value == "Conexión con la Caja 1"
+    # Solo direccion y clave: nada mas de Configuracion
+    campos = [c for c in conexion.content.controls if hasattr(c, "label")]
+    assert [c.label for c in campos] == ["Dirección de la Caja 1", "Clave de la Caja 1"]
+
+    campos[0].value, campos[1].value = "caja1-nueva", TOKEN
+    _boton(conexion, "Guardar y reintentar").on_click(None)
+
+    cfg = core_config.load_config()
+    assert cfg["server_url"] == "http://caja1-nueva:8780" and cfg["api_token"] == TOKEN
+    assert cfg["mode"] == "client" and cfg["business_name"] == core_config.DEFAULT_CONFIG["business_name"]
+    (login2,) = _abiertos(page)
+    elegido, pin = login2.content.controls[0], login2.content.controls[1]
+    assert sorted([o.key for o in elegido.options]) == ["AdminTest", "Remota"]  # ya conecta con la Caja 1 nueva
+    elegido.value, pin.value = "Remota", "2468"
+    _boton(login2, "Entrar").on_click(None)
+    assert session.actual()["nombre"] == "Remota" and _abiertos(page) == []
+
+
+def test_conexion_invalida_no_se_guarda(api, tmp_path, monkeypatch):
+    _cliente_mal_configurado(api, tmp_path, monkeypatch)
+    page = _main()
+    _boton(_abiertos(page)[0], "Conexión con la Caja 1").on_click(None)
+    (conexion,) = _abiertos(page)
+    url, clave = conexion.content.controls[1], conexion.content.controls[2]
+    url.value, clave.value = "no es una direccion", TOKEN
+    _boton(conexion, "Guardar y reintentar").on_click(None)
+    assert conexion.content.controls[3].value and core_config.load_config()["server_url"] == "http://caja1-vieja:8780"
+    _boton(conexion, "Cancelar").on_click(None)
+    assert [d.title.value for d in _abiertos(page)] == ["Iniciar sesión"]
+
+
+def test_sin_sesion_el_resto_de_configuracion_sigue_bloqueado(api, tmp_path, monkeypatch):
+    from flet_app import multicaja
+    _cliente_mal_configurado(api, tmp_path, monkeypatch)
+    page = _main()
+    tabs = __import__("tests.test_flet_reportes_config", fromlist=["_pestanas"])._pestanas(page)
+    assert tabs["Configuración"].visible is False and tabs["Reportes"].visible is False
+    with pytest.raises(SinSesionError):
+        core_config.save_config(dict(core_config.load_config(), business_name="Hackeado"))
+    with pytest.raises(SinSesionError):
+        multicaja.save_caja_settings(mode="server")
+
+
+def test_caja_1_no_ofrece_ni_acepta_cambiar_conexion_sin_sesion(temp_db, tmp_path, monkeypatch):
+    from flet_app import multicaja
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    session.cerrar()
+    (login,) = _abiertos(_main())
+    assert not any(getattr(b, "content", None) == "Conexión con la Caja 1" for b in login.actions)
+    with pytest.raises(ValueError):
+        multicaja.save_client_connection("192.168.1.20", "x")  # una Caja 1 no se vuelve cliente asi
