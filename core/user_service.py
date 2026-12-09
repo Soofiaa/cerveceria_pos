@@ -123,7 +123,8 @@ def list_users(solo_activos: bool = False) -> List[Dict[str, Any]]:
         query = "SELECT id, nombre, rol, activo FROM users "
         if solo_activos:
             query += "WHERE activo = 1 "
-        query += "ORDER BY nombre"
+        # Admins primero, y alfabetico por nombre dentro de cada grupo.
+        query += "ORDER BY (rol <> 'admin'), nombre COLLATE NOCASE"
         cur.execute(query)
         return [
             {"id": r[0], "nombre": r[1], "rol": r[2], "activo": r[3]}
