@@ -389,14 +389,19 @@ def test_ui_crear_administrador_cierra_el_dialogo(sin_usuarios, tmp_path, monkey
     nombre.value, pin.value, pin2.value = "Ana", "1234", "1234"
     dlg.actions[0].on_click(None)
     assert session.actual()["nombre"] == "Ana"
-    assert dlg.open is False and _abiertos(page) == []
+    # Fase Y: tras crear el admin se cierra ese dialogo y queda el de apertura de turno.
+    assert dlg.open is False
+    assert [d.title.value for d in _abiertos(page)] == ["Abrir Turno"]
     _cerrar_como_flet(page)
     assert dlg not in page.overlay
 
 
 def test_ui_login_cierra_el_dialogo(temp_db, tmp_path, monkeypatch):
+    from core import turno_service
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
-    us.create_user("Caja", "cajero", "1111")
+    cajero = us.create_user("Caja", "cajero", "1111")
+    # Este test mide solo el cierre del login: con turno ya abierto no se pide el fondo.
+    turno_service.open_turn(cajero, "Caja 1", 5000)
     session.cerrar()
     page = _main()
     (dlg,) = _abiertos(page)

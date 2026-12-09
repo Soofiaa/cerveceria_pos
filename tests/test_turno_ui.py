@@ -71,3 +71,31 @@ def test_cierre_turno_dialog_muestra_conteo_ciego(temp_db):
     btn_aceptar = res_dlg.actions[0]
     btn_aceptar.on_click(None)
     assert done is True
+
+
+def _buscar(control, pred):
+    """Recorre el arbol de controles de Flet y devuelve el primero que cumple pred."""
+    if pred(control):
+        return control
+    hijos = []
+    for attr in ("controls", "content", "actions"):
+        v = getattr(control, attr, None)
+        hijos += v if isinstance(v, list) else [v] if isinstance(v, ft.Control) else []
+    for h in hijos:
+        r = _buscar(h, pred)
+        if r is not None:
+            return r
+    return None
+
+
+def test_pos_muestra_boton_cerrar_turno_que_abre_conteo_ciego(temp_db, tmp_path, monkeypatch):
+    from core import config as core_config
+    from tests.test_usuarios_w import _abiertos, _main
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    page = _main()  # temp_db deja sesion de admin con turno abierto: no hay dialogos
+    assert _abiertos(page) == []
+    btn = next(b for b in (_buscar(c, lambda x: getattr(x, "content", None) == "Cerrar turno")
+                           for c in page.controls) if b)
+    assert btn.visible is not False
+    btn.on_click(None)
+    assert [d.title.value for d in _abiertos(page)] == ["Cerrar Turno (Ciego)"]

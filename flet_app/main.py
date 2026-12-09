@@ -41,6 +41,7 @@ from core import config as core_config  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
 from core import session as core_session  # noqa: E402
 from flet_app import turnos_view  # noqa: E402
+from flet_app import usuarios_view  # noqa: E402
 from core.utils_format import fmt_fecha, fmt_money  # noqa: E402
 from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, SinConexion  # noqa: E402
@@ -1682,6 +1683,17 @@ def main(page: ft.Page, restore=None):
         on_click=open_charge_dialog,
         style=_state_style(PRIMARY, PRIMARY_TEXT, radius=12),
         height=56,
+    )
+
+    # Reabre el aviso de la ultima venta para imprimir o enviar el comprobante.
+    last_receipt_btn = ft.TextButton(
+        "Último comprobante",
+        icon=ft.Icons.RECEIPT_LONG,
+        visible=False,
+        on_click=lambda e: show_sale_done(
+            last_sale["sale_id"], last_sale["summary"], last_sale["received"]
+        ),
+        style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
     )
 
     # Cierre de turno
