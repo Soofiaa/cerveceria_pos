@@ -23,6 +23,13 @@ DEFAULT_CONFIG = {
     # dte_enabled=False por defecto: la app se comporta exactamente como hoy.
     "dte_enabled": False,
     "dte_proveedor": "",
+    # Fase AA: OpenFactura (Haulmer). Sandbox por defecto; la API key vive solo en este config.json local.
+    "dte_ambiente": "sandbox",
+    "openfactura_apikey": "",
+    "dte_giro": "",
+    "dte_acteco": "",
+    "dte_comuna": "",
+    "dte_cdg_sii_sucur": "",
 }
 
 MOSTRADOR = "Mostrador"

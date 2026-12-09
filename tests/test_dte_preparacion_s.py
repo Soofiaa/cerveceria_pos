@@ -62,7 +62,8 @@ def test_migracion_crea_la_tabla_y_es_idempotente(temp_db):
     with db_manager.get_conn() as con:
         cols = [r[1] for r in con.execute("PRAGMA table_info(dte_documentos)")]
     assert cols == ["id", "sale_id", "tipo_dte", "folio", "estado", "proveedor", "referencia",
-                    "neto", "iva", "total", "error", "created_at", "updated_at"]
+                    "neto", "iva", "total", "error", "created_at", "updated_at",
+                    "idempotency_key", "respuesta", "ref_doc_id"]  # Fase AA
 
 
 def test_defaults_de_config(cfg_file):
@@ -213,7 +214,8 @@ def test_bloque_dte_en_modo_servidor(cfg_file, monkeypatch):
     monkeypatch.setattr(bol, "list_windows_printers", lambda: [])
     view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None, backend=LocalBackend())
     assert view.sw_dte in view.dte_box.controls and view.sw_dte.label == "Emitir boleta electrónica"
-    assert "Proveedor: por definir." in _textos(view.dte_box)
+    # Fase AA: el proveedor se elige; por defecto simulacion, con OpenFactura oculto.
+    assert view.dd_dte_proveedor.value == "simulacion" and view.of_box.visible is False
     assert view.dte_warning.visible is False  # apagado: sin aviso
     view.sw_dte.value = True
     view._sync_dte_warning()

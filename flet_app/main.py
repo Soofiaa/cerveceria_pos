@@ -29,6 +29,7 @@ Reglas que este archivo cumple:
 import asyncio
 import os
 import sys
+import threading
 import webbrowser
 from datetime import date, datetime
 
@@ -38,6 +39,7 @@ import flet as ft
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import config as core_config  # noqa: E402
+from core import dte_service as core_dte  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
 from core import session as core_session  # noqa: E402
 from flet_app import turnos_view  # noqa: E402
@@ -384,6 +386,9 @@ def main(page: ft.Page, restore=None):
     else:
         lic_mode = core_licencia.decidir_modo_al_abrir(licencia_state["r"])
     start_api_server_if_needed()
+    if not backend.is_remote and not restore:
+        # Fase AA: la cola de boletas pendientes se procesa al partir (nunca bloquea).
+        threading.Thread(target=core_dte.procesar_cola, daemon=True).start()
 
     current_view = {"name": "pos"}
 

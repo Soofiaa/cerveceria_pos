@@ -148,17 +148,50 @@ class ConfigView(ft.Column):
             "Faltan los datos del negocio: completa el nombre y el RUT del local en esta misma pantalla.",
             size=12, color=colors.get("warning", colors["danger"]),
         )
+        # Fase AA: proveedor real (OpenFactura) o simulacion; sandbox por defecto.
+        self.dd_dte_proveedor = ft.Dropdown(
+            label="Proveedor", tooltip="Proveedor de boleta electrónica",
+            value="openfactura" if cfg.get("dte_proveedor") == "openfactura" else "simulacion",
+            options=[ft.DropdownOption(key="simulacion", text="Simulación (sin valor tributario)"),
+                     ft.DropdownOption(key="openfactura", text="OpenFactura (Haulmer)")],
+            width=380, on_select=self._sync_dte_warning,
+        )
+        self.dd_dte_ambiente = ft.Dropdown(
+            label="Ambiente", tooltip="Ambiente de OpenFactura",
+            value="produccion" if cfg.get("dte_ambiente") == "produccion" else "sandbox",
+            options=[ft.DropdownOption(key="sandbox", text="Pruebas (sandbox, sin valor tributario)"),
+                     ft.DropdownOption(key="produccion", text="Producción (boletas reales al SII)")],
+            width=380, on_select=self._sync_dte_warning,
+        )
+        self.in_of_apikey = ft.TextField(
+            label="API key de OpenFactura", value="", width=380, password=True, can_reveal_password=True,
+            color=colors["text"], hint_text="Guardada" if cfg.get("openfactura_apikey") else "",
+        )
+        self._of_apikey = str(cfg.get("openfactura_apikey") or "")
+        self.in_dte_giro = self._field("Giro del negocio (como en el SII)", cfg.get("dte_giro", ""))
+        self.in_dte_comuna = self._field("Comuna", cfg.get("dte_comuna", ""), width=240)
+        self.in_dte_sucur = self._field("Código sucursal SII (opcional)", cfg.get("dte_cdg_sii_sucur", ""), width=240)
+        self.in_dte_acteco = self._field("Código de actividad (opcional)", cfg.get("dte_acteco", ""), width=240)
+        self.dte_prod_warning = ft.Text(
+            "Producción: cada venta emite una boleta real ante el SII.",
+            size=12, color=colors["danger"], weight=ft.FontWeight.BOLD,
+        )
+        self.of_box = ft.Column(
+            [self.dd_dte_ambiente, self.dte_prod_warning, self.in_of_apikey, self.in_dte_giro,
+             ft.Row([self.in_dte_comuna, self.in_dte_sucur], spacing=12), self.in_dte_acteco,
+             ft.Text("La API key se guarda solo en esta computadora (config.json local).",
+                     size=12, color=colors["secondary"])],
+            tight=True,
+        )
+        self.dte_sim_note = ft.Text(
+            "La simulación es interna, sin valor tributario: ningún documento sale de la aplicación.",
+            size=12, color=colors["secondary"],
+        )
         self.dte_box = ft.Column(
             [_caps("Boleta electrónica", colors)]
             + ([ft.Text("La boleta electrónica se configura en la Caja 1.", size=12, color=colors["secondary"])]
                if self.is_remote else [
-                   self.sw_dte,
-                   ft.Text("Proveedor: por definir.", size=12, color=colors["secondary"]),
-                   ft.Text("Por ahora la emisión es solo una simulación interna, sin valor tributario: "
-                           "ningún documento sale de la aplicación ni llega al SII. Sirve para dejar el "
-                           "sistema preparado para conectar un proveedor más adelante.",
-                           size=12, color=colors["secondary"]),
-                   self.dte_warning,
+                   self.sw_dte, self.dd_dte_proveedor, self.dte_sim_note, self.of_box, self.dte_warning,
                ]),
             tight=True,
         )
@@ -533,6 +566,10 @@ class ConfigView(ft.Column):
     def _sync_dte_warning(self, e=None):
         # Aviso, no bloqueo: la simulacion funciona igual sin RUT.
         self.dte_warning.visible = bool(self.sw_dte.value) and not (self.in_rut.value or "").strip()
+        es_of = self.dd_dte_proveedor.value == "openfactura"
+        self.of_box.visible = es_of
+        self.dte_sim_note.visible = not es_of
+        self.dte_prod_warning.visible = es_of and self.dd_dte_ambiente.value == "produccion"
         if e is not None:
             self._page.update()
 
@@ -599,6 +636,14 @@ class ConfigView(ft.Column):
                 "tables_enabled": bool(self.sw_tables.value),
                 "dte_enabled": bool(self.sw_dte.value),
                 "tables": core_config.clean_table_names((self.in_tables.value or "").splitlines()),
+                "dte_proveedor": "openfactura" if self.dd_dte_proveedor.value == "openfactura" else "",
+                "dte_ambiente": "produccion" if self.dd_dte_ambiente.value == "produccion" else "sandbox",
+                # Campo vacio = conservar la guardada (no se muestra nunca).
+                "openfactura_apikey": (self.in_of_apikey.value or "").strip() or self._of_apikey,
+                "dte_giro": (self.in_dte_giro.value or "").strip(),
+                "dte_comuna": (self.in_dte_comuna.value or "").strip(),
+                "dte_cdg_sii_sucur": (self.in_dte_sucur.value or "").strip(),
+                "dte_acteco": (self.in_dte_acteco.value or "").strip(),
             })
         cfg.update(cfg_data)
         core_config.save_config(cfg)
@@ -631,8 +676,10 @@ class ConfigView(ft.Column):
     # ---------- Estado al reconstruir la interfaz por cambio de tema ----------
     _FIELDS = ("in_name", "in_rut", "in_address", "in_phone", "in_logo", "in_host", "in_port",
                "in_caja_name", "in_caja_number", "in_server_url", "in_api_token",
-               "in_smtp_host", "in_smtp_port", "in_smtp_user", "in_smtp_pass", "in_tables")
-    _DROPS = ("dd_prefix", "dd_mode", "dd_printer", "dd_paper", "dd_smtp_sec", "dd_caja_mode")
+               "in_smtp_host", "in_smtp_port", "in_smtp_user", "in_smtp_pass", "in_tables",
+               "in_of_apikey", "in_dte_giro", "in_dte_comuna", "in_dte_sucur", "in_dte_acteco")
+    _DROPS = ("dd_prefix", "dd_mode", "dd_printer", "dd_paper", "dd_smtp_sec", "dd_caja_mode",
+              "dd_dte_proveedor", "dd_dte_ambiente")
 
     def snapshot(self):
         """Lo escrito (aun sin guardar), para no perderlo al cambiar de tema."""
@@ -665,7 +712,9 @@ class ConfigView(ft.Column):
         for tf in (self.in_name, self.in_rut, self.in_address, self.in_phone, self.in_logo,
                    self.in_host, self.in_port, self.in_smtp_host, self.in_smtp_port,
                    self.in_smtp_user, self.in_smtp_pass, self.in_caja_name, self.in_caja_number,
-                   self.in_server_url, self.in_api_token, self.txt_token, self.in_tables):
+                   self.in_server_url, self.in_api_token, self.txt_token, self.in_tables,
+                   self.in_of_apikey, self.in_dte_giro, self.in_dte_comuna, self.in_dte_sucur,
+                   self.in_dte_acteco):
             tf.color = colors["text"]
         self.no_printers.color = colors["danger"]
         self.btn_guardar.style = ft.ButtonStyle(bgcolor=colors["primary"], color=colors["primary_text"])
