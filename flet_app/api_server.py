@@ -408,16 +408,17 @@ def create_app():
             except ValueError as exc:
                 return _err(str(exc), 400)
         
-        # Buscar turno abierto del usuario
+        # Buscar turno abierto del usuario en la caja que llama
+        caja_nombre = request.headers.get("X-Caja-Nombre", "Caja 1")
         try:
-            turno = turno_service.get_open_turn(user_id, "Caja 1")
+            turno = turno_service.get_open_turn(user_id, caja_nombre)
             if not turno:
                 return _err("No se puede cobrar sin un turno abierto.", 403)
             turno_id = turno["id"]
             
             sale_id, warnings = ss.cobrar_ticket(
                 ticket_id, pay_method=method, expected_total=expected_total, user_id=user_id, turno_id=turno_id)
-        except (ValueError, turno_service.SinTurnoError) as exc:  # ticket vacio, total no calza, metodo invalido
+        except (ValueError,) as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
         dte.tras_cobro(sale_id)  # emite la Caja 1, nunca la caja cliente
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201

@@ -76,15 +76,8 @@ def _modo_licencia_normal_por_defecto(monkeypatch, tmp_path):
 
 @pytest.fixture(autouse=True)
 def _sesion_admin_por_defecto():
-    """Usuarios (Fase W): cada test parte con sesión de admin activa.
-
-    Permite que los tests preexistentes de ventas, configuración y reportes
-    sigan funcionando sin tener que loguearse explícitamente en cada uno.
-    Los tests de permisos de la Fase W pueden cerrar sesión o cambiar a cajero.
-    """
+    """Usuarios (Fase W/Y): cada test parte con sesión de admin activa."""
     from core import session
-
-    # El usuario 1 lo crea temp_db en la base temporal (ventas con user_id = 1).
     session.iniciar({"id": 1, "nombre": "AdminTest", "rol": "admin", "activo": 1})
     yield
     session.cerrar()
@@ -128,6 +121,8 @@ def temp_db(monkeypatch):
     Apunta DB_PATH a un archivo SQLite temporal (no ':memory:') y corre
     bootstrap() antes de cada test, para no tocar nunca la base de datos
     real del usuario (~/CerveceriaPOS/cerveceria.db).
+    
+    Además, inicializa sesión y turno de admin.
     """
     tmpdir = tempfile.mkdtemp(prefix="cerveceria_pos_test_")
     db_path = os.path.join(tmpdir, "test.db")
@@ -136,13 +131,18 @@ def temp_db(monkeypatch):
     db_manager.bootstrap()
 
     # Admin id=1 de la sesion por defecto: sales.user_id tiene FK a users.
+    from core import session, turno_service
     with db_manager.get_conn() as con:
         con.execute("INSERT INTO users (id, nombre, rol, pin_hash, activo) "
                     "VALUES (1, 'AdminTest', 'admin', 'x$x', 1)")
         con.commit()
+    
+    session.iniciar({"id": 1, "nombre": "AdminTest", "rol": "admin", "activo": 1})
+    turno_service.open_turn(1, "Caja 1", 0)
 
     yield db_path
 
+    session.cerrar()
     shutil.rmtree(tmpdir, ignore_errors=True)
 
 
@@ -161,3 +161,4 @@ def _no_real_api_server(monkeypatch):
 
     monkeypatch.setattr(pos_main, "start_api_server_if_needed", fake_start)
     pos_main._api_start_calls = calls
+

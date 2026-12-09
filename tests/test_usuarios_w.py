@@ -19,6 +19,8 @@ def sin_usuarios(temp_db):
     """Base sin usuarios ni sesion (como el primer arranque)."""
     session.cerrar()
     with db_manager.get_conn() as con:
+        con.execute("DELETE FROM sales")
+        con.execute("DELETE FROM turnos")
         con.execute("DELETE FROM users")
         con.commit()
 
@@ -84,7 +86,7 @@ def test_hash_no_contiene_el_pin_y_usa_sal(temp_db):
 
 def test_cajero_no_anula_en_servicio(temp_db):
     from core import turno_service
-    turno_id = turno_service.open_turn(1, "Caja 1", 10000)
+    turno_id = turno_service.get_open_turn(1, "Caja 1")["id"]
     sale_id, _ = sales_service.cobrar_ticket(_ticket(), turno_id=turno_id)
     cajero = us.get_user(us.create_user("Caja", "cajero", "1111"))
     session.iniciar(cajero)
@@ -96,7 +98,7 @@ def test_cajero_no_anula_en_servicio(temp_db):
 
 def test_cajero_no_anula_por_api(api):
     from core import turno_service
-    turno_id = turno_service.open_turn(1, "Caja 1", 10000)
+    turno_id = turno_service.get_open_turn(1, "Caja 1")["id"]
     sale_id, _ = sales_service.cobrar_ticket(_ticket(), turno_id=turno_id)
     cajero = us.create_user("Caja", "cajero", "1111")
     assert api.post(f"/api/sales/{sale_id}/annul", headers=_h(cajero)).status_code == 403
@@ -411,6 +413,7 @@ def test_list_users_ordena_admins_primero_y_alfabetico(temp_db):
     # El conftest siembra AdminTest (id=1); se borran para controlar el orden.
     from core import db_manager
     with db_manager.get_conn() as con:
+        con.execute("DELETE FROM turnos")
         con.execute("DELETE FROM users")
         con.commit()
     us.create_user("Zoe", "admin", "1234")
@@ -424,9 +427,11 @@ def test_list_users_ordena_admins_primero_y_alfabetico(temp_db):
 
 @pytest.fixture
 def turno_abierto():
-    from core import turno_service
-    # usuario 1 es admin
-    return turno_service.open_turn(1, 'Caja 1', 10000)
+    from core import db_manager, turno_service
+    with db_manager.get_conn() as con:
+        con.execute("DELETE FROM turnos WHERE user_id=1 AND caja='Caja 1'")
+        con.commit()
+    return turno_service.open_turn(1, "Caja 1", 10000)
 
 def test_cajero_no_anula_en_servicio_con_turno(temp_db, turno_abierto):
     from core import turno_service

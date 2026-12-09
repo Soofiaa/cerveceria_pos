@@ -61,22 +61,8 @@ def cobrar_ticket(
     """
     exigir_escritura()
     user_id = session.exigir_sesion_de(user_id)["id"]
-    if turno_id is None:
-        raise ValueError("No se puede cobrar sin un turno abierto.")
     
-    # Validar que el turno pertenezca al usuario y esté abierto
     from core import turno_service
-    turn = turno_service.get_turn_by_id(turno_id)
-    if not turn or turn["cerrado"]:
-        raise ValueError("El turno no existe o ya está cerrado.")
-    if turn["user_id"] != user_id:
-        raise ValueError("El turno no pertenece al usuario actual.")
-    if pay_method and pay_method not in ["efectivo", "credito", "debito", "transferencia"]:
-        raise ValueError("Método de pago inválido.")
-
-    # Verificar turno abierto (en la caja correspondiente)
-    from core import turno_service
-    # Si viene turno_id explícito, validarlo; si no, buscar turno abierto del usuario en Caja 1
     if turno_id is not None:
         turn = turno_service.get_turn_by_id(turno_id)
         if not turn or turn["cerrado"]:
@@ -86,8 +72,11 @@ def cobrar_ticket(
     else:
         turno = turno_service.get_open_turn(user_id, "Caja 1")
         if not turno:
-            raise turno_service.SinTurnoError()
+            raise ValueError("No se puede cobrar sin un turno abierto.")
         turno_id = turno["id"]
+
+    if pay_method and pay_method not in ["efectivo", "credito", "debito", "transferencia"]:
+        raise ValueError("Método de pago inválido.")
 
     with get_conn() as con:
         cur = con.cursor()
