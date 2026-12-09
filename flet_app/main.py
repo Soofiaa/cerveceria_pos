@@ -1119,7 +1119,10 @@ def main(page: ft.Page, restore=None):
             return
         if kind == "none":
             # No se borra el texto: la cajera ve que escribio y lo corrige.
-            show_message(f"No encontrado: {q}")
+            if " " in q or backend.is_remote or read_only() or not core_session.es_admin():
+                show_message(f"No encontrado: {q}")
+            else:
+                offer_create_with_code(q)
             return
         search_input.value = ""
         refresh_grid()
@@ -1129,6 +1132,28 @@ def main(page: ft.Page, restore=None):
         else:
             page.update()
             show_candidates(result)
+
+    def offer_create_with_code(code):
+        """Código desconocido: avisa y ofrece crear el producto con el código ya cargado."""
+        dlg = ft.AlertDialog(
+            title=ft.Text("Mi POS", color=TEXT),
+            content=ft.Text(f"No encontrado: {code}\n\nNingún producto tiene ese código.", color=TEXT),
+            bgcolor=WHITE,
+        )
+
+        async def create(e):
+            close_dialog(dlg)
+            search_input.value = ""
+            apply_view("productos")
+            await productos_view.open_new_with_barcode(code)
+
+        dlg.actions = [
+            ft.TextButton("Crear producto con este código", on_click=create,
+                          style=ft.ButtonStyle(color=PRIMARY)),
+            ft.TextButton("Cerrar", autofocus=True, on_click=lambda e: close_dialog(dlg),
+                          style=ft.ButtonStyle(color=PRIMARY)),
+        ]
+        open_dialog(dlg)
 
     def show_candidates(cand):
         dlg = ft.AlertDialog(title=ft.Text("Elegir producto", color=TEXT), bgcolor=WHITE)

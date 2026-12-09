@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS products (
   name TEXT NOT NULL,
   sale_price INTEGER NOT NULL,
   purchase_price INTEGER NOT NULL DEFAULT 0,
-  barcode TEXT UNIQUE,
+  barcode TEXT,
   stock INTEGER NOT NULL DEFAULT 0,
   min_stock INTEGER NOT NULL DEFAULT 0,
   is_active INTEGER NOT NULL DEFAULT 1
@@ -395,6 +395,48 @@ def migrate_products_add_category_id_if_missing():
         con.commit()
 
 
+def migrate_products_barcode_unico_entre_activos():
+    """Fase AB: el código de barras es único solo entre productos ACTIVOS.
+
+    Las bases antiguas tienen 'barcode TEXT UNIQUE' (también bloquea el código de un
+    producto dado de baja). SQLite no puede quitar esa restricción: se reconstruye la
+    tabla conservando ids y datos, y se crea un índice único parcial. Idempotente.
+    """
+    with get_conn() as con:
+        con.execute("UPDATE products SET barcode = NULL WHERE TRIM(barcode) = ''")
+        con.commit()
+        unique_en_columna = any(
+            idx[3] == "u" and any(c[2] == "barcode" for c in con.execute(f"PRAGMA index_info('{idx[1]}')"))
+            for idx in con.execute("PRAGMA index_list(products)").fetchall()
+        )
+        if unique_en_columna:
+            con.execute("PRAGMA foreign_keys=OFF;")
+            con.executescript("""
+            BEGIN IMMEDIATE;
+            CREATE TABLE products_new (
+              id INTEGER PRIMARY KEY,
+              name TEXT NOT NULL,
+              sale_price INTEGER NOT NULL,
+              purchase_price INTEGER NOT NULL DEFAULT 0,
+              barcode TEXT,
+              stock INTEGER NOT NULL DEFAULT 0,
+              min_stock INTEGER NOT NULL DEFAULT 0,
+              is_active INTEGER NOT NULL DEFAULT 1,
+              category_id INTEGER
+            );
+            INSERT INTO products_new (id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active, category_id)
+              SELECT id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active, category_id
+              FROM products;
+            DROP TABLE products;
+            ALTER TABLE products_new RENAME TO products;
+            COMMIT;
+            """)
+            con.execute("PRAGMA foreign_keys=ON;")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_products_barcode_activos "
+                    "ON products(barcode) WHERE is_active = 1 AND barcode IS NOT NULL")
+        con.commit()
+
+
 def migrate_dte_documentos_aa():
     """Fase AA: la tabla de Fase S tenia sale_id UNIQUE (sin lugar para la nota de
     credito). Se reconstruye con UNIQUE(sale_id, tipo_dte) y las columnas nuevas,
@@ -511,6 +553,7 @@ def bootstrap():
     migrate_products_add_stock_columns_if_missing()
     migrate_products_add_is_active_if_missing()
     migrate_products_add_category_id_if_missing()
+    migrate_products_barcode_unico_entre_activos()
     migrate_dte_documentos_aa()
     
     # Migración sales.user_id y tabla users

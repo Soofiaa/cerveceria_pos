@@ -5,6 +5,15 @@ from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
 
+MSG_BARCODE_DUPLICADO = "Ya existe un producto con ese código de barras."
+
+
+def _norm_barcode(barcode):
+    """Código sin espacios alrededor; vacío -> None (sin código)."""
+    barcode = str(barcode).strip() if barcode is not None else ""
+    return barcode or None
+
+
 def create_product(
     name: str,
     sale_price: int,
@@ -29,11 +38,11 @@ def create_product(
             cur.execute("""
                 INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (name.strip(), int(sale_price), int(purchase_price), barcode, int(stock), int(min_stock), category_id))
+            """, (name.strip(), int(sale_price), int(purchase_price), _norm_barcode(barcode), int(stock), int(min_stock), category_id))
             con.commit()
             return cur.lastrowid
         except sqlite3.IntegrityError:
-            raise ValueError("Ya existe un producto con ese código de barras.")
+            raise ValueError(MSG_BARCODE_DUPLICADO)
 
 
 def update_product(product_id: int, **fields) -> int:
@@ -52,6 +61,8 @@ def update_product(product_id: int, **fields) -> int:
             v = int(v)
             if v < 0:
                 raise ValueError("Los precios y el stock no pueden ser negativos.")
+        if k == "barcode":
+            v = _norm_barcode(v)
         sets.append(f"{k}=?")
         values.append(v)
 
@@ -66,7 +77,7 @@ def update_product(product_id: int, **fields) -> int:
             con.commit()
             return cur.rowcount
         except sqlite3.IntegrityError:
-            raise ValueError("Ya existe un producto con ese código de barras.")
+            raise ValueError(MSG_BARCODE_DUPLICADO)
 
 
 def get_product(product_id: int) -> Optional[Dict[str, Any]]:
@@ -327,7 +338,11 @@ def reactivar_producto(product_id: int) -> None:
     session.exigir_admin()  # Fase W: cajero solo ve productos
     with get_conn() as con:
         cur = con.cursor()
-        cur.execute("UPDATE products SET is_active=1 WHERE id=?", (int(product_id),))
+        try:
+            cur.execute("UPDATE products SET is_active=1 WHERE id=?", (int(product_id),))
+        except sqlite3.IntegrityError:
+            # Mientras estuvo inactivo, otro producto activo tomó su código.
+            raise ValueError(MSG_BARCODE_DUPLICADO + " Cambia el código de uno de los dos antes de reactivarlo.")
         if cur.rowcount == 0:
             raise ValueError("El producto no existe.")
         con.commit()
