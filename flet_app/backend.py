@@ -12,6 +12,7 @@ etc. Las diferencias estan en cobrar() y receipt(), que cubren las dos formas.
 
 from core import db_manager
 from core import dte_service as dte
+from core import fiado_service as fs
 from core import product_service as ps
 from core import report_service as rs
 from core import sales_service as ss
@@ -62,8 +63,17 @@ class LocalBackend:
 
     login = staticmethod(us.authenticate)
 
-    def cobrar(self, ticket_id, method, expected_total=None):
-        sale_id, warnings = ss.cobrar_ticket(ticket_id, pay_method=method, expected_total=expected_total)
+    # fiados (Fase Z)
+    list_clientes_fiado = staticmethod(fs.list_clientes)
+    create_cliente_fiado = staticmethod(fs.create_cliente)
+    historial_fiado = staticmethod(fs.historial)
+
+    def registrar_abono(self, cliente_id, monto, medio):
+        return fs.registrar_abono(cliente_id, monto, medio)
+
+    def cobrar(self, ticket_id, method, expected_total=None, cliente_fiado_id=None):
+        sale_id, warnings = ss.cobrar_ticket(ticket_id, pay_method=method, expected_total=expected_total,
+                                             cliente_fiado_id=cliente_fiado_id)
         db_manager.backup_diario_if_needed()
         dte.tras_cobro(sale_id)
         return sale_id, warnings

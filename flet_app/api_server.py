@@ -23,6 +23,7 @@ from werkzeug.serving import run_simple
 from core import config as core_config
 from core import db_manager
 from core import dte_service as dte
+from core import fiado_service as fs
 from core import licencia
 from core import product_service as ps
 from core import report_service as rs
@@ -34,7 +35,7 @@ from core import user_service
 from flet_app.multicaja import ensure_api_token, ensure_inventory_key
 
 API_VERSION = 1
-PAY_METHODS = ("efectivo", "credito", "debito", "transferencia")
+PAY_METHODS = ("efectivo", "credito", "debito", "transferencia", "fiado")
 _STARTED = time.time()  # para uptime_s en /api/health
 
 _LOG_SEGURIDAD = None
@@ -402,11 +403,14 @@ def create_app():
         if ts.get_ticket(ticket_id) is None:
             return _err("Ticket no existe (puede haberlo cobrado otra caja).", 404)
         expected_total = body.get("expected_total")
-        if expected_total is not None:
-            try:
+        cliente_id = body.get("cliente_fiado_id")
+        try:
+            if expected_total is not None:
                 expected_total = _int(expected_total, "expected_total", 0)
-            except ValueError as exc:
-                return _err(str(exc), 400)
+            if cliente_id is not None:
+                cliente_id = _int(cliente_id, "cliente_fiado_id", 1)
+        except ValueError as exc:
+            return _err(str(exc), 400)
         
         # Buscar turno abierto del usuario en la caja que llama
         caja_nombre = request.headers.get("X-Caja-Nombre", "Caja 1")
@@ -417,7 +421,8 @@ def create_app():
             turno_id = turno["id"]
             
             sale_id, warnings = ss.cobrar_ticket(
-                ticket_id, pay_method=method, expected_total=expected_total, user_id=user_id, turno_id=turno_id)
+                ticket_id, pay_method=method, expected_total=expected_total, user_id=user_id, turno_id=turno_id,
+                cliente_fiado_id=cliente_id)
         except (ValueError,) as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
         dte.tras_cobro(sale_id)  # emite la Caja 1, nunca la caja cliente
@@ -436,6 +441,55 @@ def create_app():
             return _err(msg, 409)
         dte.tras_anulacion(sale_id)
         return jsonify(sale), 200
+
+    # ---------- Fiados (Fase Z) ----------
+    def _exigir_usuario():
+        uid = _user_id()
+        session.exigir_sesion_de(uid if uid is not None else 0)
+        return uid
+
+    @app.get("/api/fiados/clientes")
+    def fiados_list():
+        _exigir_usuario()
+        return jsonify(fs.list_clientes(request.args.get("q", ""),
+                                        solo_con_deuda=request.args.get("deuda") == "1"))
+
+    @app.post("/api/fiados/clientes")
+    def fiados_create():
+        _exigir_usuario()
+        body = _json_body()
+        nombre, telefono = body.get("nombre"), body.get("telefono")
+        if not isinstance(nombre, str) or (telefono is not None and not isinstance(telefono, str)):
+            return _err("nombre y telefono deben ser texto.", 400)
+        try:
+            cid = fs.create_cliente(nombre, telefono)
+        except ValueError as exc:
+            return _err(str(exc), 409 if "Ya existe" in str(exc) else 400)
+        return jsonify(fs.get_cliente(cid)), 201
+
+    @app.get("/api/fiados/clientes/<int:cliente_id>")
+    def fiados_detalle(cliente_id):
+        _exigir_usuario()
+        try:
+            return jsonify(fs.historial(cliente_id))
+        except ValueError as exc:
+            return _err(str(exc), 404)
+
+    @app.post("/api/fiados/clientes/<int:cliente_id>/abonos")
+    def fiados_abono(cliente_id):
+        uid = _exigir_usuario()
+        body = _json_body()
+        try:
+            monto = _int(body.get("monto"), "monto", 1)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        try:
+            abono_id = fs.registrar_abono(cliente_id, monto, body.get("medio"), user_id=uid,
+                                          caja=request.headers.get("X-Caja-Nombre", "Caja 1"))
+        except ValueError as exc:
+            msg = str(exc)
+            return _err(msg, 404 if "no existe" in msg else 409)
+        return jsonify({"abono_id": abono_id, "cliente": fs.get_cliente(cliente_id)}), 201
 
     @app.get("/api/sales/<int:sale_id>/receipt")
     def receipt(sale_id):

@@ -55,6 +55,10 @@ def get_expected_cash(turno_id: int) -> int:
         """, (turno_id,))
         ventas = cur.fetchone()[0] or 0
 
+        # Fase Z: abonos de fiado recibidos en efectivo en este turno (la venta fiada no suma).
+        cur.execute("SELECT SUM(monto) FROM abonos WHERE turno_id = ? AND medio = 'efectivo'", (turno_id,))
+        ventas += cur.fetchone()[0] or 0
+
         # Anulaciones en efectivo? El diseño dice "anulaciones en efectivo del turno".
         # En este sistema, status cambia a 'anulada' y queda annulled_at.
         # Si la venta era del turno y se anulo, ya no suma en la query de arriba.
