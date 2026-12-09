@@ -83,7 +83,9 @@ def test_hash_no_contiene_el_pin_y_usa_sal(temp_db):
 
 
 def test_cajero_no_anula_en_servicio(temp_db):
-    sale_id, _ = sales_service.cobrar_ticket(_ticket())
+    from core import turno_service
+    turno_id = turno_service.open_turn(1, "Caja 1", 10000)
+    sale_id, _ = sales_service.cobrar_ticket(_ticket(), turno_id=turno_id)
     cajero = us.get_user(us.create_user("Caja", "cajero", "1111"))
     session.iniciar(cajero)
     with pytest.raises(SinPermisoError):
@@ -93,7 +95,9 @@ def test_cajero_no_anula_en_servicio(temp_db):
 
 
 def test_cajero_no_anula_por_api(api):
-    sale_id, _ = sales_service.cobrar_ticket(_ticket())
+    from core import turno_service
+    turno_id = turno_service.open_turn(1, "Caja 1", 10000)
+    sale_id, _ = sales_service.cobrar_ticket(_ticket(), turno_id=turno_id)
     cajero = us.create_user("Caja", "cajero", "1111")
     assert api.post(f"/api/sales/{sale_id}/annul", headers=_h(cajero)).status_code == 403
     assert api.post(f"/api/sales/{sale_id}/annul", headers=_h()).status_code == 403  # sin usuario
@@ -110,10 +114,12 @@ def test_cajero_no_ve_ganancia(api):
 
 
 def test_venta_guarda_user_id_y_reporte_muestra_quien(temp_db):
+    from core import turno_service
     tid = _ticket()  # crear productos es de admin
     cajero = us.get_user(us.create_user("Caja", "cajero", "1111"))
     session.iniciar(cajero)
-    sale_id, _ = sales_service.cobrar_ticket(tid)
+    turno_id = turno_service.open_turn(cajero["id"], "Caja 1", 5000)
+    sale_id, _ = sales_service.cobrar_ticket(tid, turno_id=turno_id)
     with db_manager.get_conn() as con:
         assert con.execute("SELECT user_id FROM sales WHERE id=?", (sale_id,)).fetchone()[0] == cajero["id"]
     venta = next(v for v in report_service.list_sales("2020-01-01", "2030-12-31") if v["id"] == sale_id)
@@ -195,18 +201,28 @@ class _FlaskSession:
         return R
 
 
+
 def test_cobro_remoto_guarda_usuario(api):
-    us.create_user("Remota", "cajero", "2468")
+    from core import turno_service
+    uid = us.create_user('Remota', 'cajero', '2468')
     tid = _ticket()
-    cliente = ApiClient("http://caja1:8780", _FlaskSession(api), token=TOKEN)
+    # Abrir turno para la caja cliente en el servidor
+    # El usuario debe estar autenticado o pasar el id. Para el test, usar turno_service directamente.
+    turno_id = turno_service.open_turn(uid, 'Caja 1', 10000)
+    
+    cliente = ApiClient('http://caja1:8780', _FlaskSession(api), token=TOKEN)
     session.cerrar()  # la sesion de la caja cliente parte vacia
-    assert cliente.login("Remota", "0000") is None
-    user = cliente.login("Remota", "2468")
-    assert user["rol"] == "cajero"
+    assert cliente.login('Remota', '0000') is None
+    user = cliente.login('Remota', '2468')
+    assert user['rol'] == 'cajero'
     session.iniciar(user)
-    sale_id, _ = cliente.cobrar(tid, "efectivo")
+    # Ahora cobrar, mandando el turno_id si el API lo recibe, o el servidor lo busca?
+    # El backend (ApiClient) manda X-User-Id, no turno_id.
+    # Entonces el servidor debe buscar el turno abierto del usuario.
+    # Corregir la implementacion en el servidor (api_server.py).
+    sale_id, _ = cliente.cobrar(tid, 'efectivo')
     with db_manager.get_conn() as con:
-        assert con.execute("SELECT user_id FROM sales WHERE id=?", (sale_id,)).fetchone()[0] == user["id"]
+        assert con.execute('SELECT user_id FROM sales WHERE id=?', (sale_id,)).fetchone()[0] == user['id']
 
 # ---------- UI (main) ----------
 def _main(page_cls_mod="tests.test_flet_reportes_config"):
@@ -405,3 +421,36 @@ def test_list_users_ordena_admins_primero_y_alfabetico(temp_db):
 
     assert [u["nombre"] for u in us.list_users()] == ["Ana", "Zoe", "Bruno", "carlos"]
     assert [u["nombre"] for u in us.list_users(solo_activos=True)] == ["Ana", "Zoe", "Bruno"]
+
+@pytest.fixture
+def turno_abierto():
+    from core import turno_service
+    # usuario 1 es admin
+    return turno_service.open_turn(1, 'Caja 1', 10000)
+
+def test_cajero_no_anula_en_servicio_con_turno(temp_db, turno_abierto):
+    from core import turno_service
+    tid = _ticket()
+    sales_service.cobrar_ticket(tid, turno_id=turno_abierto)
+    
+    cajero = us.get_user(us.create_user('Caja', 'cajero', '1111'))
+    session.iniciar(cajero)
+    turno_cajero = turno_service.open_turn(cajero['id'], 'Caja 1', 5000)
+    
+    with pytest.raises(SinPermisoError):
+        sales_service.annul_sale(1)
+    with db_manager.get_conn() as con:
+        assert con.execute('SELECT status FROM sales WHERE id=?', (1,)).fetchone()[0] == 'pagada'
+
+def test_venta_guarda_user_id_y_turno_id(temp_db):
+    from core import turno_service
+    tid = _ticket()
+    cajero = us.get_user(us.create_user('Caja', 'cajero', '1111'))
+    session.iniciar(cajero)
+    turno_cajero = turno_service.open_turn(cajero['id'], 'Caja 1', 5000)
+    
+    sale_id, _ = sales_service.cobrar_ticket(tid, turno_id=turno_cajero)
+    with db_manager.get_conn() as con:
+        row = con.execute('SELECT user_id, turno_id FROM sales WHERE id=?', (sale_id,)).fetchone()
+        assert row[0] == cajero['id']
+        assert row[1] == turno_cajero

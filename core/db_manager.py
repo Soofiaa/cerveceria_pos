@@ -478,6 +478,23 @@ def bootstrap():
             );
         """)
         con.execute("CREATE INDEX IF NOT EXISTS idx_users_nombre ON users (nombre);")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS turnos (
+              id INTEGER PRIMARY KEY,
+              user_id INTEGER NOT NULL REFERENCES users(id),
+              caja TEXT NOT NULL DEFAULT 'Caja 1',
+              fondo_inicial INTEGER NOT NULL DEFAULT 0,
+              abierto_en TEXT NOT NULL,
+              cerrado_en TEXT,
+              efectivo_contado INTEGER,
+              efectivo_esperado INTEGER,
+              diferencia INTEGER,
+              cerrado_por INTEGER REFERENCES users(id)
+            );
+        """)
+        if not _column_exists(con, "sales", "turno_id"):
+            con.execute("ALTER TABLE sales ADD COLUMN turno_id INTEGER REFERENCES turnos(id);")
         con.commit()
 
     ensure_common_product_exists()
+
