@@ -53,6 +53,7 @@ def close_turn_dialog(page, on_done):
                 content=ft.Column([
                     ft.Text(f'Efectivo esperado: ${res["efectivo_esperado"]:,}'),
                     ft.Text(f'Efectivo contado: ${res["efectivo_contado"]:,}'),
+                    ft.Text(f'Tarjeta (aparte, no va en caja): ${res["tarjeta"]:,}'),
                     ft.Text(f'Diferencia: ${res["diferencia"]:,}', weight=ft.FontWeight.BOLD, 
                             color=ft.Colors.RED if res["diferencia"] != 0 else ft.Colors.GREEN)
                 ], tight=True),

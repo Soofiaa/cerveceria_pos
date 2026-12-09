@@ -437,6 +437,18 @@ def migrate_products_barcode_unico_entre_activos():
         con.commit()
 
 
+def migrate_sales_add_mixto_columns_if_missing():
+    """Fase AC: desglose del pago mixto. 'monto_efectivo' y 'monto_tarjeta' son
+    nullables: en ventas no mixtas quedan NULL y se interpreta con pay_method.
+    Idempotente."""
+    with get_conn() as con:
+        if not _column_exists(con, "sales", "monto_efectivo"):
+            con.execute("ALTER TABLE sales ADD COLUMN monto_efectivo INTEGER;")
+        if not _column_exists(con, "sales", "monto_tarjeta"):
+            con.execute("ALTER TABLE sales ADD COLUMN monto_tarjeta INTEGER;")
+        con.commit()
+
+
 def migrate_dte_documentos_aa():
     """Fase AA: la tabla de Fase S tenia sale_id UNIQUE (sin lugar para la nota de
     credito). Se reconstruye con UNIQUE(sale_id, tipo_dte) y las columnas nuevas,
@@ -554,6 +566,7 @@ def bootstrap():
     migrate_products_add_is_active_if_missing()
     migrate_products_add_category_id_if_missing()
     migrate_products_barcode_unico_entre_activos()
+    migrate_sales_add_mixto_columns_if_missing()
     migrate_dte_documentos_aa()
     
     # Migración sales.user_id y tabla users

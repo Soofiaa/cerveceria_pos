@@ -5,6 +5,23 @@ from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
 from core import session
 
+PAY_METHODS = ("efectivo", "credito", "debito", "transferencia", "fiado", "mixto")
+
+
+def validar_mixto(total: int, monto_efectivo, monto_tarjeta=None) -> Tuple[int, int]:
+    """Partes del pago mixto: (efectivo, tarjeta), ambas > 0 y que sumen el total exacto.
+    Sin monto_tarjeta, la tarjeta es el resto. Lanza ValueError con mensaje para la cajera."""
+    try:
+        efectivo = int(monto_efectivo)
+        tarjeta = int(total) - efectivo if monto_tarjeta is None else int(monto_tarjeta)
+    except (TypeError, ValueError):
+        raise ValueError("En pago mixto escribe el monto en efectivo.") from None
+    if efectivo <= 0 or tarjeta <= 0:
+        raise ValueError("En pago mixto el efectivo y la tarjeta deben ser mayores que cero.")
+    if efectivo + tarjeta != int(total):
+        raise ValueError("En pago mixto el efectivo más la tarjeta debe ser igual al total.")
+    return efectivo, tarjeta
+
 
 def _stock_warnings_for_ticket(cur, ticket_id: int) -> List[Dict[str, Any]]:
     """
@@ -48,6 +65,7 @@ def cobrar_ticket(
     user_id: Optional[int] = None,
     turno_id: Optional[int] = None,
     cliente_fiado_id: Optional[int] = None,
+    monto_efectivo: Optional[int] = None,
 ) -> Tuple[int, List[Dict[str, Any]]]:
     """
     Convierte un ticket abierto en una venta:
@@ -60,6 +78,7 @@ def cobrar_ticket(
     user_id: quien cobra. Si no se pasa, se toma de la sesión local (Caja 1).
     turno_id: turno activo. Sin turno no se vende.
     cliente_fiado_id: obligatorio si el medio es 'fiado' (Fase Z); sin cliente no se fía.
+    monto_efectivo: obligatorio si el medio es 'mixto' (Fase AC); el resto del total es tarjeta.
     """
     exigir_escritura()
     user_id = session.exigir_sesion_de(user_id)["id"]
@@ -77,7 +96,7 @@ def cobrar_ticket(
             raise ValueError("No se puede cobrar sin un turno abierto.")
         turno_id = turno["id"]
 
-    if pay_method and pay_method not in ["efectivo", "credito", "debito", "transferencia", "fiado"]:
+    if pay_method and pay_method not in PAY_METHODS:
         raise ValueError("Método de pago inválido.")
 
     with get_conn() as con:
@@ -132,13 +151,21 @@ def cobrar_ticket(
         else:
             cliente_fiado_id = None
 
+        # Fase AC: el mixto guarda las dos partes; los demas medios las dejan NULL.
+        monto_tarjeta = None
+        if final_pay_method == "mixto":
+            monto_efectivo, monto_tarjeta = validar_mixto(total, monto_efectivo)
+        else:
+            monto_efectivo = None
+
         # Insertar venta
         created_at = now_local_str()
         cur.execute("""
             INSERT INTO sales (subtotal, total, pay_method, status, created_at, table_name, user_id, turno_id,
-                               cliente_fiado_id)
-            VALUES (?, ?, ?, 'pagada', ?, ?, ?, ?, ?)
-        """, (subtotal, total, final_pay_method, created_at, table_name, user_id, turno_id, cliente_fiado_id))
+                               cliente_fiado_id, monto_efectivo, monto_tarjeta)
+            VALUES (?, ?, ?, 'pagada', ?, ?, ?, ?, ?, ?, ?)
+        """, (subtotal, total, final_pay_method, created_at, table_name, user_id, turno_id, cliente_fiado_id,
+              monto_efectivo, monto_tarjeta))
         sale_id = cur.lastrowid
 
         # Producto común
