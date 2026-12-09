@@ -4,52 +4,51 @@
 
 # Mi POS
 
-Punto de venta (POS) de escritorio para negocios pequeños, con Python, Flet y SQLite. Nació para una cervecería artesanal y hoy sirve para cualquier negocio.
+Punto de venta (POS) genérico de escritorio para locales en Chile, desarrollado con Python, Flet y SQLite. Soporta multi-caja por red local.
 
 ## Qué hace
 
-- **Ventas:** tickets abiertos con varios ítems, búsqueda de productos y cobro. El stock se descuenta en la misma transacción que registra la venta.
-- **Productos y categorías:** alta, edición y baja lógica (un producto con ventas no se borra, se desactiva). Los productos se organizan por categorías.
-- **Reportes:** ventas por rango de fechas (ingresos, ganancia, tickets, ticket promedio).
-- **Comprobante de venta:** PDF que se puede guardar o imprimir. Envío por correo, solo si se activa en la configuración. No hay boletas electrónicas automáticas.
-- **Multi-caja:** la **Caja 1** guarda la base y sirve una API (Flask, puerto 8780). Las demás cajas se conectan a ella como clientes. Cada caja tiene su modo en `config.json` (`server`, `client` o `standalone`).
-- **Inventario en el teléfono:** la Caja 1 sirve una página de inventario que se abre desde el teléfono con un enlace (también como código QR), protegida con una clave.
-- **Respaldo automático:** al arrancar, si la base ya existe, se copia a `~/MiPOS/respaldos/cerveceria-AAAA-MM-DD.db` (una vez al día; se conservan los 14 más recientes). Si el respaldo falla, la app arranca igual.
-- **Configuración segura:** `config.json` se escribe de forma atómica. Si está corrupto, se guarda como `config.json.corrupt-<fecha>` y se usan los valores por defecto.
+- **Ventas y tickets:** tickets abiertos, búsqueda de productos por nombre o código de barras, escaneo directo y pago mixto (efectivo + tarjeta) o único (efectivo, tarjeta, transferencia, fiado). El stock se descuenta al cobrar.
+- **Productos y categorías:** alta, edición, código de barras único entre activos y baja lógica. Importación y exportación por CSV con compatibilidad para respaldos antiguos.
+- **Fiados:** registro de clientes de fiado, ventas fiadas, abonos con detalle de medio (efectivo o tarjeta) y consulta de saldos.
+- **Cierre de caja por turno:** apertura con fondo inicial y cierre de turno mediante conteo ciego, separando efectivo y tarjeta.
+- **Usuarios y roles:** control de acceso con roles de administrador y cajero, autenticación por PIN e historial de operaciones.
+- **Licencia:** verificación offline de licencia firmada con Ed25519 y control de reloj atrasado.
+- **Boleta electrónica:** emisión de boletas (y notas de crédito) electrónicas mediante integración con OpenFactura.
+- **Reportes:** resumen de ingresos, ganancia, margen, ventas por rango y productos más vendidos, desglosados por medio de pago.
+- **Inventario en el teléfono:** visualización del inventario desde el celular mediante un código QR servido por la Caja 1.
+- **Respaldo automático:** respaldo diario de la base de datos en `~/MiPOS/respaldos/` con retención de los 14 más recientes.
 
-Los datos viven en `~/MiPOS/` (`cerveceria.db`, `config.json`).
+Los datos del usuario viven en `~/MiPOS/` (`cerveceria.db`, `config.json`, `licencia.json`).
 
 ## Estructura
 
 ```
-flet_app/   app actual (Flet): interfaz, API de la Caja 1, multi-caja, boletas
+flet_app/   app actual (Flet): interfaz, API de la Caja 1, multi-caja
 core/       lógica de negocio y acceso a datos (SQLite, migraciones idempotentes)
-ui/, main.py   versión antigua en Qt (PySide6); queda como legado, no es la app actual
-tests/      suite de pytest
+tests/      suite completa de pytest (ver [docs/TESTS.md](docs/TESTS.md))
 ```
 
 ## Ejecutar
 
-Requiere Python 3.12 (`pywin32==308` no tiene ruedas para versiones más nuevas).
+Requiere Python 3.12.
 
 ```bash
 python -m venv venv
 venv\Scripts\activate
-pip install -r flet_app/requirements.txt qrcode==7.4.2 pytest==9.1.1
+pip install -r requirements.txt
 python flet_entry.py
 ```
-
-Empaquetado para Windows: `flet build windows` (usa `flet_entry.py`).
 
 ## Tests
 
 ```bash
-python -m pytest -W error
+python -m pytest -q
 ```
 
-Ejecutar dentro del entorno virtual del proyecto (Python 3.12). Los tests usan una base temporal y un directorio de usuario falso: nunca tocan `~/MiPOS`.
+Los tests se ejecutan con bases temporales aisladas sin tocar `~/MiPOS`. La lista completa de tests se encuentra en [docs/TESTS.md](docs/TESTS.md) (para regenerarla, ejecuta `python scripts/gen_tests_doc.py`).
 
 ## Autora
 
-**Sofía Menzel** - Ingeniera en Ejecución Informática (PUCV, 2025)
+**Sofía Menzel** - Ingeniera en Ejecución Informática (PUCV, 2025)  
 [LinkedIn](https://www.linkedin.com/in/sofia-menzel-madrid/) · [Portafolio](https://portafolio-web-theta-coral.vercel.app) · [GitHub](https://github.com/Soofiaa)
