@@ -10,7 +10,7 @@ def export_products_csv(path: str):
     """
     Exporta la tabla de productos a un CSV.
     Formato columnas:
-        Nombre;PrecioVenta;PrecioCompra;CodigoBarra;Stock;StockMinimo;Categoria;Activo
+        Nombre;PrecioVenta;PrecioCompra;CodigoBarras;Stock;StockMinimo;Categoria;Activo
     """
     # Leemos los productos desde la BD
     with get_conn() as con:
@@ -33,7 +33,7 @@ def export_products_csv(path: str):
     # utf-8 con BOM: Excel lo reconoce y no pierde tildes, ñ ni emojis
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=";")
-        writer.writerow(["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarra", "Stock", "StockMinimo", "Categoria", "Activo"])
+        writer.writerow(["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarras", "Stock", "StockMinimo", "Categoria", "Activo"])
         for name, sale_price, purchase_price, barcode, stock, min_stock, category, is_active in rows:
             writer.writerow([
                 name or "",
@@ -50,12 +50,12 @@ def export_products_csv(path: str):
 def import_products_csv(path: str):
     """
     Importa productos desde un CSV con columnas:
-        Nombre;PrecioVenta;PrecioCompra;CodigoBarra;Stock;StockMinimo
+        Nombre;PrecioVenta;PrecioCompra;CodigoBarras;Stock;StockMinimo;Categoria;Activo
 
-    Las columnas Stock y StockMinimo son opcionales (compatibilidad con
-    archivos exportados antes de agregar inventario). Si no vienen en el
-    archivo, el stock existente no se modifica al actualizar, y los
-    productos nuevos se crean con stock 0.
+    Con cabecera, las columnas se ubican por nombre (acepta también la antigua
+    "CodigoBarra"); sin cabecera, por posición como siempre. Las columnas
+    CodigoBarras, Stock y StockMinimo son opcionales (archivos antiguos): si no
+    vienen, el valor existente no se modifica al actualizar.
 
     Regla:
       - Si tiene CódigoBarra, se busca por código. Si existe, se ACTUALIZA.
@@ -89,11 +89,25 @@ def import_products_csv(path: str):
     header = [c.strip().lower() for c in rows[0]]
     if header and "nombre" in header[0]:
         start_index = 1
-        idx_categoria = next((i for i, h in enumerate(header) if h == "categoria"), None)
-        idx_activo = next((i for i, h in enumerate(header) if h == "activo"), None)
+
+        def col(*names):
+            return next((i for i, h in enumerate(header) if h in names), None)
+
+        idx = {
+            "sale": col("precioventa"), "purchase": col("preciocompra"),
+            "barcode": col("codigobarras", "codigobarra"),
+            "stock": col("stock"), "min_stock": col("stockminimo"),
+        }
+        idx_categoria = col("categoria")
+        idx_activo = col("activo")
     else:
+        idx = {"sale": 1, "purchase": 2, "barcode": 3, "stock": 4, "min_stock": 5}
         idx_categoria = None
         idx_activo = None
+
+    def cell(row, key):
+        i = idx[key]
+        return (row[i] or "").strip() if i is not None and len(row) > i else None
 
     with get_conn() as con:
         cur = con.cursor()
@@ -119,18 +133,18 @@ def import_products_csv(path: str):
             stock = None
             min_stock = None
 
+            has_barcode = cell(row, "barcode") is not None
             try:
-                if len(row) > 1:
-                    sale_price = int((row[1] or "0").strip() or 0)
-                if len(row) > 2:
-                    purchase_price = int((row[2] or "0").strip() or 0)
-                if len(row) > 3:
-                    bc = (row[3] or "").strip()
-                    barcode = bc if bc else None
-                if len(row) > 4:
-                    stock = int((row[4] or "0").strip() or 0)
-                if len(row) > 5:
-                    min_stock = int((row[5] or "0").strip() or 0)
+                if cell(row, "sale") is not None:
+                    sale_price = int(cell(row, "sale") or 0)
+                if cell(row, "purchase") is not None:
+                    purchase_price = int(cell(row, "purchase") or 0)
+                if has_barcode:
+                    barcode = cell(row, "barcode") or None
+                if cell(row, "stock") is not None:
+                    stock = int(cell(row, "stock") or 0)
+                if cell(row, "min_stock") is not None:
+                    min_stock = int(cell(row, "min_stock") or 0)
             except Exception:
                 # si hay valores no numéricos, se salta la fila
                 skipped += 1
@@ -169,7 +183,7 @@ def import_products_csv(path: str):
             product_id = None
 
             if barcode:
-                cur.execute("SELECT id FROM products WHERE barcode=?", (barcode,))
+                cur.execute("SELECT id FROM products WHERE barcode=? ORDER BY is_active DESC, id LIMIT 1", (barcode,))
                 r = cur.fetchone()
                 if r:
                     product_id = r[0]
@@ -181,9 +195,12 @@ def import_products_csv(path: str):
                     product_id = r[0]
 
             if product_id:
-                # Actualizar
-                sets = ["name = ?", "sale_price = ?", "purchase_price = ?", "barcode = ?", "is_active = ?"]
-                values = [name, sale_price, purchase_price, barcode, active]
+                # Actualizar (sin columna de código en el archivo, se conserva el código actual)
+                sets = ["name = ?", "sale_price = ?", "purchase_price = ?", "is_active = ?"]
+                values = [name, sale_price, purchase_price, active]
+                if has_barcode:
+                    sets.append("barcode = ?")
+                    values.append(barcode)
                 if stock is not None:
                     sets.append("stock = ?")
                     values.append(stock)

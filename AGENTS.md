@@ -1,0 +1,1 @@
+La app actual es la de Flet (flet_entry.py, flet_app/). La app antigua en Qt (main.py, ui/) está abandonada: no la modifiques, no la pruebes, no la menciones en reportes ni riesgos. Todo trabajo es solo en Flet y core/.

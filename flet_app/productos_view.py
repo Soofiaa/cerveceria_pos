@@ -369,13 +369,17 @@ class ProductosView(ft.Column):
     async def _on_add(self, e=None):
         await self._open_dialog()
 
+    async def open_new_with_barcode(self, barcode):
+        """Desde el POS (código desconocido): formulario nuevo con el código ya cargado."""
+        await self._open_dialog(barcode=barcode)
+
     def _make_edit_handler(self, product_id):
         async def handler(e=None):
             await self._open_dialog(product_id)
 
         return handler
 
-    async def _open_dialog(self, product_id=None):
+    async def _open_dialog(self, product_id=None, barcode=None):
         if self._blocked():
             return
         is_edit = product_id is not None
@@ -407,7 +411,7 @@ class ProductosView(ft.Column):
             str(data.get("purchase_price", "")) if data else "",
             keyboard_number=True,
         )
-        in_barcode = field("Código de barras", data.get("barcode", "") if data else "")
+        in_barcode = field("Código de barras", (data.get("barcode") or "") if data else (barcode or ""))
         in_stock = field(
             "Stock actual", str(data.get("stock", "")) if data else "", keyboard_number=True
         )
