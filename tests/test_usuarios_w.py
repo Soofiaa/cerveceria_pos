@@ -389,3 +389,19 @@ def test_ui_login_cierra_el_dialogo(temp_db, tmp_path, monkeypatch):
     assert dlg.open is False and _abiertos(page) == []
     _cerrar_como_flet(page)
     assert dlg not in page.overlay
+
+
+def test_list_users_ordena_admins_primero_y_alfabetico(temp_db):
+    # El conftest siembra AdminTest (id=1); se borran para controlar el orden.
+    from core import db_manager
+    with db_manager.get_conn() as con:
+        con.execute("DELETE FROM users")
+        con.commit()
+    us.create_user("Zoe", "admin", "1234")
+    carlos = us.create_user("carlos", "cajero", "1234")
+    us.create_user("Ana", "admin", "1234")
+    us.create_user("Bruno", "cajero", "1234")
+    us.update_user_status(carlos, 0)  # un cajero desactivado
+
+    assert [u["nombre"] for u in us.list_users()] == ["Ana", "Zoe", "Bruno", "carlos"]
+    assert [u["nombre"] for u in us.list_users(solo_activos=True)] == ["Ana", "Zoe", "Bruno"]
