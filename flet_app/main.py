@@ -1115,7 +1115,7 @@ def main(page: ft.Page, restore=None):
         q = (search_input.value or "").strip()
         kind, result = find_product(q)
         if kind == "empty":
-            show_message("Escribe nombre o código para buscar.")
+            await focus_search()
             return
         if kind == "none":
             # No se borra el texto: la cajera ve que escribio y lo corrige.

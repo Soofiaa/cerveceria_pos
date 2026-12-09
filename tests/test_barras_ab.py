@@ -109,6 +109,19 @@ def test_escanear_agrega_y_vuelve_a_escanear_suma_cantidad(temp_db, tmp_path, mo
     assert _dialogs(page) == []
 
 
+def test_enter_con_el_buscador_vacio_no_abre_dialogo(temp_db, tmp_path, monkeypatch):
+    ps.create_product("Rubia", 1500, barcode="7801", stock=10)
+    page = _pos_local(tmp_path, monkeypatch)
+    enfocados = []
+    monkeypatch.setattr(_search_input(page), "focus", lambda: enfocados.append(1))
+    for texto in ("", "   ", None):
+        search = _escanear(page, texto)
+        assert _dialogs(page) == []      # nada que avisar: se ignora en silencio
+        assert _lineas() == []
+        assert search.value == texto
+    assert len(enfocados) == 3           # el foco vuelve al buscador
+
+
 def test_codigo_desconocido_avisa_y_ofrece_crear_con_el_codigo(temp_db, tmp_path, monkeypatch):
     page = _pos_local(tmp_path, monkeypatch)
     search = _escanear(page, "9990001")
