@@ -14,6 +14,15 @@ def fmt_money(value: int | float | None) -> str:
     return sign + "$" + f"{abs(n):,}".replace(",", ".")
 
 
+def parse_money(txt) -> int | None:
+    """Monto escrito por la persona -> entero. Acepta 1000, 1.000 y $1.000 (también con
+    espacios o coma de miles). Vacío o con letras -> None."""
+    raw = str(txt if txt is not None else "").strip()
+    for ch in ("$", ".", ",", " "):
+        raw = raw.replace(ch, "")
+    return int(raw) if raw.isdigit() else None
+
+
 def _parse_fecha(valor):
     """datetime desde 'AAAA-MM-DD' o 'AAAA-MM-DD HH:MM[:SS]' (tambien con 'T'); None si no se entiende."""
     from datetime import datetime

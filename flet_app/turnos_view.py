@@ -1,6 +1,15 @@
 
 import flet as ft
 from core import turno_service, session
+from core.utils_format import fmt_money, parse_money
+
+
+def _monto(txt):
+    """Monto escrito (1000, 1.000 o $1.000) -> entero; si no se entiende, ValueError claro."""
+    n = parse_money(txt)
+    if n is None:
+        raise ValueError('Escribe el monto solo con números, por ejemplo 10.000.')
+    return n
 
 def open_turn_dialog(page, on_done):
     fondo = ft.TextField(label='Fondo Inicial', value='0', width=200, keyboard_type=ft.KeyboardType.NUMBER)
@@ -8,7 +17,7 @@ def open_turn_dialog(page, on_done):
     
     def abrir(e):
         try:
-            val = int(fondo.value)
+            val = _monto(fondo.value)
             turno_service.open_turn(session.user_id(), 'Caja 1', val)
             dlg.open = False
             page.update()
@@ -41,7 +50,7 @@ def close_turn_dialog(page, on_done):
 
     def cerrar(e):
         try:
-            val = int(contado.value)
+            val = _monto(contado.value)
             res = turno_service.close_turn(turn['id'], val, uid)
             # Mostrar resultado con esperado, contado y diferencia
             dlg.open = False
@@ -51,10 +60,10 @@ def close_turn_dialog(page, on_done):
                 modal=True,
                 title=ft.Text('Resumen de Cierre de Turno'),
                 content=ft.Column([
-                    ft.Text(f'Efectivo esperado: ${res["efectivo_esperado"]:,}'),
-                    ft.Text(f'Efectivo contado: ${res["efectivo_contado"]:,}'),
-                    ft.Text(f'Tarjeta (aparte, no va en caja): ${res["tarjeta"]:,}'),
-                    ft.Text(f'Diferencia: ${res["diferencia"]:,}', weight=ft.FontWeight.BOLD, 
+                    ft.Text(f'Efectivo esperado: {fmt_money(res["efectivo_esperado"])}'),
+                    ft.Text(f'Efectivo contado: {fmt_money(res["efectivo_contado"])}'),
+                    ft.Text(f'Tarjeta (aparte, no va en caja): {fmt_money(res["tarjeta"])}'),
+                    ft.Text(f'Diferencia: {fmt_money(res["diferencia"])}', weight=ft.FontWeight.BOLD, 
                             color=ft.Colors.RED if res["diferencia"] != 0 else ft.Colors.GREEN)
                 ], tight=True),
                 actions=[ft.FilledButton('Aceptar', on_click=lambda ev: (setattr(res_dlg, 'open', False), page.update(), on_done()))]
