@@ -40,7 +40,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import config as core_config  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
 from core import session as core_session  # noqa: E402
-from flet_app import usuarios_view  # noqa: E402
+from flet_app import turnos_view  # noqa: E402
 from core.utils_format import fmt_fecha, fmt_money  # noqa: E402
 from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, SinConexion  # noqa: E402
@@ -1684,16 +1684,17 @@ def main(page: ft.Page, restore=None):
         height=56,
     )
 
-    # Reabre el aviso de la ultima venta para imprimir o enviar el comprobante.
-    last_receipt_btn = ft.TextButton(
-        "Último comprobante",
-        icon=ft.Icons.RECEIPT_LONG,
-        visible=False,
-        on_click=lambda e: show_sale_done(
-            last_sale["sale_id"], last_sale["summary"], last_sale["received"]
-        ),
-        style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
+    # Cierre de turno
+    def _close_turn(e=None):
+        turnos_view.close_turn_dialog(page, refresh_hoy)
+
+    close_turn_btn = ft.TextButton(
+        "Cerrar turno",
+        icon=ft.Icons.LOCK_OUTLINE,
+        on_click=_close_turn,
+        style=ft.ButtonStyle(color=ERROR, shape=ft.RoundedRectangleBorder(radius=10)),
     )
+
 
     def _sum_row(label, value):
         return ft.Row(
@@ -1716,6 +1717,7 @@ def main(page: ft.Page, restore=None):
                     size=12,
                 ),
                 last_receipt_btn,
+                close_turn_btn,
             ],
             spacing=6,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
@@ -1893,6 +1895,10 @@ def main(page: ft.Page, restore=None):
         paint_session()
         refresh_hoy()
         page.update()
+        # Fase Y: tras login, si no hay turno abierto, pedir fondo inicial
+        from core import turno_service
+        if not backend.is_remote and not turno_service.get_open_turn(core_session.user_id(), "Caja 1"):
+            turnos_view.open_turn_dialog(page, lambda: page.update())
 
     def change_user(e=None):
         core_session.cerrar()
