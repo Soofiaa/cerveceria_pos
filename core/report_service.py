@@ -1,5 +1,6 @@
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from core.db_manager import get_conn
+from core import session
 
 def _to_date_str(d) -> str:
     """Acepta QDate o str y devuelve 'YYYY-MM-DD'."""
@@ -13,26 +14,31 @@ def list_sales(date_from, date_to) -> List[Dict[str, Any]]:
         cur = con.cursor()
         cur.execute("""
             SELECT s.id, s.created_at, IFNULL(s.total,0), s.status, s.annulled_at,
-                   d.estado AS dte_estado
+                   d.estado AS dte_estado, u.nombre AS user_nombre
             FROM sales s
             LEFT JOIN dte_documentos d ON d.sale_id = s.id
+            LEFT JOIN users u ON u.id = s.user_id
             WHERE date(s.created_at) BETWEEN ? AND ?
             ORDER BY datetime(s.created_at) DESC, s.id DESC   -- más nuevas primero
         """, (d1, d2))
         return [
             {"id": r[0], "created_at": r[1], "total": int(r[2] or 0),
-             "status": r[3], "annulled_at": r[4], "dte_estado": r[5]}
+             "status": r[3], "annulled_at": r[4], "dte_estado": r[5],
+             "user_nombre": r[6]}
             for r in cur.fetchall()
         ]
 
-def summary(date_from, date_to) -> Dict[str, Any]:
+def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]:
     """
     Resumen de ventas y ganancias en el rango.
     La ganancia de cada línea es SIEMPRE qty * gain_per_unit: no se recalcula con el costo actual.
     gain_per_unit queda congelado al cobrar (cobrar_ticket lo escribe y marca gain_frozen = 1);
     las ventas anteriores se congelaron una sola vez en la migración de gain_frozen.
     Así la ganancia histórica no cambia cuando el costo de un producto sube o baja después.
+
+    Solo admin: trae ganancia y margen (SinPermisoError para cajero).
     """
+    session.exigir_admin_de(user_id)
     d1, d2 = _to_date_str(date_from), _to_date_str(date_to)
 
     with get_conn() as con:

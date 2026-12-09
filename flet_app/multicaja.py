@@ -106,6 +106,29 @@ def ensure_inventory_key(regenerate=False):
     return key
 
 
+def save_client_connection(server_url, api_token):
+    """Caja cliente: guarda solo la direccion de la Caja 1 y su clave (Fase W).
+
+    Se usa desde el login, SIN sesion: si el servidor cambio, nadie podria entrar
+    para corregirlo. Por eso no pide admin ni licencia (como los guardados del
+    arranque) y no toca ninguna otra clave de config.json.
+    Devuelve (url_normalizada, clave) o lanza ValueError con el mensaje para la cajera.
+    """
+    error = validate_client_url(server_url)
+    if error:
+        raise ValueError(error)
+    token = str(api_token or "").strip()
+    if not token:
+        raise ValueError("Pega la clave que muestra la Caja 1 en su Configuración.")
+    cfg = dict(core_config.load_config())
+    if (cfg.get("mode") if cfg.get("mode") in MODES else DEFAULT_MODE) != "client":
+        raise ValueError("Esta caja no es una caja adicional.")
+    cfg["server_url"] = normalize_url(server_url)
+    cfg["api_token"] = token
+    core_config.save_config(cfg, interno=True)
+    return cfg["server_url"], token
+
+
 def save_caja_settings(mode=None, server_url=None, caja_number=None, caja_name=None):
     """Guarda los campos pasados en config.json sin tocar el resto."""
     cfg = dict(core_config.load_config())  # copia: load_config puede devolver DEFAULT_CONFIG

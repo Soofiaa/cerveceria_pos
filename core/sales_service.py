@@ -3,6 +3,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
+from core import session
 
 
 def _stock_warnings_for_ticket(cur, ticket_id: int) -> List[Dict[str, Any]]:
@@ -43,17 +44,23 @@ def stock_warnings_for_ticket(ticket_id: int) -> List[Dict[str, Any]]:
 def cobrar_ticket(
     ticket_id: int, 
     pay_method: Optional[str] = None, 
-    expected_total: Optional[int] = None
+    expected_total: Optional[int] = None,
+    user_id: Optional[int] = None
 ) -> Tuple[int, List[Dict[str, Any]]]:
     """
     Convierte un ticket abierto en una venta:
     - Valida opcionalmente total y método de pago.
-    - Crea cabecera en sales (subtotal=SUM, total=subtotal, pay_method, status=pagada, created_at local)
+    - Crea cabecera en sales (subtotal=SUM, total=subtotal, pay_method, status=pagada, created_at local, user_id)
     - Crea sale_items con qty, unit_price, line_total y gain_per_unit
     - Descuenta stock de cada producto (excepto 'Producto común')
     - Borra ticket e ítems abiertos
+
+    user_id: quien cobra. Si no se pasa, se toma de la sesión local (Caja 1);
+    la caja cliente lo manda explícito porque la sesión vive en su máquina.
+    Sin sesión no se vende (SinSesionError).
     """
     exigir_escritura()
+    user_id = session.exigir_sesion_de(user_id)["id"]
     if pay_method and pay_method not in ["efectivo", "credito", "debito", "transferencia"]:
         raise ValueError("Método de pago inválido.")
 
@@ -101,9 +108,9 @@ def cobrar_ticket(
         # Insertar venta
         created_at = now_local_str()
         cur.execute("""
-            INSERT INTO sales (subtotal, total, pay_method, status, created_at, table_name)
-            VALUES (?, ?, ?, 'pagada', ?, ?)
-        """, (subtotal, total, final_pay_method, created_at, table_name))
+            INSERT INTO sales (subtotal, total, pay_method, status, created_at, table_name, user_id)
+            VALUES (?, ?, ?, 'pagada', ?, ?, ?)
+        """, (subtotal, total, final_pay_method, created_at, table_name, user_id))
         sale_id = cur.lastrowid
 
         # Producto común
@@ -143,14 +150,19 @@ def cobrar_ticket(
         return sale_id, stock_warnings
 
 
-def annul_sale(sale_id: int) -> Dict[str, Any]:
+def annul_sale(sale_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
     """
     Anula una venta:
     - Pasa status a 'anulada' y asigna annulled_at local.
     - Devuelve el stock de cada producto (excepto 'Producto común').
     - Lanza ValueError si no existe o ya está anulada.
+    - Solo un admin puede anular (SinPermisoError para cajero).
+
+    user_id: quien anula. Si no se pasa, se toma de la sesión local (Caja 1);
+    la caja cliente lo manda explícito porque la sesión vive en su máquina.
     """
     exigir_escritura()
+    session.exigir_admin_de(user_id)
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")

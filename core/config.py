@@ -76,10 +76,14 @@ def save_config(config, config_path=None, interno=False):
     """Guarda config.json. En solo lectura (Fase U) rechaza los cambios de la
     persona con SoloLecturaError; los guardados internos del arranque
     (config por defecto, claves generadas) pasan interno=True y nunca
-    bloquean la apertura de la app."""
+    bloquean la apertura de la app.
+    
+    Solo admin puede guardar configuración (Fase W)."""
     if not interno:
-        from core.licencia import exigir_escritura  # import local: licencia importa este modulo
+        from core.licencia import exigir_escritura
+        from core import session
         exigir_escritura()
+        session.exigir_admin()
     if config_path is None:
         config_path = CONFIG_PATH
     

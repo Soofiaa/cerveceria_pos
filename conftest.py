@@ -74,6 +74,46 @@ def _modo_licencia_normal_por_defecto(monkeypatch, tmp_path):
     licencia.set_modo("normal")
 
 
+@pytest.fixture(autouse=True)
+def _sesion_admin_por_defecto():
+    """Usuarios (Fase W): cada test parte con sesión de admin activa.
+
+    Permite que los tests preexistentes de ventas, configuración y reportes
+    sigan funcionando sin tener que loguearse explícitamente en cada uno.
+    Los tests de permisos de la Fase W pueden cerrar sesión o cambiar a cajero.
+    """
+    from core import session
+
+    # El usuario 1 lo crea temp_db en la base temporal (ventas con user_id = 1).
+    session.iniciar({"id": 1, "nombre": "AdminTest", "rol": "admin", "activo": 1})
+    yield
+    session.cerrar()
+
+
+@pytest.fixture(autouse=True)
+def _api_manda_usuario_de_la_sesion(monkeypatch):
+    """Fase W: como una caja real, cada llamada a la API manda X-User-Id del
+    usuario con sesion. Los tests previos usan el cliente de Flask directo; aqui
+    se agrega la cabecera si falta. Para probar "sin usuario" se manda vacia."""
+    try:
+        from flask.testing import FlaskClient
+    except Exception:
+        return
+    from core import session
+
+    original = FlaskClient.open
+
+    def open_con_usuario(self, *a, **kw):
+        uid = session.user_id()
+        if uid is not None:
+            headers = dict(kw.get("headers") or {})
+            headers.setdefault("X-User-Id", str(uid))
+            kw["headers"] = headers
+        return original(self, *a, **kw)
+
+    monkeypatch.setattr(FlaskClient, "open", open_con_usuario)
+
+
 @pytest.fixture
 def escalera_real(_modo_licencia_normal_por_defecto, monkeypatch):
     """Usa la decision real de la licencia al abrir la app (tests de la escalera)."""
@@ -88,21 +128,18 @@ def temp_db(monkeypatch):
     Apunta DB_PATH a un archivo SQLite temporal (no ':memory:') y corre
     bootstrap() antes de cada test, para no tocar nunca la base de datos
     real del usuario (~/CerveceriaPOS/cerveceria.db).
-
-    Nota sobre ':memory:': se descartó a propósito. get_conn() en
-    db_manager.py abre una conexión nueva (sqlite3.connect(DB_PATH)) en
-    cada llamada; con ':memory:' cada una de esas conexiones sería una
-    base de datos en blanco distinta (SQLite no comparte una DB en
-    memoria entre conexiones separadas salvo con una URI de caché
-    compartida), así que bootstrap() crearía las tablas en una conexión
-    y la siguiente operación las vería vacías. Un archivo temporal por
-    test evita ese problema y sigue sin tocar datos reales.
     """
     tmpdir = tempfile.mkdtemp(prefix="cerveceria_pos_test_")
     db_path = os.path.join(tmpdir, "test.db")
 
     monkeypatch.setattr(db_manager, "DB_PATH", db_path)
     db_manager.bootstrap()
+
+    # Admin id=1 de la sesion por defecto: sales.user_id tiene FK a users.
+    with db_manager.get_conn() as con:
+        con.execute("INSERT INTO users (id, nombre, rol, pin_hash, activo) "
+                    "VALUES (1, 'AdminTest', 'admin', 'x$x', 1)")
+        con.commit()
 
     yield db_path
 
@@ -111,14 +148,10 @@ def temp_db(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_api_server(monkeypatch):
-    """Ningun test abre un puerto real: en modo "server" main() arrancaria la API de la Caja 1.
-
-    Los tests que necesitan la API la prueban con el cliente de pruebas de Flask
-    (tests/test_api_server.py); los de main() solo comprueban que se le pidio arrancar.
-    """
+    """Ningun test abre un puerto real: en modo "server" main() arrancaria la API de la Caja 1."""
     try:
         from flet_app import main as pos_main
-    except Exception:  # los tests de core no necesitan flet instalado
+    except Exception:
         return
     calls = []
 

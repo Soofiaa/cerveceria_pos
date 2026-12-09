@@ -3,6 +3,7 @@ import sqlite3
 from typing import List, Dict, Optional, Any
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
+from core import session
 
 def create_product(
     name: str,
@@ -14,6 +15,7 @@ def create_product(
     category_id: Optional[int] = None,
 ) -> int:
     exigir_escritura()
+    session.exigir_admin()  # Fase W: cajero solo ve productos
     if not name or sale_price is None:
         raise ValueError("Nombre y precio de venta son obligatorios.")
     if sale_price < 0 or purchase_price < 0:
@@ -36,6 +38,7 @@ def create_product(
 
 def update_product(product_id: int, **fields) -> int:
     exigir_escritura()
+    session.exigir_admin()  # Fase W: cajero solo ve productos
     if not fields:
         return 0
 
@@ -163,6 +166,7 @@ def find_product_by_exact_code_or_name(q: str) -> Optional[Dict[str, Any]]:
 def adjust_stock(product_id: int, delta: int) -> None:
     """Suma 'delta' (puede ser negativo) al stock del producto."""
     exigir_escritura()
+    session.exigir_admin()  # Fase W: cajero solo ve productos
     with get_conn() as con:
         con.execute(
             "UPDATE products SET stock = stock + ? WHERE id=?",
@@ -274,6 +278,7 @@ def delete_product(product_id: int):
     - No permite eliminar si está en tickets abiertos.
     """
     exigir_escritura()
+    session.exigir_admin()  # Fase W: cajero solo ve productos
     with get_conn() as con:
         cur = con.cursor()
 
@@ -308,6 +313,7 @@ def delete_product(product_id: int):
 def desactivar_producto(product_id: int) -> None:
     """Baja lógica de un producto: marca is_active=0 en vez de borrarlo."""
     exigir_escritura()
+    session.exigir_admin()  # Fase W: cajero solo ve productos
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("UPDATE products SET is_active=0 WHERE id=?", (int(product_id),))
@@ -318,6 +324,7 @@ def desactivar_producto(product_id: int) -> None:
 def reactivar_producto(product_id: int) -> None:
     """Reactivación de un producto: marca is_active=1."""
     exigir_escritura()
+    session.exigir_admin()  # Fase W: cajero solo ve productos
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("UPDATE products SET is_active=1 WHERE id=?", (int(product_id),))

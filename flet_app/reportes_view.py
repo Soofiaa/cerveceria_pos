@@ -107,6 +107,7 @@ class ReportesView(ft.Column):
                 ft.DataColumn(ft.Text("Total"), numeric=True),
                 ft.DataColumn(ft.Text("Acción")),
                 ft.DataColumn(ft.Text("Boleta")),
+                ft.DataColumn(ft.Text("Cobró")),
             ],
         )
         self.top_table = ft.DataTable(
@@ -404,6 +405,7 @@ class ReportesView(ft.Column):
                                                    disabled=self.read_only,
                                                    on_click=lambda e, id=v["id"], tot=v["total"]: self._confirm_annul(id, tot))))
         cells.append(ft.DataCell(ft.Text(self._dte_label(v.get("dte_estado")))))
+        cells.append(ft.DataCell(ft.Text(v.get("user_nombre") or "—")))  # ventas antiguas: sin usuario
         return ft.DataRow(cells=cells)
 
     def _confirm_annul(self, sale_id, total):

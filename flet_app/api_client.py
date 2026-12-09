@@ -11,6 +11,8 @@ particular, nunca cobrar).
 
 import requests
 
+from core import session
+
 CONNECT_TIMEOUT = 2.0   # s: detectar rapido que la Caja 1 no esta
 READ_TIMEOUT = 6.0      # s: una venta no debe quedar colgada
 
@@ -35,10 +37,14 @@ class ApiClient:
 
     # ---------- transporte ----------
     def _request(self, method, path, **kwargs):
+        headers = dict(self._headers)
+        uid = session.user_id()  # Fase W: la Caja 1 valida el rol de quien opera aqui
+        if uid is not None:
+            headers["X-User-Id"] = str(uid)
         try:
             r = self._session.request(
                 method, self.base_url + path, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT),
-                headers=self._headers, **kwargs
+                headers=headers, **kwargs
             )
         except requests.RequestException as exc:  # sin red, timeout, rechazo, DNS
             raise SinConexion(f"sin conexión con la Caja 1 ({self.base_url})") from exc
@@ -65,6 +71,19 @@ class ApiClient:
 
     def config(self):
         return self._request("GET", "/api/config")
+
+    # ---------- usuarios (Fase W: viven en la Caja 1) ----------
+    def list_users(self):
+        return self._request("GET", "/api/users")
+
+    def login(self, nombre, pin):
+        """Usuario si nombre + PIN son validos en la Caja 1, o None."""
+        try:
+            return self._request("POST", "/api/login", json={"nombre": nombre, "pin": pin})
+        except ApiError as exc:
+            if exc.status == 403:
+                return None
+            raise
 
     # ---------- productos ----------
     def list_products(self, q=""):

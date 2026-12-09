@@ -16,6 +16,7 @@ from core import product_service as ps
 from core import report_service as rs
 from core import sales_service as ss
 from core import ticket_service as ts
+from core import user_service as us
 from flet_app import boletas as bol
 from flet_app.api_client import ApiClient, ApiError, SinConexion  # noqa: F401  (re-export)
 from flet_app.multicaja import get_caja_settings
@@ -54,6 +55,12 @@ class LocalBackend:
     report_summary = staticmethod(rs.summary)
     report_sales = staticmethod(rs.list_sales)
     report_top_products = staticmethod(rs.top_products)
+
+    # usuarios (Fase W)
+    def list_users(self):
+        return us.list_users(solo_activos=True)
+
+    login = staticmethod(us.authenticate)
 
     def cobrar(self, ticket_id, method, expected_total=None):
         sale_id, warnings = ss.cobrar_ticket(ticket_id, pay_method=method, expected_total=expected_total)
