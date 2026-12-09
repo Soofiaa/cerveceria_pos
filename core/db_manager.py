@@ -494,6 +494,29 @@ def bootstrap():
         """)
         if not _column_exists(con, "sales", "turno_id"):
             con.execute("ALTER TABLE sales ADD COLUMN turno_id INTEGER REFERENCES turnos(id);")
+        # Fase Z: fiados. El saldo se calcula (ventas fiadas no anuladas - abonos), no se guarda.
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS clientes_fiado (
+              id INTEGER PRIMARY KEY,
+              nombre TEXT NOT NULL UNIQUE COLLATE NOCASE,
+              telefono TEXT,
+              activo INTEGER NOT NULL DEFAULT 1
+            );
+        """)
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS abonos (
+              id INTEGER PRIMARY KEY,
+              cliente_fiado_id INTEGER NOT NULL REFERENCES clientes_fiado(id),
+              monto INTEGER NOT NULL CHECK (monto > 0),
+              medio TEXT NOT NULL CHECK (medio IN ('efectivo', 'tarjeta')),
+              user_id INTEGER NOT NULL REFERENCES users(id),
+              turno_id INTEGER REFERENCES turnos(id),
+              creado_en TEXT NOT NULL
+            );
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_abonos_cliente ON abonos (cliente_fiado_id);")
+        if not _column_exists(con, "sales", "cliente_fiado_id"):
+            con.execute("ALTER TABLE sales ADD COLUMN cliente_fiado_id INTEGER REFERENCES clientes_fiado(id);")
         con.commit()
 
     ensure_common_product_exists()

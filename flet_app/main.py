@@ -51,6 +51,7 @@ from flet_app import productos_view as productos_view_module  # noqa: E402
 from flet_app.productos_view import ProductosView  # noqa: E402
 from flet_app.reportes_view import ReportesView  # noqa: E402
 from flet_app.config_view import ConfigView  # noqa: E402
+from flet_app.fiados_view import FiadosView  # noqa: E402
 from flet_app.theme import THEMES, get_theme  # noqa: E402
 
 # Paleta activa. Arranca con el tema de config.json (por defecto lila) y
@@ -126,6 +127,7 @@ PAY_METHODS = [
     ("credito", "Tarjeta de crédito"),
     ("debito", "Tarjeta de débito"),
     ("transferencia", "Transferencia"),
+    ("fiado", "Fiado"),
 ]
 
 
@@ -241,7 +243,7 @@ def cash_status(total, text):
 
 def charge_summary(sale_id, method, change, warnings):
     """Aviso final: 'Venta N cobrada. Vuelto: $800. Stock negativo: P1'."""
-    parts = [f"Venta {sale_id} cobrada."]
+    parts = [f"Venta {sale_id} fiada." if method == "fiado" else f"Venta {sale_id} cobrada."]
     if method == "efectivo":
         parts.append(f"Vuelto: {fmt_money(change)}.")
     if warnings:
@@ -1460,6 +1462,21 @@ def main(page: ft.Page, restore=None):
             )
             status_lbl = ft.Text("", size=18, weight=ft.FontWeight.BOLD, color=PRIMARY)
             confirmar_btn = ft.FilledButton("Confirmar", style=_state_style(PRIMARY, PRIMARY_TEXT))
+            # Fase Z: fiado = cliente existente o uno nuevo creado aqui mismo.
+            fiado_cliente = ft.Dropdown(label="Cliente", options=[], width=360, color=TEXT,
+                                        label_style=ft.TextStyle(color=MUTED))
+            fiado_nuevo = ft.TextField(label="O crear cliente nuevo (nombre)", color=TEXT, bgcolor=WHITE,
+                                       label_style=ft.TextStyle(color=MUTED), border=_outline())
+            fiado_tel = ft.TextField(label="Teléfono (opcional)", color=TEXT, bgcolor=WHITE,
+                                     label_style=ft.TextStyle(color=MUTED), border=_outline(),
+                                     keyboard_type=ft.KeyboardType.PHONE)
+            fiado_box = ft.Column([fiado_cliente, fiado_nuevo, fiado_tel], tight=True, visible=False)
+
+            def load_fiado_clientes():
+                fiado_cliente.options = [
+                    ft.DropdownOption(key=str(c["id"]), text=f'{c["nombre"]} · debe {fmt_money(c["saldo"])}')
+                    for c in backend.list_clientes_fiado()
+                ]
 
             content = [
                 _caps("Total"),
@@ -1482,10 +1499,17 @@ def main(page: ft.Page, restore=None):
                         border_radius=8,
                     )
                 )
-            content += [metodo, recibido, status_lbl]
+            content += [metodo, recibido, fiado_box, status_lbl]
 
             def update_charge_state():
-                if metodo.value != "efectivo":
+                fiado_box.visible = metodo.value == "fiado"
+                if metodo.value == "fiado":
+                    recibido.visible = False
+                    con_cliente = bool(fiado_cliente.value) or bool((fiado_nuevo.value or "").strip())
+                    status_lbl.value = "" if con_cliente else "Elige o crea un cliente para fiar."
+                    status_lbl.color = ERROR
+                    confirmar_btn.disabled = state["charging"] or not con_cliente
+                elif metodo.value != "efectivo":
                     recibido.visible = False
                     status_lbl.value = ""
                     confirmar_btn.disabled = state["charging"]
@@ -1498,6 +1522,8 @@ def main(page: ft.Page, restore=None):
                 page.update()
 
             async def on_method_change(e):
+                if metodo.value == "fiado" and not fiado_cliente.options:
+                    load_fiado_clientes()
                 update_charge_state()
                 if metodo.value == "efectivo":
                     await recibido.focus()
@@ -1525,9 +1551,20 @@ def main(page: ft.Page, restore=None):
                 confirmar_btn.disabled = True
                 page.update()
                 try:
+                    cliente_id = None
+                    if method == "fiado":
+                        nuevo = (fiado_nuevo.value or "").strip()
+                        if nuevo:
+                            cliente_id = backend.create_cliente_fiado(nuevo, fiado_tel.value)
+                            fiado_nuevo.value = ""  # un reintento no lo crea dos veces
+                            load_fiado_clientes()
+                            fiado_cliente.value = str(cliente_id)
+                        else:
+                            cliente_id = int(fiado_cliente.value)
                     # expected_total es el total mostrado al abrir el dialogo;
                     # si el ticket cambio, cobrar_ticket lanza ValueError.
-                    sale_id, sale_warnings = backend.cobrar(tid, method, expected_total=total)
+                    sale_id, sale_warnings = backend.cobrar(tid, method, expected_total=total,
+                                                            cliente_fiado_id=cliente_id)
                 except SinConexion:
                     # No se sabe si la Caja 1 llego a cobrar: se cierra el cobro,
                     # se marca sin conexion y el ticket queda abierto. Al volver
@@ -1561,6 +1598,8 @@ def main(page: ft.Page, restore=None):
 
             metodo.on_change = on_method_change
             recibido.on_change = lambda e: update_charge_state()
+            fiado_cliente.on_select = lambda e: update_charge_state()
+            fiado_nuevo.on_change = lambda e: update_charge_state()
             recibido.on_submit = confirmar
             confirmar_btn.on_click = confirmar
             dlg.actions = [
@@ -1771,9 +1810,11 @@ def main(page: ft.Page, restore=None):
     nav_prod_btn = ft.Container(border_radius=10, ink=True)
     nav_rep_btn = ft.Container(border_radius=10, ink=True)
     nav_cfg_btn = ft.Container(border_radius=10, ink=True)
+    nav_fia_btn = ft.Container(border_radius=10, ink=True)
     tabs = (
         (nav_pos_btn, "pos", "POS", ft.Icons.POINT_OF_SALE),
         (nav_prod_btn, "productos", "Productos", ft.Icons.INVENTORY_2),
+        (nav_fia_btn, "fiados", "Fiados", ft.Icons.MENU_BOOK),
         (nav_rep_btn, "reportes", "Reportes", ft.Icons.BAR_CHART),
         (nav_cfg_btn, "config", "Configuración", ft.Icons.SETTINGS_OUTLINED),
     )
@@ -1865,6 +1906,7 @@ def main(page: ft.Page, restore=None):
             b.disabled = read_only()
         productos_view.set_read_only(read_only() or not core_session.es_admin())
         reportes_view.set_read_only(read_only())
+        fiados_view.set_read_only(read_only())
 
     def on_licencia_change(resultado):
         """Se cargo una licencia en Configuracion. Si permite operar, la app
@@ -1888,6 +1930,8 @@ def main(page: ft.Page, restore=None):
         expand=True,
     )
     config_card = _card(config_view, expand=True)
+    fiados_view = FiadosView(page, _colors(), backend)
+    fiados_card = _card(fiados_view, expand=True)
 
     def paint_session():
         """Fase W: pestañas y botones segun el rol de la sesion."""
@@ -1937,6 +1981,10 @@ def main(page: ft.Page, restore=None):
         elif name == "config":
             content_area.controls = [config_card]
             tickets_box.visible = False
+        elif name == "fiados":
+            content_area.controls = [fiados_card]
+            tickets_box.visible = False
+            fiados_view.load_data()
         else:
             content_area.controls = [main_col, right_col]
             tickets_box.visible = True
@@ -1964,6 +2012,9 @@ def main(page: ft.Page, restore=None):
     async def show_config(e):
         await show_view("config")
 
+    async def show_fiados(e):
+        await show_view("fiados")
+
     user_lbl = ft.Text("", size=12.5, color=MUTED)
     users_btn = ft.TextButton("Usuarios", icon=ft.Icons.MANAGE_ACCOUNTS,
                               on_click=lambda e: usuarios_view.open_users_admin(page),
@@ -1972,6 +2023,7 @@ def main(page: ft.Page, restore=None):
     nav_prod_btn.on_click = show_productos
     nav_rep_btn.on_click = show_reportes
     nav_cfg_btn.on_click = show_config
+    nav_fia_btn.on_click = show_fiados
     lic_badge.on_click = show_config
     paint_licencia_badge()
     paint_tabs("pos")
@@ -2007,6 +2059,7 @@ def main(page: ft.Page, restore=None):
                 ft.Container(width=24),
                 nav_pos_btn,
                 nav_prod_btn,
+                nav_fia_btn,
                 nav_rep_btn,
                 nav_cfg_btn,
                 ft.Container(expand=True),

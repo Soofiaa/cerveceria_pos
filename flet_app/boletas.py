@@ -40,6 +40,7 @@ PAY_LABELS = {
     "credito": "Tarjeta de crédito",
     "debito": "Tarjeta de débito",
     "transferencia": "Transferencia",
+    "fiado": "Fiado",
 }
 
 DOC_TITLE = "COMPROBANTE DE VENTA"

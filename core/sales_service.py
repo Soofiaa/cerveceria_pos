@@ -46,7 +46,8 @@ def cobrar_ticket(
     pay_method: Optional[str] = None, 
     expected_total: Optional[int] = None,
     user_id: Optional[int] = None,
-    turno_id: Optional[int] = None
+    turno_id: Optional[int] = None,
+    cliente_fiado_id: Optional[int] = None,
 ) -> Tuple[int, List[Dict[str, Any]]]:
     """
     Convierte un ticket abierto en una venta:
@@ -58,6 +59,7 @@ def cobrar_ticket(
 
     user_id: quien cobra. Si no se pasa, se toma de la sesión local (Caja 1).
     turno_id: turno activo. Sin turno no se vende.
+    cliente_fiado_id: obligatorio si el medio es 'fiado' (Fase Z); sin cliente no se fía.
     """
     exigir_escritura()
     user_id = session.exigir_sesion_de(user_id)["id"]
@@ -75,7 +77,7 @@ def cobrar_ticket(
             raise ValueError("No se puede cobrar sin un turno abierto.")
         turno_id = turno["id"]
 
-    if pay_method and pay_method not in ["efectivo", "credito", "debito", "transferencia"]:
+    if pay_method and pay_method not in ["efectivo", "credito", "debito", "transferencia", "fiado"]:
         raise ValueError("Método de pago inválido.")
 
     with get_conn() as con:
@@ -119,12 +121,24 @@ def cobrar_ticket(
         if not final_pay_method:
              final_pay_method = "efectivo"
 
+        # Fase Z: el fiado exige un cliente activo; los demas medios no guardan cliente.
+        if final_pay_method == "fiado":
+            if cliente_fiado_id is None:
+                raise ValueError("Elige o crea un cliente para fiar.")
+            cur.execute("SELECT activo FROM clientes_fiado WHERE id=?", (int(cliente_fiado_id),))
+            c = cur.fetchone()
+            if not c or not c[0]:
+                raise ValueError("El cliente de fiado no existe o está desactivado.")
+        else:
+            cliente_fiado_id = None
+
         # Insertar venta
         created_at = now_local_str()
         cur.execute("""
-            INSERT INTO sales (subtotal, total, pay_method, status, created_at, table_name, user_id, turno_id)
-            VALUES (?, ?, ?, 'pagada', ?, ?, ?, ?)
-        """, (subtotal, total, final_pay_method, created_at, table_name, user_id, turno_id))
+            INSERT INTO sales (subtotal, total, pay_method, status, created_at, table_name, user_id, turno_id,
+                               cliente_fiado_id)
+            VALUES (?, ?, ?, 'pagada', ?, ?, ?, ?, ?)
+        """, (subtotal, total, final_pay_method, created_at, table_name, user_id, turno_id, cliente_fiado_id))
         sale_id = cur.lastrowid
 
         # Producto común

@@ -200,11 +200,13 @@ class ApiClient:
     def stock_warnings_for_ticket(self, ticket_id):
         return self._request("GET", f"/api/tickets/{int(ticket_id)}/stock_warnings")
 
-    def cobrar(self, ticket_id, method, expected_total=None):
+    def cobrar(self, ticket_id, method, expected_total=None, cliente_fiado_id=None):
         """Cobra en la Caja 1. Devuelve (sale_id, warnings). Lanza ApiError si la rechaza."""
         payload = {"pay_method": method}
         if expected_total is not None:
             payload["expected_total"] = expected_total
+        if cliente_fiado_id is not None:
+            payload["cliente_fiado_id"] = int(cliente_fiado_id)
         body = self._request("POST", f"/api/tickets/{int(ticket_id)}/charge", json=payload)
         return body["sale_id"], body["warnings"]
 
@@ -214,6 +216,27 @@ class ApiClient:
     def receipt(self, sale_id):
         """Datos del comprobante tal como los arma el servidor (se imprime en esta caja)."""
         return self._request("GET", f"/api/sales/{int(sale_id)}/receipt")
+
+    # ---------- fiados (Fase Z: viven en la Caja 1) ----------
+    def list_clientes_fiado(self, q="", solo_con_deuda=False):
+        return self._request("GET", "/api/fiados/clientes",
+                             params={"q": q or "", "deuda": "1" if solo_con_deuda else "0"})
+
+    def create_cliente_fiado(self, nombre, telefono=None):
+        """Id del cliente nuevo. Lanza ValueError como el core si el nombre no sirve."""
+        try:
+            return self._request("POST", "/api/fiados/clientes", json={"nombre": nombre, "telefono": telefono})["id"]
+        except ApiError as exc:
+            if exc.status in (400, 409):
+                raise ValueError(str(exc)) from exc
+            raise
+
+    def historial_fiado(self, cliente_id):
+        return self._request("GET", f"/api/fiados/clientes/{int(cliente_id)}")
+
+    def registrar_abono(self, cliente_id, monto, medio):
+        return self._request("POST", f"/api/fiados/clientes/{int(cliente_id)}/abonos",
+                             json={"monto": int(monto), "medio": medio})["abono_id"]
 
     # ---------- reportes ----------
     def report_summary(self, date_from, date_to):
