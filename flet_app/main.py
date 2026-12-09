@@ -42,6 +42,7 @@ from core import config as core_config  # noqa: E402
 from core import dte_service as core_dte  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
 from core import session as core_session  # noqa: E402
+from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logica pura, sin base)
 from flet_app import turnos_view  # noqa: E402
 from flet_app import usuarios_view  # noqa: E402
 from core.utils_format import fmt_fecha, fmt_money  # noqa: E402
@@ -130,6 +131,7 @@ PAY_METHODS = [
     ("debito", "Tarjeta de débito"),
     ("transferencia", "Transferencia"),
     ("fiado", "Fiado"),
+    ("mixto", "Mixto (efectivo + tarjeta)"),
 ]
 
 
@@ -1501,6 +1503,11 @@ def main(page: ft.Page, restore=None):
                                      label_style=ft.TextStyle(color=MUTED), border=_outline(),
                                      keyboard_type=ft.KeyboardType.PHONE)
             fiado_box = ft.Column([fiado_cliente, fiado_nuevo, fiado_tel], tight=True, visible=False)
+            # Fase AC: mixto = efectivo escrito aqui + el resto con tarjeta.
+            mixto_efectivo = ft.TextField(
+                label="Monto en efectivo (el resto con tarjeta)", visible=False, color=TEXT, bgcolor=WHITE,
+                label_style=ft.TextStyle(color=MUTED), border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
+            )
 
             def load_fiado_clientes():
                 fiado_cliente.options = [
@@ -1529,11 +1536,24 @@ def main(page: ft.Page, restore=None):
                         border_radius=8,
                     )
                 )
-            content += [metodo, recibido, fiado_box, status_lbl]
+            content += [metodo, recibido, fiado_box, mixto_efectivo, status_lbl]
 
             def update_charge_state():
                 fiado_box.visible = metodo.value == "fiado"
-                if metodo.value == "fiado":
+                mixto_efectivo.visible = metodo.value == "mixto"
+                if metodo.value == "mixto":
+                    recibido.visible = False
+                    try:
+                        efectivo, tarjeta = core_sales.validar_mixto(total, parse_price(mixto_efectivo.value))
+                        status_lbl.value = f"Efectivo {fmt_money(efectivo)} + tarjeta {fmt_money(tarjeta)}"
+                        status_lbl.color = PRIMARY
+                        ok = True
+                    except ValueError as exc:
+                        status_lbl.value = str(exc) if (mixto_efectivo.value or "").strip() else ""
+                        status_lbl.color = ERROR
+                        ok = False
+                    confirmar_btn.disabled = state["charging"] or not ok
+                elif metodo.value == "fiado":
                     recibido.visible = False
                     con_cliente = bool(fiado_cliente.value) or bool((fiado_nuevo.value or "").strip())
                     status_lbl.value = "" if con_cliente else "Elige o crea un cliente para fiar."
@@ -1557,6 +1577,11 @@ def main(page: ft.Page, restore=None):
                 update_charge_state()
                 if metodo.value == "efectivo":
                     await recibido.focus()
+                elif metodo.value == "mixto":
+                    try:
+                        await mixto_efectivo.focus()
+                    except RuntimeError:  # best-effort, como focus_search
+                        pass
 
             dlg = ft.AlertDialog(
                 title=ft.Text("Cobrar", color=TEXT),
@@ -1593,8 +1618,9 @@ def main(page: ft.Page, restore=None):
                             cliente_id = int(fiado_cliente.value)
                     # expected_total es el total mostrado al abrir el dialogo;
                     # si el ticket cambio, cobrar_ticket lanza ValueError.
-                    sale_id, sale_warnings = backend.cobrar(tid, method, expected_total=total,
-                                                            cliente_fiado_id=cliente_id)
+                    sale_id, sale_warnings = backend.cobrar(
+                        tid, method, expected_total=total, cliente_fiado_id=cliente_id,
+                        monto_efectivo=parse_price(mixto_efectivo.value) if method == "mixto" else None)
                 except SinConexion:
                     # No se sabe si la Caja 1 llego a cobrar: se cierra el cobro,
                     # se marca sin conexion y el ticket queda abierto. Al volver
@@ -1630,6 +1656,8 @@ def main(page: ft.Page, restore=None):
             recibido.on_change = lambda e: update_charge_state()
             fiado_cliente.on_select = lambda e: update_charge_state()
             fiado_nuevo.on_change = lambda e: update_charge_state()
+            mixto_efectivo.on_change = lambda e: update_charge_state()
+            mixto_efectivo.on_submit = confirmar
             recibido.on_submit = confirmar
             confirmar_btn.on_click = confirmar
             dlg.actions = [

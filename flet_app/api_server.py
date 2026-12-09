@@ -35,7 +35,7 @@ from core import user_service
 from flet_app.multicaja import ensure_api_token, ensure_inventory_key
 
 API_VERSION = 1
-PAY_METHODS = ("efectivo", "credito", "debito", "transferencia", "fiado")
+PAY_METHODS = ss.PAY_METHODS
 _STARTED = time.time()  # para uptime_s en /api/health
 
 _LOG_SEGURIDAD = None
@@ -404,11 +404,14 @@ def create_app():
             return _err("Ticket no existe (puede haberlo cobrado otra caja).", 404)
         expected_total = body.get("expected_total")
         cliente_id = body.get("cliente_fiado_id")
+        monto_efectivo = body.get("monto_efectivo")
         try:
             if expected_total is not None:
                 expected_total = _int(expected_total, "expected_total", 0)
             if cliente_id is not None:
                 cliente_id = _int(cliente_id, "cliente_fiado_id", 1)
+            if monto_efectivo is not None:
+                monto_efectivo = _int(monto_efectivo, "monto_efectivo")
         except ValueError as exc:
             return _err(str(exc), 400)
         
@@ -422,7 +425,7 @@ def create_app():
             
             sale_id, warnings = ss.cobrar_ticket(
                 ticket_id, pay_method=method, expected_total=expected_total, user_id=user_id, turno_id=turno_id,
-                cliente_fiado_id=cliente_id)
+                cliente_fiado_id=cliente_id, monto_efectivo=monto_efectivo)
         except (ValueError,) as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
         dte.tras_cobro(sale_id)  # emite la Caja 1, nunca la caja cliente

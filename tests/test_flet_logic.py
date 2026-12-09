@@ -66,8 +66,8 @@ def test_charge_summary_incluye_vuelto_y_stock():
 
 
 def test_medios_de_pago_iguales_a_qt():
-    # Los de Qt mas "fiado" (Fase Z, solo en la app Flet).
-    assert [v for v, _ in PAY_METHODS] == ["efectivo", "credito", "debito", "transferencia", "fiado"]
+    # Mas "fiado" (Fase Z) y "mixto" (Fase AC).
+    assert [v for v, _ in PAY_METHODS] == ["efectivo", "credito", "debito", "transferencia", "fiado", "mixto"]
 
 
 def _productos():

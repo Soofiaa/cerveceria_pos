@@ -5,6 +5,21 @@ from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
 
+# Parte en efectivo y en tarjeta de cada venta (Fase AC: la mixta aporta a las dos).
+SQL_EFECTIVO = ("CASE pay_method WHEN 'efectivo' THEN total "
+                "WHEN 'mixto' THEN COALESCE(monto_efectivo, 0) ELSE 0 END")
+SQL_TARJETA = ("CASE WHEN pay_method IN ('credito', 'debito') THEN total "
+               "WHEN pay_method = 'mixto' THEN COALESCE(monto_tarjeta, 0) ELSE 0 END")
+
+
+def get_card_total(turno_id: int) -> int:
+    """Lo cobrado con tarjeta en el turno (no entra al efectivo esperado; se informa aparte)."""
+    with get_conn() as con:
+        row = con.execute(f"SELECT SUM({SQL_TARJETA}) FROM sales WHERE turno_id = ? AND status <> 'anulada'",
+                          (turno_id,)).fetchone()
+    return int(row[0] or 0)
+
+
 def get_open_turn(user_id: int, caja: int) -> Optional[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
@@ -48,11 +63,9 @@ def get_expected_cash(turno_id: int) -> int:
             return 0
         fondo = row[0]
 
-        # Ventas en efectivo (no anuladas)
-        cur.execute("""
-            SELECT SUM(total) FROM sales
-            WHERE turno_id = ? AND pay_method = 'efectivo' AND status <> 'anulada'
-        """, (turno_id,))
+        # Ventas en efectivo (no anuladas); de una mixta solo su parte en efectivo (Fase AC).
+        cur.execute(f"SELECT SUM({SQL_EFECTIVO}) FROM sales WHERE turno_id = ? AND status <> 'anulada'",
+                    (turno_id,))
         ventas = cur.fetchone()[0] or 0
 
         # Fase Z: abonos de fiado recibidos en efectivo en este turno (la venta fiada no suma).
@@ -94,7 +107,8 @@ def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int) -> Dict[s
     return {
         "efectivo_esperado": esperado,
         "efectivo_contado": efectivo_contado,
-        "diferencia": diferencia
+        "diferencia": diferencia,
+        "tarjeta": get_card_total(turno_id),
     }
 
 def list_turns() -> List[Dict[str, Any]]:

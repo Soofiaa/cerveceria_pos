@@ -98,6 +98,7 @@ class ReportesView(ft.Column):
         self.txt_profit = ft.Text("$0", size=24, weight=ft.FontWeight.BOLD)
         self.txt_margin = ft.Text("0%", size=24, weight=ft.FontWeight.BOLD)
         self.msg = ft.Text("", color=colors["secondary"])
+        self.txt_medios = ft.Text("", color=colors["text"])
 
         self.sales_table = ft.DataTable(
             column_spacing=18, horizontal_margin=8, heading_row_height=36,
@@ -153,6 +154,7 @@ class ReportesView(ft.Column):
             ),
             self.msg,
             self.cards,
+            self.txt_medios,
             ft.Row(
                 [
                     ft.Column([ft.Text("Ventas del rango", weight=ft.FontWeight.BOLD),
@@ -276,6 +278,9 @@ class ReportesView(ft.Column):
         prof = s.get("profit", 0)
         margin_val = (prof / tot * 100) if tot > 0 else 0.0
         self.txt_margin.value = f"{margin_val:.1f}%" if tot > 0 else "0%"
+        # Fase AC: cada parte de una venta mixta cuenta en su medio.
+        self.txt_medios.value = (f"Efectivo: {_fmt_money(s.get('efectivo', 0))} · "
+                                 f"Tarjeta: {_fmt_money(s.get('tarjeta', 0))}")
         self.msg.value = "" if sales else f"No hay ventas entre {fmt_fecha(d1)} y {fmt_fecha(d2)}."
         self.sales_table.rows = [self._build_sale_row(v) for v in sales]
         self.top_table.rows = [

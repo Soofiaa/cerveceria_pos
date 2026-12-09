@@ -1,6 +1,7 @@
 from typing import List, Dict, Any, Optional
 from core.db_manager import get_conn
 from core import session
+from core.turno_service import SQL_EFECTIVO, SQL_TARJETA
 
 def _to_date_str(d) -> str:
     """Acepta QDate o str y devuelve 'YYYY-MM-DD'."""
@@ -93,12 +94,22 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
 
         avg_margin = (margins_sum / margin_count) if margin_count > 0 else 0.0
 
+        # Fase AC: efectivo y tarjeta; cada parte de una venta mixta cuenta en su medio.
+        cur.execute(f"""
+            SELECT IFNULL(SUM({SQL_EFECTIVO}), 0), IFNULL(SUM({SQL_TARJETA}), 0)
+            FROM sales
+            WHERE date(created_at) BETWEEN ? AND ? AND status <> 'anulada'
+        """, (d1, d2))
+        efectivo, tarjeta = cur.fetchone()
+
         return {
             "total": total_revenue,
             "tickets": tickets,
             "avg_ticket": avg_ticket,
             "profit": total_profit,
             "avg_margin": avg_margin,
+            "efectivo": int(efectivo),
+            "tarjeta": int(tarjeta),
         }
 
 

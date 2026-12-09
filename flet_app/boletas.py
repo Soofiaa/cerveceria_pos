@@ -41,6 +41,7 @@ PAY_LABELS = {
     "debito": "Tarjeta de débito",
     "transferencia": "Transferencia",
     "fiado": "Fiado",
+    "mixto": "Mixto (efectivo + tarjeta)",
 }
 
 DOC_TITLE = "COMPROBANTE DE VENTA"
