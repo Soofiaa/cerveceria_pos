@@ -324,7 +324,7 @@ def test_ui_pestana_fiados_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch)
     abonar.on_click(None)
     (dlg,) = _abiertos(page)
     monto, medio = dlg.content.controls[1], dlg.content.controls[2]
-    assert monto.value == "5000"
+    assert monto.value == "$5.000"
     monto.value, medio.value = "2.000", "efectivo"
     dlg.actions[1].on_click(None)
     assert fs.get_cliente(bruno)["saldo"] == 3000 and dlg.open is False
