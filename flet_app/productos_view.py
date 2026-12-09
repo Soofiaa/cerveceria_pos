@@ -25,7 +25,7 @@ from core import product_backup_service as pbs
 from core import product_service as ps
 from core import category_service as cs
 from core import licencia as core_licencia
-from core.utils_format import fmt_money as _fmt_money
+from core.utils_format import fmt_money as _fmt_money, parse_money
 from flet_app import multicaja
 from flet_app.config_view import _ip_local, _qr_svg, INVENTARIO_PUERTO
 
@@ -44,20 +44,11 @@ COMMON_PRODUCT_NAME = "Producto común"
 
 
 def _parse_money(txt):
-    """'$10.500', '10.500', '10,500' -> 10500. Igual que Qt: solo digitos."""
-    digits = "".join(ch for ch in (txt or "") if ch.isdigit())
-    return int(digits) if digits else 0
+    """'$10.500', '10.500', '10,500' -> 10500; vacio o invalido -> 0."""
+    return parse_money(txt) or 0
 
 
-def _parse_money_or_none(txt):
-    """Entero del texto, o None si tiene letras (no es un monto valido)."""
-    raw = (txt or "").strip()
-    if not raw:
-        return None
-    cleaned = raw.replace("$", "").replace(".", "").replace(",", "").replace(" ", "")
-    if not cleaned.isdigit():
-        return None
-    return int(cleaned)
+_parse_money_or_none = parse_money  # entero del texto, o None si esta vacio o tiene letras
 
 
 def is_common_product(product):
@@ -403,12 +394,12 @@ class ProductosView(ft.Column):
         in_name = field("Nombre*", data.get("name", "") if data else "")
         in_sale = field(
             "Precio venta*",
-            str(data.get("sale_price", "")) if data else "",
+            _fmt_money(data.get("sale_price")) if data else "",
             keyboard_number=True,
         )
         in_purchase = field(
             "Precio compra",
-            str(data.get("purchase_price", "")) if data else "",
+            _fmt_money(data.get("purchase_price")) if data else "",
             keyboard_number=True,
         )
         in_barcode = field("Código de barras", (data.get("barcode") or "") if data else (barcode or ""))

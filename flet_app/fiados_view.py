@@ -9,7 +9,7 @@ Caja 1, API en una caja cliente.
 import flet as ft
 
 from core import licencia as core_licencia
-from core.utils_format import fmt_fecha, fmt_money
+from core.utils_format import fmt_fecha, fmt_money, parse_money
 from flet_app.api_client import ApiError, SinConexion
 
 
@@ -99,16 +99,15 @@ class FiadosView(ft.Column):
         self._update()
 
     def open_abono_dialog(self, cliente):
-        monto = ft.TextField(label="Monto", value=str(cliente["saldo"]), keyboard_type=ft.KeyboardType.NUMBER,
+        monto = ft.TextField(label="Monto", value=fmt_money(cliente["saldo"]), keyboard_type=ft.KeyboardType.NUMBER,
                              autofocus=True)
         medio = ft.RadioGroup(value="efectivo", content=ft.Row([
             ft.Radio(value="efectivo", label="Efectivo"), ft.Radio(value="tarjeta", label="Tarjeta")]))
         error = ft.Text("", color=self.c["danger"])
 
         def guardar(e):
-            digits = "".join(ch for ch in (monto.value or "") if ch.isdigit())
             try:
-                self.backend.registrar_abono(cliente["id"], int(digits or 0), medio.value)
+                self.backend.registrar_abono(cliente["id"], parse_money(monto.value) or 0, medio.value)
             except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
                 error.value = getattr(exc, "mensaje", None) or str(exc)
                 self._update()

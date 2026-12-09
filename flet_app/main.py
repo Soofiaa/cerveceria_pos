@@ -45,7 +45,7 @@ from core import session as core_session  # noqa: E402
 from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logica pura, sin base)
 from flet_app import turnos_view  # noqa: E402
 from flet_app import usuarios_view  # noqa: E402
-from core.utils_format import fmt_fecha, fmt_money  # noqa: E402
+from core.utils_format import fmt_fecha, fmt_money, parse_money  # noqa: E402
 from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, SinConexion  # noqa: E402
 from flet_app.backend import LocalBackend, make_backend  # noqa: E402
@@ -137,9 +137,8 @@ PAY_METHODS = [
 
 # ---------- Logica pura (sin UI, se prueba en tests/test_flet_logic.py) ----------
 def parse_price(txt):
-    """'$10.500', '10.500', '10,500' -> 10500. Igual que Qt: solo digitos."""
-    digits = "".join(ch for ch in (txt or "") if ch.isdigit())
-    return int(digits) if digits else 0
+    """'$10.500', '10.500', '10,500' -> 10500; vacio o invalido -> 0."""
+    return parse_money(txt) or 0
 
 
 def get_next_ticket_number(prefix="Ticket"):
@@ -1220,10 +1219,10 @@ def main(page: ft.Page, restore=None):
 
         def entero(txt):
             """'1.500', '$1500' -> 1500; vacio -> None; texto no numerico -> -1 (invalido)."""
-            raw = (txt or "").strip().replace("$", "").replace(".", "").replace(" ", "")
-            if not raw:
+            if not (txt or "").strip():
                 return None
-            return int(raw) if raw.isdigit() else -1
+            n = parse_money(txt)
+            return -1 if n is None else n
 
         nombre = _field("Nombre (opcional)", autofocus=True)
         cantidad = _field("Cantidad", "1", width=120)
