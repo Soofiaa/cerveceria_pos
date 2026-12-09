@@ -313,22 +313,19 @@ def procesar_cola() -> None:
 
 
 def tras_cobro(sale_id: int, emisor: Optional[Any] = None) -> None:
-    """Gancho post-cobro (LocalBackend y ruta de cobro de la API). Nunca lanza."""
+    """Gancho post-cobro (LocalBackend y ruta de cobro de la API). Nunca lanza.
+
+    Toda venta emite boleta, tambien la fiada: el producto se entrega al fiar.
+    El abono de un fiado no es una venta y no emite nada.
+    """
     if licencia.solo_lectura():  # no-op: el cobro ya lo bloquea sales_service
         return
     try:
-        if core_config.load_config().get("dte_enabled") and not _es_fiado(sale_id):
+        if core_config.load_config().get("dte_enabled"):
             registrar_documento(sale_id)
         procesar_pendientes(emisor)  # la venta nueva y lo que haya quedado pendiente
     except Exception:  # el DTE jamas bloquea la caja: el doc queda 'pendiente' o 'error'
         pass
-
-
-def _es_fiado(sale_id):
-    # shortcut: la venta fiada no emite boleta y el abono no la emite tampoco (no crea venta); ver informe Fase AA.
-    with db_manager.get_conn() as con:
-        r = con.execute("SELECT pay_method FROM sales WHERE id=?", (sale_id,)).fetchone()
-    return bool(r) and r[0] == "fiado"
 
 
 def tras_anulacion(sale_id: int, emisor: Optional[Any] = None) -> None:

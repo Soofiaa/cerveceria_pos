@@ -90,8 +90,8 @@ def test_defaults_sandbox_y_boleta_apagada():
 
 def test_la_api_key_no_esta_en_el_repo():
     import subprocess
-    tracked = subprocess.run(["git", "grep", "-l", "928e15a2d14d4a6292345f04960f4bd3"],
-                             capture_output=True, text=True).stdout
+    clave_publica = "928e15a2d14d4a62" + "92345f04960f4bd3"  # partida: este archivo no la contiene
+    tracked = subprocess.run(["git", "grep", "-l", clave_publica], capture_output=True, text=True).stdout
     assert tracked == ""  # ni la clave publica de prueba: solo en config.json local
 
 
@@ -252,13 +252,34 @@ def test_anular_por_api_encola_nota_de_credito(http):
 
 
 # ---------- fiado ----------
-def test_venta_fiada_no_emite_boleta_ni_al_abonar(http):
+def test_venta_fiada_emite_boleta_al_fiar(http):
     cid = fs.create_cliente("Juana")
     sale_id = _venta(2380, "fiado", cliente_fiado_id=cid)
-    assert dte.documento_de_venta(sale_id) is None and http.calls == []
-    fs.registrar_abono(cid, 2380, "efectivo")  # el diseno actual no crea venta al abonar
+    doc = dte.documento_de_venta(sale_id)
+    assert (doc["estado"], doc["folio"]) == ("emitida", 1001)
+    assert _posts(http)[0][2]["dte"]["Encabezado"]["Totales"]["MntTotal"] == 2380
+
+
+def test_venta_fiada_sin_red_queda_en_cola(http):
+    http.caido = True
+    sale_id = _venta(2380, "fiado", cliente_fiado_id=fs.create_cliente("Juana"))
+    assert dte.documento_de_venta(sale_id)["estado"] == "error"
+    http.caido = False
+    dte.procesar_pendientes()
+    assert dte.documento_de_venta(sale_id)["estado"] == "emitida"
+
+
+@pytest.mark.parametrize("monto", [1000, 2380])  # parcial y total
+def test_abonar_no_emite_ningun_documento(http, monto):
+    cid = fs.create_cliente("Juana")
+    _venta(2380, "fiado", cliente_fiado_id=cid)
+    http.calls.clear()
+    fs.registrar_abono(cid, monto, "efectivo")
+    if monto < 2380:
+        fs.registrar_abono(cid, 2380 - monto, "tarjeta")  # salda el resto
+    assert fs.get_cliente(cid)["saldo"] == 0 and http.calls == []
     with db_manager.get_conn() as con:
-        assert con.execute("SELECT COUNT(*) FROM dte_documentos").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM dte_documentos").fetchone()[0] == 1  # solo la boleta del fiado
 
 
 # ---------- licencia y migracion ----------
