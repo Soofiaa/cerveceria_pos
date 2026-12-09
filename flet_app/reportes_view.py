@@ -386,6 +386,7 @@ class ReportesView(ft.Column):
     def _dte_label(estado):
         return {
             "simulada": "Simulada",
+            "emitida": "Emitida",
             "pendiente": "Pendiente",
             "error": "Error",
             "anulada": "Anulada",

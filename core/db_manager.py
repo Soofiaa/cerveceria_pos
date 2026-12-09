@@ -110,11 +110,11 @@ CREATE TABLE IF NOT EXISTS users (
 );
 CREATE INDEX IF NOT EXISTS idx_users_nombre ON users (nombre);
 
--- Boletas electronicas (Fase S, preparacion interna sin proveedor).
--- solo se registran documentos simulados: folio None hasta que haya proveedor real.
+-- Boletas electronicas (Fase S: preparacion; Fase AA: OpenFactura).
+-- Una boleta (39) y a lo mas una nota de credito (61) por venta.
 CREATE TABLE IF NOT EXISTS dte_documentos (
   id INTEGER PRIMARY KEY,
-  sale_id INTEGER NOT NULL UNIQUE,
+  sale_id INTEGER NOT NULL,
   tipo_dte INTEGER NOT NULL DEFAULT 39,
   folio INTEGER,
   estado TEXT NOT NULL DEFAULT 'pendiente',
@@ -125,7 +125,11 @@ CREATE TABLE IF NOT EXISTS dte_documentos (
   total INTEGER,
   error TEXT,
   created_at TEXT,
-  updated_at TEXT
+  updated_at TEXT,
+  idempotency_key TEXT,
+  respuesta TEXT,
+  ref_doc_id INTEGER REFERENCES dte_documentos(id),
+  UNIQUE (sale_id, tipo_dte)
 );
 
 -- Nota: el esquema histórico tenía 'datetime'. Lo conservamos para compatibilidad,
@@ -391,6 +395,50 @@ def migrate_products_add_category_id_if_missing():
         con.commit()
 
 
+def migrate_dte_documentos_aa():
+    """Fase AA: la tabla de Fase S tenia sale_id UNIQUE (sin lugar para la nota de
+    credito). Se reconstruye con UNIQUE(sale_id, tipo_dte) y las columnas nuevas,
+    conservando los datos. Luego da Idempotency-Key a los documentos que no la tengan."""
+    with get_conn() as con:
+        if not _column_exists(con, "dte_documentos", "idempotency_key"):
+            con.execute("PRAGMA foreign_keys=OFF;")
+            con.executescript("""
+            BEGIN IMMEDIATE;
+            CREATE TABLE dte_documentos_new (
+              id INTEGER PRIMARY KEY,
+              sale_id INTEGER NOT NULL,
+              tipo_dte INTEGER NOT NULL DEFAULT 39,
+              folio INTEGER,
+              estado TEXT NOT NULL DEFAULT 'pendiente',
+              proveedor TEXT,
+              referencia TEXT,
+              neto INTEGER,
+              iva INTEGER,
+              total INTEGER,
+              error TEXT,
+              created_at TEXT,
+              updated_at TEXT,
+              idempotency_key TEXT,
+              respuesta TEXT,
+              ref_doc_id INTEGER REFERENCES dte_documentos(id),
+              UNIQUE (sale_id, tipo_dte)
+            );
+            INSERT INTO dte_documentos_new
+              (id, sale_id, tipo_dte, folio, estado, proveedor, referencia, neto, iva, total, error,
+               created_at, updated_at)
+              SELECT id, sale_id, tipo_dte, folio, estado, proveedor, referencia, neto, iva, total, error,
+                     created_at, updated_at
+              FROM dte_documentos;
+            DROP TABLE dte_documentos;
+            ALTER TABLE dte_documentos_new RENAME TO dte_documentos;
+            COMMIT;
+            """)
+            con.execute("PRAGMA foreign_keys=ON;")
+        con.execute("UPDATE dte_documentos SET idempotency_key = 'mipos-' || lower(hex(randomblob(16))) "
+                    "WHERE idempotency_key IS NULL")
+        con.commit()
+
+
 def _backup_db_if_exists(db_path):
     """Crea un respaldo diario de la base existente antes de tocarla.
 
@@ -463,6 +511,7 @@ def bootstrap():
     migrate_products_add_stock_columns_if_missing()
     migrate_products_add_is_active_if_missing()
     migrate_products_add_category_id_if_missing()
+    migrate_dte_documentos_aa()
     
     # Migración sales.user_id y tabla users
     with get_conn() as con:

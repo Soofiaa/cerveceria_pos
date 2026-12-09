@@ -206,6 +206,7 @@ def build_receipt(sale_id, received=None, cfg=None):
     }
     doc = dte.documento_de_venta(sale["id"])
     data["dte_estado"] = doc["estado"] if doc else None
+    data["dte_folio"] = doc["folio"] if doc and doc["estado"] == "emitida" else None
     if method == "efectivo" and received is not None and int(received) >= total:
         data["received"] = int(received)
         data["change"] = int(received) - total
@@ -266,6 +267,8 @@ def receipt_blocks(data, cols=42):
     center(THANKS)
     if data.get("dte_estado") == "simulada":
         center(DTE_SIMULADO)
+    if data.get("dte_folio"):
+        center(f"Boleta electrónica N° {data['dte_folio']}")
     return out
 
 

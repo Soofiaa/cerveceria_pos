@@ -161,4 +161,6 @@ def _no_real_api_server(monkeypatch):
 
     monkeypatch.setattr(pos_main, "start_api_server_if_needed", fake_start)
     pos_main._api_start_calls = calls
+    # Fase AA: la cola de boletas al partir corre en un hilo; en los tests no (base temporal).
+    monkeypatch.setattr(pos_main.core_dte, "procesar_cola", lambda: None)
 
