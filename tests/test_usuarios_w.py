@@ -338,3 +338,54 @@ def test_caja_1_no_ofrece_ni_acepta_cambiar_conexion_sin_sesion(temp_db, tmp_pat
     assert not any(getattr(b, "content", None) == "Conexión con la Caja 1" for b in login.actions)
     with pytest.raises(ValueError):
         multicaja.save_client_connection("192.168.1.20", "x")  # una Caja 1 no se vuelve cliente asi
+
+
+def test_dialogo_se_limpia_del_overlay(temp_db):
+    import asyncio
+    import flet as ft
+    from flet_app.usuarios_view import _open, _close
+    from tests.test_flet_reportes_config import FakePage
+    page = FakePage()
+    dlg = ft.AlertDialog(title=ft.Text("Test"))
+    _open(page, dlg)
+    assert dlg in page.overlay
+    _close(page, dlg)
+    asyncio.run(dlg.on_dismiss(None))
+    assert dlg not in page.overlay
+
+
+def _cerrar_como_flet(page):
+    """Flet dispara on_dismiss en los dialogos que se cerraron; aqui a mano."""
+    import asyncio
+    import flet as ft
+    for d in [c for c in page.overlay if isinstance(c, ft.AlertDialog) and not c.open and c.on_dismiss]:
+        asyncio.run(d.on_dismiss(None))
+
+
+def test_ui_crear_administrador_cierra_el_dialogo(sin_usuarios, tmp_path, monkeypatch):
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    page = _main()
+    (dlg,) = _abiertos(page)
+    assert dlg.title.value == "Crear administrador"
+    _, nombre, pin, pin2, _ = dlg.content.controls
+    nombre.value, pin.value, pin2.value = "Ana", "1234", "1234"
+    dlg.actions[0].on_click(None)
+    assert session.actual()["nombre"] == "Ana"
+    assert dlg.open is False and _abiertos(page) == []
+    _cerrar_como_flet(page)
+    assert dlg not in page.overlay
+
+
+def test_ui_login_cierra_el_dialogo(temp_db, tmp_path, monkeypatch):
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    us.create_user("Caja", "cajero", "1111")
+    session.cerrar()
+    page = _main()
+    (dlg,) = _abiertos(page)
+    elegido, pin = dlg.content.controls[0], dlg.content.controls[1]
+    elegido.value, pin.value = "Caja", "1111"
+    _boton(dlg, "Entrar").on_click(None)
+    assert session.actual()["nombre"] == "Caja"
+    assert dlg.open is False and _abiertos(page) == []
+    _cerrar_como_flet(page)
+    assert dlg not in page.overlay

@@ -19,6 +19,12 @@ from flet_app.api_client import ApiError, SinConexion
 
 
 def _open(page, dlg):
+    async def _on_dismiss(e):
+        if dlg in page.overlay:
+            page.overlay.remove(dlg)
+        page.update()
+
+    dlg.on_dismiss = _on_dismiss
     page.overlay.append(dlg)
     dlg.open = True
     page.update()
@@ -26,8 +32,6 @@ def _open(page, dlg):
 
 def _close(page, dlg):
     dlg.open = False
-    if dlg in page.overlay:
-        page.overlay.remove(dlg)
     page.update()
 
 
