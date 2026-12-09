@@ -28,6 +28,7 @@ from core import product_service as ps
 from core import report_service as rs
 from core import sales_service as ss
 from core import session
+from core import turno_service
 from core import ticket_service as ts
 from core import user_service
 from flet_app.multicaja import ensure_api_token, ensure_inventory_key
@@ -406,10 +407,18 @@ def create_app():
                 expected_total = _int(expected_total, "expected_total", 0)
             except ValueError as exc:
                 return _err(str(exc), 400)
+        
+        # Buscar turno abierto del usuario en la caja que llama
+        caja_nombre = request.headers.get("X-Caja-Nombre", "Caja 1")
         try:
+            turno = turno_service.get_open_turn(user_id, caja_nombre)
+            if not turno:
+                return _err("No se puede cobrar sin un turno abierto.", 403)
+            turno_id = turno["id"]
+            
             sale_id, warnings = ss.cobrar_ticket(
-                ticket_id, pay_method=method, expected_total=expected_total, user_id=user_id)
-        except ValueError as exc:  # ticket vacio, total no calza, metodo invalido
+                ticket_id, pay_method=method, expected_total=expected_total, user_id=user_id, turno_id=turno_id)
+        except (ValueError,) as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
         dte.tras_cobro(sale_id)  # emite la Caja 1, nunca la caja cliente
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201

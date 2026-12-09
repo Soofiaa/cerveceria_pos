@@ -45,22 +45,36 @@ def cobrar_ticket(
     ticket_id: int, 
     pay_method: Optional[str] = None, 
     expected_total: Optional[int] = None,
-    user_id: Optional[int] = None
+    user_id: Optional[int] = None,
+    turno_id: Optional[int] = None
 ) -> Tuple[int, List[Dict[str, Any]]]:
     """
     Convierte un ticket abierto en una venta:
     - Valida opcionalmente total y método de pago.
-    - Crea cabecera en sales (subtotal=SUM, total=subtotal, pay_method, status=pagada, created_at local, user_id)
+    - Crea cabecera en sales (subtotal=SUM, total=subtotal, pay_method, status=pagada, created_at local, user_id, turno_id)
     - Crea sale_items con qty, unit_price, line_total y gain_per_unit
     - Descuenta stock de cada producto (excepto 'Producto común')
     - Borra ticket e ítems abiertos
 
-    user_id: quien cobra. Si no se pasa, se toma de la sesión local (Caja 1);
-    la caja cliente lo manda explícito porque la sesión vive en su máquina.
-    Sin sesión no se vende (SinSesionError).
+    user_id: quien cobra. Si no se pasa, se toma de la sesión local (Caja 1).
+    turno_id: turno activo. Sin turno no se vende.
     """
     exigir_escritura()
     user_id = session.exigir_sesion_de(user_id)["id"]
+    
+    from core import turno_service
+    if turno_id is not None:
+        turn = turno_service.get_turn_by_id(turno_id)
+        if not turn or turn["cerrado"]:
+            raise ValueError("El turno no existe o ya está cerrado.")
+        if turn["user_id"] != user_id:
+            raise ValueError("El turno no pertenece al usuario actual.")
+    else:
+        turno = turno_service.get_open_turn(user_id, "Caja 1")
+        if not turno:
+            raise ValueError("No se puede cobrar sin un turno abierto.")
+        turno_id = turno["id"]
+
     if pay_method and pay_method not in ["efectivo", "credito", "debito", "transferencia"]:
         raise ValueError("Método de pago inválido.")
 
@@ -108,9 +122,9 @@ def cobrar_ticket(
         # Insertar venta
         created_at = now_local_str()
         cur.execute("""
-            INSERT INTO sales (subtotal, total, pay_method, status, created_at, table_name, user_id)
-            VALUES (?, ?, ?, 'pagada', ?, ?, ?)
-        """, (subtotal, total, final_pay_method, created_at, table_name, user_id))
+            INSERT INTO sales (subtotal, total, pay_method, status, created_at, table_name, user_id, turno_id)
+            VALUES (?, ?, ?, 'pagada', ?, ?, ?, ?)
+        """, (subtotal, total, final_pay_method, created_at, table_name, user_id, turno_id))
         sale_id = cur.lastrowid
 
         # Producto común
