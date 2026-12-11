@@ -189,7 +189,7 @@ def create_app():
             "phone": str(cfg.get("phone") or ""),
             "ticket_prefix": cfg.get("ticket_prefix") if cfg.get("ticket_prefix") in ("Ticket", "Mesa") else "Ticket",
             "tables_enabled": bool(cfg.get("tables_enabled")),
-            "fiados_enabled": bool(cfg.get("fiados_enabled", True)),
+            "fiados_enabled": core_config.fiados_enabled(cfg),
             "tables": core_config.get_tables(cfg),
             # La Caja 1 manda: la caja cliente muestra este aviso (Fase U).
             "licencia_modo": licencia.get_modo(),

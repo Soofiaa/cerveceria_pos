@@ -37,6 +37,12 @@ DEFAULT_CONFIG = {
 MOSTRADOR = "Mostrador"
 
 
+def fiados_enabled(cfg=None):
+    """Fiados activados por defecto; solo un False explícito los apaga."""
+    cfg = load_config() if cfg is None else cfg
+    return cfg.get("fiados_enabled", True) is not False
+
+
 def clean_table_names(names):
     """Lista limpia de mesas: recorta espacios, ignora vacias y repetidas (conserva el orden)
     y no admite "Mostrador" (siempre existe)."""

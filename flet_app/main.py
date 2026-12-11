@@ -1889,7 +1889,13 @@ def main(page: ft.Page, restore=None):
     if backend.is_remote:
         nav_prod_btn.visible = False
     if not fiados_enabled():
-        nav_fia_btn.visible = False
+        # Con saldos pendientes la pestaña queda visible para registrar abonos;
+        # lo que se apaga es fiar de nuevo (opción de cobro y servicios).
+        try:
+            con_deuda = backend.list_clientes_fiado(solo_con_deuda=True)
+        except (SinConexion, ApiError):
+            con_deuda = []
+        nav_fia_btn.visible = bool(con_deuda)
 
     def paint_tabs(active):
         for btn, name, label, icon in tabs:

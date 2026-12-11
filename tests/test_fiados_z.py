@@ -335,3 +335,21 @@ def test_ui_pestana_fiados_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch)
     vista.show_detalle(bruno)
     abonar = next(c for c in vista.detalle.controls if getattr(c, "content", None) == "Registrar abono")
     assert abonar.disabled is True
+
+
+# ---------- fiados opcionales por local ----------
+def test_fiados_desactivados_bloquean_fiar_pero_no_abonar(temp_db, tmp_path, monkeypatch):
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    cid = fs.create_cliente("Rosa")
+    _fiar(cid, 3000)
+    assert fs.hay_saldos_pendientes() is True
+    core_config.save_config({**core_config.DEFAULT_CONFIG, "fiados_enabled": False})
+    tid, _ = _ticket(1000)
+    with pytest.raises(ValueError, match="desactivados"):
+        sales_service.cobrar_ticket(tid, pay_method="fiado", cliente_fiado_id=cid)
+    with pytest.raises(ValueError, match="desactivados"):
+        fs.create_cliente("Nuevo")
+    # La deuda anterior sigue cobrable: abonar no se bloquea.
+    fs.registrar_abono(cid, 3000, "tarjeta")
+    assert fs.get_cliente(cid)["saldo"] == 0
+    assert fs.hay_saldos_pendientes() is False
