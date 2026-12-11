@@ -4,13 +4,22 @@ import csv
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
+from core.venta_peso import norm_sale_mode
+
+CSV_HEADER = ["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarras", "Stock", "StockMinimo", "Categoria", "Activo",
+              "ModoVenta"]
 
 
 def export_products_csv(path: str):
     """
     Exporta la tabla de productos a un CSV.
     Formato columnas:
-        Nombre;PrecioVenta;PrecioCompra;CodigoBarras;Stock;StockMinimo;Categoria;Activo
+        Nombre;PrecioVenta;PrecioCompra;CodigoBarras;Stock;StockMinimo;Categoria;Activo;ModoVenta
+
+    Fase AE: ModoVenta es 'unidad' o 'peso'. En un producto por peso los precios
+    son por kilo y Stock/StockMinimo van en GRAMOS enteros (sin decimales, para
+    que el respaldo vuelva a importarse exacto). La columna va al final: los
+    lectores por posicion de archivos antiguos no se desplazan.
     """
     # Leemos los productos desde la BD
     with get_conn() as con:
@@ -23,7 +32,8 @@ def export_products_csv(path: str):
                    COALESCE(p.stock, 0),
                    COALESCE(p.min_stock, 0),
                    COALESCE(c.name, ''),
-                   COALESCE(p.is_active, 1)
+                   COALESCE(p.is_active, 1),
+                   COALESCE(p.sale_mode, 'unidad')
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             ORDER BY p.name COLLATE NOCASE
@@ -33,8 +43,8 @@ def export_products_csv(path: str):
     # utf-8 con BOM: Excel lo reconoce y no pierde tildes, ñ ni emojis
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=";")
-        writer.writerow(["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarras", "Stock", "StockMinimo", "Categoria", "Activo"])
-        for name, sale_price, purchase_price, barcode, stock, min_stock, category, is_active in rows:
+        writer.writerow(CSV_HEADER)
+        for name, sale_price, purchase_price, barcode, stock, min_stock, category, is_active, sale_mode in rows:
             writer.writerow([
                 name or "",
                 int(sale_price or 0),
@@ -44,6 +54,7 @@ def export_products_csv(path: str):
                 int(min_stock or 0),
                 category or "",
                 1 if is_active else 0,
+                sale_mode or "unidad",
             ])
 
 
@@ -56,6 +67,10 @@ def import_products_csv(path: str):
     "CodigoBarra"); sin cabecera, por posición como siempre. Las columnas
     CodigoBarras, Stock y StockMinimo son opcionales (archivos antiguos): si no
     vienen, el valor existente no se modifica al actualizar.
+
+    Fase AE: la columna ModoVenta ('unidad' o 'peso') es opcional. Sin ella (archivos
+    antiguos) los productos nuevos se crean por unidad y los existentes conservan su
+    modo, igual que las demás columnas opcionales. Un valor distinto salta la fila.
 
     Regla:
       - Si tiene CódigoBarra, se busca por código. Si existe, se ACTUALIZA.
@@ -100,10 +115,12 @@ def import_products_csv(path: str):
         }
         idx_categoria = col("categoria")
         idx_activo = col("activo")
+        idx_modo = col("modoventa", "modo", "sevende")
     else:
         idx = {"sale": 1, "purchase": 2, "barcode": 3, "stock": 4, "min_stock": 5}
         idx_categoria = None
         idx_activo = None
+        idx_modo = None
 
     def cell(row, key):
         i = idx[key]
@@ -161,6 +178,15 @@ def import_products_csv(path: str):
                 skipped += 1
                 continue
 
+            # Modo de venta (Fase AE): ausente o vacío -> None (nuevo = unidad, existente = sin cambio)
+            sale_mode = None
+            if idx_modo is not None and len(row) > idx_modo and (row[idx_modo] or "").strip():
+                try:
+                    sale_mode = norm_sale_mode(row[idx_modo])
+                except ValueError:
+                    skipped += 1
+                    continue
+
             # Categoría: crear por nombre si falta
             category_name = ""
             if idx_categoria is not None and len(row) > idx_categoria:
@@ -210,15 +236,20 @@ def import_products_csv(path: str):
                 if category_id is not None:
                     sets.append("category_id = ?")
                     values.append(category_id)
+                if sale_mode is not None:
+                    sets.append("sale_mode = ?")
+                    values.append(sale_mode)
                 values.append(product_id)
                 cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id = ?", values)
                 updated += 1
             else:
                 # Crear nuevo
                 cur.execute("""
-                    INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id, is_active)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, (name, sale_price, purchase_price, barcode, stock or 0, min_stock or 0, category_id, active))
+                    INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id, is_active,
+                                          sale_mode)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (name, sale_price, purchase_price, barcode, stock or 0, min_stock or 0, category_id, active,
+                      sale_mode or "unidad"))
                 created += 1
 
         con.commit()

@@ -134,8 +134,8 @@ def test_codigo_desconocido_avisa_y_ofrece_crear_con_el_codigo(temp_db, tmp_path
     form = _dialogs(page)[-1]
     assert form.title.value == "Nuevo producto"
     fields = form.content.controls
-    assert fields[3].value == "9990001"
-    fields[0].value, fields[1].value = "Nueva", "2000"
+    assert fields[4].value == "9990001"  # Fase AE: el selector "Se vende" es el campo 1
+    fields[0].value, fields[2].value = "Nueva", "2000"
     form.actions[0].on_click(None)
     assert ps.find_product_by_exact_code_or_name("9990001")["name"] == "Nueva"
 

@@ -4,16 +4,18 @@ from typing import List, Dict, Optional, Any, Tuple
 from core.db_manager import get_conn, ensure_common_product_exists
 from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
+from core.venta_peso import UNIDAD, line_total as _peso_line_total, sql_line_total
 
 # -------- Helpers internos --------
-def _line_total(qty: int, unit_price: int) -> int:
-    return int(qty) * int(unit_price)
+def _line_total(qty: int, unit_price: int, sale_mode: str = UNIDAD) -> int:
+    """Unidades * precio, o (Fase AE) gramos * precio_kilo / 1000 con redondeo comercial."""
+    return _peso_line_total(qty, unit_price, sale_mode)
 
 def _recalc_ticket_totals(con, ticket_id: int) -> Tuple[int, int]:
     """Recalcula subtotal y total (son iguales porque no hay descuentos) y actualiza pending_total/updated_at."""
     cur = con.cursor()
-    cur.execute("""
-        SELECT IFNULL(SUM(qty * unit_price), 0)
+    cur.execute(f"""
+        SELECT IFNULL(SUM({sql_line_total()}), 0)
         FROM open_ticket_items
         WHERE ticket_id=?
     """, (ticket_id,))
@@ -162,7 +164,8 @@ def get_item(item_id: int) -> Optional[Dict[str, Any]]:
                 i.product_id,
                 COALESCE(i.display_name, p.name) AS final_name,
                 i.qty,
-                i.unit_price
+                i.unit_price,
+                i.sale_mode
             FROM open_ticket_items i
             JOIN products p ON p.id = i.product_id
             WHERE i.id=?
@@ -177,7 +180,8 @@ def get_item(item_id: int) -> Optional[Dict[str, Any]]:
             "product_name": r[3],
             "qty": r[4],
             "unit_price": r[5],
-            "line_total": _line_total(r[4], r[5]),
+            "sale_mode": r[6],
+            "line_total": _line_total(r[4], r[5], r[6]),
         }
 
 
@@ -190,7 +194,8 @@ def list_items(ticket_id: int) -> List[Dict[str, Any]]:
                 i.product_id,
                 COALESCE(i.display_name, p.name) AS final_name,
                 i.qty,
-                i.unit_price
+                i.unit_price,
+                i.sale_mode
             FROM open_ticket_items i
             JOIN products p ON p.id = i.product_id
             WHERE i.ticket_id=?
@@ -204,6 +209,7 @@ def list_items(ticket_id: int) -> List[Dict[str, Any]]:
             name = r[2]        # nombre final (producto normal o común)
             qty = r[3]
             unit = r[4]
+            mode = r[5]
             result.append({
                 "id": item_id,
                 "ticket_id": ticket_id,
@@ -211,13 +217,20 @@ def list_items(ticket_id: int) -> List[Dict[str, Any]]:
                 "product_name": name,
                 "qty": qty,
                 "unit_price": unit,
-                "line_total": _line_total(qty, unit),
+                "sale_mode": mode,
+                "line_total": _line_total(qty, unit, mode),
             })
         return result
 
 
 def add_item(ticket_id: int, product_id: int, qty: int, unit_price: int) -> int:
-    """Si existe línea del mismo producto y mismo precio, acumula cantidad; si no, crea línea nueva."""
+    """Si existe línea del mismo producto, mismo precio y mismo modo de venta, acumula
+    cantidad; si no, crea línea nueva.
+
+    Fase AE: la línea copia el sale_mode del producto (snapshot). En un producto por
+    peso qty son GRAMOS enteros y unit_price es el precio por kilo: 350 + 150 g del
+    mismo producto quedan en una línea de 500 g.
+    """
     exigir_escritura()
     qty = int(qty)
     unit_price = int(unit_price)
@@ -227,13 +240,17 @@ def add_item(ticket_id: int, product_id: int, qty: int, unit_price: int) -> int:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        # ¿Ya existe línea de ese producto y precio?
+        # Modo de venta del producto, leído en esta misma transacción.
+        cur.execute("SELECT sale_mode FROM products WHERE id=?", (product_id,))
+        prow = cur.fetchone()
+        sale_mode = prow[0] if prow else UNIDAD
+        # ¿Ya existe línea de ese producto, precio y modo?
         cur.execute("""
             SELECT id, qty
               FROM open_ticket_items
-             WHERE ticket_id=? AND product_id=? AND unit_price=?
+             WHERE ticket_id=? AND product_id=? AND unit_price=? AND sale_mode=?
           ORDER BY id ASC LIMIT 1
-        """, (ticket_id, product_id, unit_price))
+        """, (ticket_id, product_id, unit_price, sale_mode))
         row = cur.fetchone()
         if row:
             line_id, old_qty = row
@@ -247,9 +264,9 @@ def add_item(ticket_id: int, product_id: int, qty: int, unit_price: int) -> int:
         else:
             try:
                 cur.execute("""
-                    INSERT INTO open_ticket_items (ticket_id, product_id, qty, unit_price)
-                    VALUES (?, ?, ?, ?)
-                """, (ticket_id, product_id, qty, unit_price))
+                    INSERT INTO open_ticket_items (ticket_id, product_id, qty, unit_price, sale_mode)
+                    VALUES (?, ?, ?, ?, ?)
+                """, (ticket_id, product_id, qty, unit_price, sale_mode))
             except sqlite3.IntegrityError:
                 # La FK falla si el ticket se cobró o borró entre la revisión de la ruta y este INSERT.
                 raise ValueError("Ticket no existe.")
@@ -319,7 +336,7 @@ def remove_item(item_id: int) -> None:
 
 def adjust_item_qty(item_id: int, delta: int) -> Optional[int]:
     """
-    Ajusta la cantidad de una línea.
+    Ajusta la cantidad de una línea (en gramos si la línea es por peso).
     Usa BEGIN IMMEDIATE para atomicidad.
     Si la cantidad resultante es <= 0, elimina la línea.
     Recalcula totales.
@@ -353,7 +370,7 @@ def adjust_item_qty(item_id: int, delta: int) -> Optional[int]:
         return final_qty
 
 def update_item_qty(item_id: int, new_qty: int) -> None:
-    """Actualiza la cantidad de una línea. Si new_qty <= 0, elimina la línea."""
+    """Actualiza la cantidad de una línea (gramos si es por peso). Si new_qty <= 0, elimina la línea."""
     exigir_escritura()
     new_qty = int(new_qty)
     with get_conn() as con:

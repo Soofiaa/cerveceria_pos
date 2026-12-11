@@ -2,6 +2,7 @@ from typing import List, Dict, Any, Optional
 from core.db_manager import get_conn
 from core import session
 from core.turno_service import SQL_EFECTIVO, SQL_TARJETA
+from core.venta_peso import line_profit, line_total, sql_line_total
 
 def _to_date_str(d) -> str:
     """Acepta QDate o str y devuelve 'YYYY-MM-DD'."""
@@ -33,6 +34,9 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
     """
     Resumen de ventas y ganancias en el rango.
     La ganancia de cada línea es SIEMPRE qty * gain_per_unit: no se recalcula con el costo actual.
+    Fase AE: en líneas por peso qty son gramos y gain_per_unit es el margen por kilo
+    congelado; la ganancia es el total de la línea menos el costo por kilo congelado
+    con el mismo redondeo comercial (core.venta_peso.line_profit).
     gain_per_unit queda congelado al cobrar (cobrar_ticket lo escribe y marca gain_frozen = 1);
     las ventas anteriores se congelaron una sola vez en la migración de gain_frozen.
     Así la ganancia histórica no cambia cuando el costo de un producto sube o baja después.
@@ -48,7 +52,8 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
             SELECT
                 si.qty,
                 si.unit_price,
-                COALESCE(si.gain_per_unit, 0) AS gain_per_unit
+                COALESCE(si.gain_per_unit, 0) AS gain_per_unit,
+                si.sale_mode
             FROM sales s
             JOIN sale_items si ON si.sale_id = s.id
             JOIN products p ON p.id = si.product_id
@@ -61,20 +66,20 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
         margins_sum = 0.0
         margin_count = 0
 
-        for qty, unit_price, gain_per_unit in cur.fetchall():
+        for qty, unit_price, gain_per_unit, sale_mode in cur.fetchall():
             qty = int(qty or 0)
             unit_price = int(unit_price or 0)
             gain_per_unit = int(gain_per_unit or 0)
 
-            line_revenue = qty * unit_price
+            line_revenue = line_total(qty, unit_price, sale_mode)
             total_revenue += line_revenue
 
-            line_profit = qty * gain_per_unit
+            profit = line_profit(qty, unit_price, gain_per_unit, sale_mode)
 
-            total_profit += line_profit
+            total_profit += profit
 
             if line_revenue > 0:
-                margin = line_profit / line_revenue
+                margin = profit / line_revenue
                 margins_sum += margin
                 margin_count += 1
 
@@ -114,24 +119,30 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
 
 
 def top_products(date_from, date_to, limit:int=10) -> List[Dict[str, Any]]:
+    """Productos más vendidos por ingreso.
+
+    Fase AE: se agrupa por nombre Y modo de venta (snapshot de la línea), así nunca
+    se suman unidades con gramos. En filas 'peso' qty son gramos (la UI muestra kg).
+    """
     d1, d2 = _to_date_str(date_from), _to_date_str(date_to)
     with get_conn() as con:
         cur = con.cursor()
-        cur.execute("""
+        cur.execute(f"""
             SELECT COALESCE(si.display_name, p.name) AS shown_name,
+                   si.sale_mode              AS mode,
                    SUM(si.qty)               AS total_qty,
-                   SUM(si.qty*si.unit_price) AS revenue
+                   SUM({sql_line_total('si')}) AS revenue
             FROM sale_items si
             JOIN sales    s ON s.id = si.sale_id
             JOIN products p ON p.id = si.product_id
             WHERE date(s.created_at) BETWEEN ? AND ?
               AND s.status <> 'anulada'
-            GROUP BY shown_name
+            GROUP BY shown_name, mode
             ORDER BY revenue DESC
             LIMIT ?
         """, (d1, d2, limit))
         return [
-            {"name": r[0] or "", "qty": int(r[1] or 0), "revenue": int(r[2] or 0)}
+            {"name": r[0] or "", "sale_mode": r[1], "qty": int(r[2] or 0), "revenue": int(r[3] or 0)}
             for r in cur.fetchall()
         ]
         

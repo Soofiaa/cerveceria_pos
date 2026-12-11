@@ -3,9 +3,9 @@
 > Archivo generado automaticamente. No lo edites a mano.
 > Para regenerarlo tras cambiar la suite, corre: `python scripts/gen_tests_doc.py`
 
-Generado el 2026-12-09.
+Generado el 2026-12-11.
 
-**Total de tests: 720** en 46 archivos.
+**Total de tests: 785** en 47 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -502,7 +502,7 @@ Generado el 2026-12-09.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[contenido2]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "3Di2GIeiGC4mIGlkWS5D0qUAhUfGcdz3nQgj3-D6W-kCX4aj5ORcST1tUSFWi8CoYvqR_VGy1E6jzqime6sIAQ"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
@@ -846,6 +846,74 @@ Generado el 2026-12-09.
 - test_list_users_ordena_admins_primero_y_alfabetico
 - test_cajero_no_anula_en_servicio_con_turno
 - test_venta_guarda_user_id_y_turno_id
+
+## tests/test_venta_peso_ae.py (65)
+
+- test_total_por_peso_redondeo_comercial[350-9990-3497]
+- test_total_por_peso_redondeo_comercial[500-9990-4995]
+- test_total_por_peso_redondeo_comercial[1000-9990-9990]
+- test_total_por_peso_redondeo_comercial[1-499-0]
+- test_total_por_peso_redondeo_comercial[1-500-1]
+- test_total_por_peso_redondeo_comercial[2500-1290-3225]
+- test_total_por_peso_redondeo_comercial[0-9990-0]
+- test_total_por_unidad_no_cambia
+- test_sql_y_python_calculan_igual
+- test_parse_peso_acepta_gramos_o_kilos[350-350]
+- test_parse_peso_acepta_gramos_o_kilos[0,350-350]
+- test_parse_peso_acepta_gramos_o_kilos[0.350-350]
+- test_parse_peso_acepta_gramos_o_kilos[0,35-350]
+- test_parse_peso_acepta_gramos_o_kilos[1,5-1500]
+- test_parse_peso_acepta_gramos_o_kilos[1.500-1500]
+- test_parse_peso_acepta_gramos_o_kilos[2kg-2000]
+- test_parse_peso_acepta_gramos_o_kilos[0,35 kg-350]
+- test_parse_peso_acepta_gramos_o_kilos[350 g-350]
+- test_parse_peso_acepta_gramos_o_kilos[  125  -125]
+- test_parse_peso_acepta_gramos_o_kilos[-None]
+- test_parse_peso_acepta_gramos_o_kilos[None-None]
+- test_parse_peso_invalido[abc]
+- test_parse_peso_invalido[1,2,3]
+- test_parse_peso_invalido[0,3505]
+- test_parse_peso_invalido[-350]
+- test_parse_peso_invalido[1.5.0]
+- test_parse_peso_invalido[12x]
+- test_parse_kilos_del_formulario[2,5-2500]
+- test_parse_kilos_del_formulario[2.5-2500]
+- test_parse_kilos_del_formulario[2-2000]
+- test_parse_kilos_del_formulario[0,001-1]
+- test_parse_kilos_del_formulario[-None]
+- test_formatos_kg
+- test_resumen_de_cantidades_no_mezcla_unidades_con_kilos
+- test_modo_invalido
+- test_migracion_base_antigua_queda_por_unidad_y_es_idempotente
+- test_reconstruccion_ab_conserva_sale_mode_si_ya_existe
+- test_crear_producto_por_peso_guarda_kilos_y_gramos
+- test_vender_350_g_a_9990_el_kilo_cobra_3497
+- test_350_g_mas_150_g_quedan_en_una_linea_de_0_500_kg
+- test_stock_baja_en_gramos_y_vuelve_exacto_al_anular
+- test_producto_por_unidad_sigue_vendiendo_como_antes
+- test_ticket_mixto_unidad_y_peso
+- test_ajuste_de_peso_nunca_queda_negativo
+- test_snapshot_cambiar_el_producto_no_reescribe_ventas_ni_lineas
+- test_ganancia_por_peso_usa_costo_por_kilo_y_queda_congelada
+- test_top_productos_separa_unidades_de_kilos
+- test_fiado_y_mixto_con_peso_cobran_el_mismo_total[fiado]
+- test_fiado_y_mixto_con_peso_cobran_el_mismo_total[mixto]
+- test_cierre_de_turno_cuenta_la_venta_por_peso_en_efectivo
+- test_aviso_de_stock_negativo_por_peso
+- test_lista_de_compras_e_inventario_traen_modo
+- test_csv_nuevo_exporta_modo_y_vuelve_a_importarse
+- test_csv_antiguo_sin_modo_importa_por_unidad
+- test_csv_sin_cabecera_y_modo_invalido
+- test_api_multicaja_con_producto_por_peso
+- test_caja_cliente_vende_por_peso_con_el_cliente_de_la_api
+- test_dte_envia_kilos_con_tres_decimales
+- test_comprobante_muestra_kilos_y_precio_por_kilo
+- test_peso_preview_del_dialogo
+- test_pos_buscar_producto_por_peso_abre_dialogo_y_suma_en_la_linea
+- test_pos_producto_por_unidad_se_agrega_directo
+- test_formulario_producto_por_peso_guarda_gramos
+- test_formulario_stock_en_kilos_invalido_no_guarda
+- test_helpers_del_formulario
 
 ## tests/test_ventas_dia_p.py (15)
 

@@ -46,6 +46,9 @@ from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logi
 from flet_app import turnos_view  # noqa: E402
 from flet_app import usuarios_view  # noqa: E402
 from core.utils_format import fmt_fecha, fmt_money, parse_money  # noqa: E402
+from core.venta_peso import (  # noqa: E402
+    PASO_GRAMOS, PESO, UNIDAD, fmt_linea, fmt_precio, fmt_qty, parse_peso, resumen_cantidades, total_peso,
+)
 from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, SinConexion  # noqa: E402
 from flet_app.backend import LocalBackend, make_backend  # noqa: E402
@@ -224,6 +227,37 @@ def low_stock_remaining(product, items):
     in_ticket = sum(int(i["qty"]) for i in items if i["product_id"] == product["id"])
     remaining = stock - in_ticket
     return remaining if remaining <= min_stock else None
+
+
+def es_por_peso(product_or_item):
+    """Fase AE: el producto (o la linea) se vende por peso."""
+    return (product_or_item or {}).get("sale_mode") == PESO
+
+
+def peso_preview(texto, precio_kilo):
+    """Dialogo de peso: (gramos | None, mensaje).
+
+    Acepta gramos (350) o kilos (0,350 / 0.350). Con un peso valido el mensaje es
+    '0,350 kg × $9.990/kg = $3.497'; sin peso, vacio; si no se entiende o no es
+    mayor que cero, el motivo y gramos None (no se puede confirmar).
+    """
+    try:
+        gramos = parse_peso(texto)
+    except ValueError as exc:
+        return None, str(exc)
+    if gramos is None:
+        return None, ""
+    if gramos <= 0:
+        return None, "El peso debe ser mayor que cero."
+    return gramos, f"{fmt_linea(gramos, precio_kilo, PESO)} = {fmt_money(total_peso(gramos, precio_kilo))}"
+
+
+def low_stock_message(product, remaining):
+    """Aviso de stock bajo, en kg si el producto es por peso."""
+    modo = product.get("sale_mode") or UNIDAD
+    minimo = int(product.get("min_stock") or 0)
+    return (f'Stock bajo: "{product["name"]}" quedaría con {fmt_qty(remaining, modo)} '
+            f'(mínimo {fmt_qty(minimo, modo)}). La venta sigue normal.')
 
 
 def find_empty_ticket(exclude_id=None):
@@ -873,10 +907,13 @@ def main(page: ft.Page, restore=None):
             item = backend.get_item(item_id)
             if item is None:
                 return
-            if delta < 0 and item["qty"] <= 1:
+            # Fase AE: una linea por peso sube o baja de a 50 g; nunca queda en
+            # peso negativo: si no alcanza, se pide confirmar quitar la linea.
+            step = PASO_GRAMOS if es_por_peso(item) else 1
+            if delta < 0 and item["qty"] <= step:
                 ask_delete_item(item_id)
                 return
-            backend.adjust_item_qty(item_id, delta)
+            backend.adjust_item_qty(item_id, delta * step)
             refresh_ui()
             await focus_search()
 
@@ -901,12 +938,26 @@ def main(page: ft.Page, restore=None):
         rows = []
         for item in items:
             item_id = item["id"]
+            peso = es_por_peso(item)
+            modo = PESO if peso else UNIDAD
+            name_cell = ft.Text(item["product_name"], color=TEXT, weight=ft.FontWeight.W_600)
+            qty_text = ft.Text(fmt_qty(item["qty"], modo), color=TEXT, font_family=MONO,
+                               weight=ft.FontWeight.BOLD)
+            if peso:
+                # Fase AE: "0,350 kg × $9.990/kg" bajo el nombre; tocar el peso lo edita.
+                name_cell = ft.Column(
+                    [name_cell, ft.Text(fmt_linea(item["qty"], item["unit_price"], PESO), color=MUTED, size=12)],
+                    spacing=0, tight=True,
+                )
+                qty_box = ft.Container(qty_text, width=84, alignment=ft.Alignment.CENTER, ink=True,
+                                       tooltip="Cambiar peso", border_radius=6,
+                                       on_click=make_weight_edit_handler(item_id))
+            else:
+                qty_box = ft.Container(qty_text, width=28, alignment=ft.Alignment.CENTER)
             rows.append(
                 ft.DataRow(
                     cells=[
-                        ft.DataCell(
-                            ft.Text(item["product_name"], color=TEXT, weight=ft.FontWeight.W_600)
-                        ),
+                        ft.DataCell(name_cell),
                         ft.DataCell(
                             ft.Row(
                                 [
@@ -914,25 +965,16 @@ def main(page: ft.Page, restore=None):
                                         ft.Icons.REMOVE,
                                         icon_color=ICON,
                                         icon_size=16,
-                                        tooltip="Quitar uno",
+                                        tooltip=f"Quitar {PASO_GRAMOS} g" if peso else "Quitar uno",
                                         style=_qty_style(),
                                         on_click=make_qty_handler(item_id, -1),
                                     ),
-                                    ft.Container(
-                                        ft.Text(
-                                            str(item["qty"]),
-                                            color=TEXT,
-                                            font_family=MONO,
-                                            weight=ft.FontWeight.BOLD,
-                                        ),
-                                        width=28,
-                                        alignment=ft.Alignment.CENTER,
-                                    ),
+                                    qty_box,
                                     ft.IconButton(
                                         ft.Icons.ADD,
                                         icon_color=ICON,
                                         icon_size=16,
-                                        tooltip="Agregar uno",
+                                        tooltip=f"Agregar {PASO_GRAMOS} g" if peso else "Agregar uno",
                                         style=_qty_style(),
                                         on_click=make_qty_handler(item_id, 1),
                                     ),
@@ -941,7 +983,7 @@ def main(page: ft.Page, restore=None):
                             )
                         ),
                         ft.DataCell(
-                            ft.Text(fmt_money(item["unit_price"]), color=TEXT, font_family=MONO)
+                            ft.Text(fmt_precio(item["unit_price"], modo), color=TEXT, font_family=MONO)
                         ),
                         ft.DataCell(
                             ft.Text(fmt_money(item["line_total"]), color=TEXT, font_family=MONO)
@@ -964,7 +1006,8 @@ def main(page: ft.Page, restore=None):
         total = items_total(items)
         total_lbl.value = fmt_money(total)
         subtotal_lbl.value = fmt_money(total)
-        items_lbl.value = str(sum(int(i["qty"]) for i in items))
+        # Fase AE: unidades y kilos por separado ("3 + 0,500 kg"), nunca sumados.
+        items_lbl.value = resumen_cantidades(items)
         current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
         ticket_title.value = f'Ticket actual · {(current or {}).get("name") or ""}'.rstrip(" ·")
         cobrar_btn.disabled = not items or not conn["online"] or read_only()
@@ -1032,10 +1075,11 @@ def main(page: ft.Page, restore=None):
             stock = int(p.get("stock") or 0)
             low = stock <= int(p.get("min_stock") or 0)
             code = (p.get("barcode") or "").strip()
-            sub = (f"Cód. {code} · " if code else "") + f"Stock {stock}"
+            modo = p.get("sale_mode") or UNIDAD
+            sub = (f"Cód. {code} · " if code else "") + f"Stock {fmt_qty(stock, modo)}"
             price_row = [
                 ft.Text(
-                    fmt_money(p["sale_price"]), color=PRIMARY, weight=ft.FontWeight.BOLD,
+                    fmt_precio(p["sale_price"], modo), color=PRIMARY, weight=ft.FontWeight.BOLD,
                     size=13.5, font_family=MONO,
                 )
             ]
@@ -1092,19 +1136,98 @@ def main(page: ft.Page, restore=None):
     def add_product(product):
         if blocked():
             return
+        if es_por_peso(product):
+            # Fase AE: tocar, buscar o escanear un producto por peso no agrega
+            # 1 unidad: se pide el peso.
+            open_weight_dialog(product)
+            return
+        add_quantity(product, 1)
+
+    def add_quantity(product, qty):
+        """Agrega qty (unidades, o gramos si es por peso) y avisa si el stock queda bajo."""
         ensure_ticket()
-        backend.add_item(current_ticket_id, product["id"], 1, product["sale_price"])
+        backend.add_item(current_ticket_id, product["id"], qty, product["sale_price"])
         prod = backend.get_product(product["id"]) or product
         remaining = low_stock_remaining(prod, backend.list_items(current_ticket_id))
         if remaining is not None:
-            stock_text.value = (
-                f'Stock bajo: "{prod["name"]}" quedaría con {remaining} '
-                f'(mínimo {int(prod.get("min_stock") or 0)}). La venta sigue normal.'
-            )
+            stock_text.value = low_stock_message(prod, remaining)
             stock_bar.visible = True
         else:
             stock_bar.visible = False
         refresh_ui()
+
+    # ---------- Venta por peso (Fase AE) ----------
+    def open_weight_dialog(product, item=None):
+        """Pide el peso: gramos (350) o kilos (0,350). Muestra el total antes de
+        confirmar. Sin `item` agrega al ticket; con `item` cambia el peso de esa linea."""
+        precio = int(item["unit_price"] if item else product["sale_price"])
+        nombre = item["product_name"] if item else product["name"]
+        peso_in = ft.TextField(
+            label="Peso",
+            hint_text="Gramos (350) o kilos (0,350)",
+            # Siempre con 3 decimales: "2" se leeria como 2 gramos, "2,000" son 2 kg.
+            value=f'{int(item["qty"]) // 1000},{int(item["qty"]) % 1000:03d}' if item else "",
+            autofocus=True,
+            color=TEXT,
+            label_style=ft.TextStyle(color=MUTED),
+            hint_style=ft.TextStyle(color=MUTED),
+            bgcolor=WHITE,
+            border=_outline(),
+            keyboard_type=ft.KeyboardType.NUMBER,
+        )
+        preview = ft.Text("", size=18, weight=ft.FontWeight.BOLD, color=PRIMARY)
+        error = ft.Text("", color=ERROR)
+        confirm_btn = ft.FilledButton("Agregar" if item is None else "Guardar",
+                                      style=_state_style(PRIMARY, PRIMARY_TEXT))
+        dlg = ft.AlertDialog(
+            modal=True,
+            title=ft.Text(f"{nombre} · {fmt_precio(precio, PESO)}", color=TEXT),
+            content=ft.Column([peso_in, preview, error], tight=True, width=360),
+            bgcolor=WHITE,
+        )
+
+        def update_preview(e=None):
+            gramos, msg = peso_preview(peso_in.value, precio)
+            preview.value = msg if gramos else ""
+            error.value = "" if gramos else msg
+            confirm_btn.disabled = gramos is None
+            page.update()
+
+        @guarded
+        async def confirm(e=None):
+            gramos, msg = peso_preview(peso_in.value, precio)
+            if gramos is None:
+                error.value = msg or "Escribe el peso."
+                page.update()
+                return
+            close_dialog(dlg)
+            if item is None:
+                add_quantity(product, gramos)
+            else:
+                backend.update_item_qty(item["id"], gramos)
+                refresh_ui()
+            await focus_search()
+
+        peso_in.on_change = update_preview
+        peso_in.on_submit = confirm
+        confirm_btn.on_click = confirm
+        dlg.actions = [
+            confirm_btn,
+            ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg), style=ft.ButtonStyle(color=PRIMARY)),
+        ]
+        update_preview()
+        open_dialog(dlg)
+
+    def make_weight_edit_handler(item_id):
+        """Tocar el peso de una linea por peso abre el mismo dialogo para cambiarlo."""
+        def handler(e=None):
+            if blocked():
+                return
+            item = backend.get_item(item_id)
+            if item is not None:
+                open_weight_dialog(None, item=item)
+
+        return handler
 
     # ---------- Vista Productos (Fase 2) ----------
     # Al crear/editar/quitar un producto, la grilla del POS se actualiza.
@@ -1165,7 +1288,7 @@ def main(page: ft.Page, restore=None):
 
         buttons = [
             ft.FilledButton(
-                f'{p["name"]} - {fmt_money(p["sale_price"])}',
+                f'{p["name"]} - {fmt_precio(p["sale_price"], p.get("sale_mode") or UNIDAD)}',
                 on_click=lambda e, p=p: choose(p),
                 style=ft.ButtonStyle(
                     shape=ft.RoundedRectangleBorder(radius=12),
@@ -1522,7 +1645,8 @@ def main(page: ft.Page, restore=None):
             ]
             if warnings:
                 detail = ", ".join(
-                    f'{w["product_name"]} (quedaría en {w["stock_resultante"]})' for w in warnings
+                    f'{w["product_name"]} (quedaría en {fmt_qty(w["stock_resultante"], w.get("sale_mode") or UNIDAD)})'
+                    for w in warnings
                 )
                 content.append(
                     ft.Container(

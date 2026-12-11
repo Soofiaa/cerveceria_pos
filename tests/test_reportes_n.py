@@ -139,7 +139,10 @@ def test_top_productos_no_funde_items_comunes_con_nombres_distintos(temp_db):
         (rubia, 2, 1500, 500, None),
     ])
     top = {r["name"]: r for r in rs.top_products(HOY, HOY)}
-    assert top["Llavero (Producto común)"] == {"name": "Llavero (Producto común)", "qty": 1, "revenue": 3000}
-    assert top["Imán (Producto común)"] == {"name": "Imán (Producto común)", "qty": 2, "revenue": 1000}
-    assert top["Rubia"] == {"name": "Rubia", "qty": 3, "revenue": 4500}
+    # Fase AE: cada fila dice su modo de venta (unidades y kilos nunca se suman).
+    assert top["Llavero (Producto común)"] == {"name": "Llavero (Producto común)", "sale_mode": "unidad",
+                                               "qty": 1, "revenue": 3000}
+    assert top["Imán (Producto común)"] == {"name": "Imán (Producto común)", "sale_mode": "unidad",
+                                            "qty": 2, "revenue": 1000}
+    assert top["Rubia"] == {"name": "Rubia", "sale_mode": "unidad", "qty": 3, "revenue": 4500}
     assert len(top) == 3

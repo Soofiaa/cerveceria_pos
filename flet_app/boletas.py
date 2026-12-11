@@ -34,6 +34,7 @@ from core import db_manager
 from core import dte_service as dte
 from core import sales_service as ss
 from core.utils_format import fmt_fecha_hora, fmt_money
+from core.venta_peso import fmt_precio, fmt_qty
 
 PAY_LABELS = {
     "efectivo": "Efectivo",
@@ -196,6 +197,8 @@ def build_receipt(sale_id, received=None, cfg=None):
                 "qty": int(i["qty"]),
                 "unit_price": int(i["unit_price"]),
                 "line_total": int(i["line_total"]),
+                # Fase AE: en 'peso' qty son gramos y unit_price es por kilo.
+                "sale_mode": i.get("sale_mode") or "unidad",
             }
             for i in items
         ],
@@ -257,7 +260,8 @@ def receipt_blocks(data, cols=42):
     for it in data["items"]:
         for chunk in textwrap.wrap(it["name"], cols) or [""]:
             out.append((chunk, "left"))
-        pair(f"  {it['qty']} x {fmt_money(it['unit_price'])}", fmt_money(it["line_total"]))
+        modo = it.get("sale_mode") or "unidad"
+        pair(f"  {fmt_qty(it['qty'], modo)} x {fmt_precio(it['unit_price'], modo)}", fmt_money(it["line_total"]))
     out.append(rule)
     pair("TOTAL", fmt_money(data["total"]), "bold_left")
     pair("Medio de pago", data["pay_label"])

@@ -133,7 +133,7 @@ def test_dialogo_nuevo_muestra_selector_con_categorias(temp_db):
     page = FakePage()
     view = ProductosView(page)
     dlg = _new_product_dialog(page, view)
-    row = dlg.content.controls[6]
+    row = dlg.content.controls[7]
     dropdown = row.controls[0]
     assert [o.text for o in dropdown.options] == ["Sin categoría", "IPA", "Lager"]
     assert dropdown.value == ""
@@ -146,8 +146,8 @@ def test_guardar_con_categoria_elegida_persiste_category_id(temp_db):
     dlg = _new_product_dialog(page, view)
     fields = dlg.content.controls
     fields[0].value = "Rubia"
-    fields[1].value = "2500"
-    fields[6].controls[0].value = str(cid)
+    fields[2].value = "2500"  # Fase AE: el selector "Se vende" es el campo 1
+    fields[7].controls[0].value = str(cid)
     dlg.actions[0].on_click(None)
     prod = next(p for p in ps.list_products("") if p["name"] == "Rubia")
     assert prod["category_id"] == cid
@@ -178,7 +178,7 @@ def test_nueva_categoria_desde_formulario_queda_seleccionada(temp_db):
     page = FakePage()
     view = ProductosView(page)
     dlg = _new_product_dialog(page, view)
-    row = dlg.content.controls[6]
+    row = dlg.content.controls[7]
     asyncio.run(row.controls[1].on_click(None))
     sub = page.overlay[-1]
     sub.content.controls[0].value = "Stout"
@@ -195,7 +195,7 @@ def test_nueva_categoria_duplicada_muestra_error_y_no_cierra(temp_db):
     page = FakePage()
     view = ProductosView(page)
     dlg = _new_product_dialog(page, view)
-    asyncio.run(dlg.content.controls[6].controls[1].on_click(None))
+    asyncio.run(dlg.content.controls[7].controls[1].on_click(None))
     sub = page.overlay[-1]
     sub.content.controls[0].value = "stout"
     sub.actions[0].on_click(None)
