@@ -141,6 +141,16 @@ class ConfigView(ft.Column):
             tight=True,
         )
 
+        # Fiados (Fase Z). En una caja adicional se configuran en la Caja 1.
+        self.sw_fiados = ft.Switch(label="Habilitar fiados", value=bool(cfg.get("fiados_enabled", True)),
+                                   disabled=self.is_remote)
+        self.fiados_box = ft.Column(
+            [_caps("Fiados", colors)]
+            + ([ft.Text("Los fiados se configuran en la Caja 1.", size=12, color=colors["secondary"])]
+               if self.is_remote else [self.sw_fiados]),
+            tight=True,
+        )
+
         # Boleta electronica (Fase S). En una caja adicional se configura en la Caja 1.
         self.sw_dte = ft.Switch(label="Emitir boleta electrónica", value=bool(cfg.get("dte_enabled")),
                                 on_change=self._sync_dte_warning)
@@ -359,6 +369,8 @@ class ConfigView(ft.Column):
                     size=12, color=colors["secondary"]),
             ft.Divider(),
             self.tables_box,
+            ft.Divider(),
+            self.fiados_box,
             ft.Divider(),
             self.dte_box,
             ft.Divider(),
@@ -635,6 +647,7 @@ class ConfigView(ft.Column):
                 "logo_path": (self.in_logo.value or "").strip(),
                 "tables_enabled": bool(self.sw_tables.value),
                 "dte_enabled": bool(self.sw_dte.value),
+                "fiados_enabled": bool(self.sw_fiados.value),
                 "tables": core_config.clean_table_names((self.in_tables.value or "").splitlines()),
                 "dte_proveedor": "openfactura" if self.dd_dte_proveedor.value == "openfactura" else "",
                 "dte_ambiente": "produccion" if self.dd_dte_ambiente.value == "produccion" else "sandbox",
@@ -687,6 +700,7 @@ class ConfigView(ft.Column):
         data["chk_email"] = self.chk_email.value
         data["sw_tables"] = self.sw_tables.value
         data["sw_dte"] = self.sw_dte.value
+        data["sw_fiados"] = self.sw_fiados.value
         return data
 
     def restore(self, data):
@@ -698,6 +712,7 @@ class ConfigView(ft.Column):
         self.chk_email.value = data.get("chk_email", self.chk_email.value)
         self.sw_tables.value = data.get("sw_tables", self.sw_tables.value)
         self.sw_dte.value = data.get("sw_dte", self.sw_dte.value)
+        self.sw_fiados.value = data.get("sw_fiados", self.sw_fiados.value)
         self._sync_dte_warning()
         self._sync_printer_visibility()
         self._sync_caja_visibility()

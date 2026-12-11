@@ -673,6 +673,15 @@ def main(page: ft.Page, restore=None):
 
         return handler
 
+    # Fiados (Fase Z).
+    def fiados_enabled():
+        """Fiados segun la Caja 1; habilitado por defecto."""
+        try:
+            cfg_now = backend.config() if backend.is_remote else core_config.load_config()
+        except (SinConexion, ApiError):
+            return True
+        return bool(cfg_now.get("fiados_enabled", True))
+
     # ---------- Modo mesas ----------
     def tables_mode_on():
         """Modo mesas segun la Caja 1 (en una caja cliente, de /api/config); apagado por defecto."""
@@ -1477,6 +1486,7 @@ def main(page: ft.Page, restore=None):
                     [
                         ft.Radio(value=v, label=label, label_style=ft.TextStyle(color=TEXT))
                         for v, label in PAY_METHODS
+                        if v != "fiado" or fiados_enabled()
                     ]
                 ),
             )
@@ -1878,6 +1888,8 @@ def main(page: ft.Page, restore=None):
     # Caja cliente: Productos sigue oculta (lee la base local). Reportes va por la API (Fase 5.2).
     if backend.is_remote:
         nav_prod_btn.visible = False
+    if not fiados_enabled():
+        nav_fia_btn.visible = False
 
     def paint_tabs(active):
         for btn, name, label, icon in tabs:

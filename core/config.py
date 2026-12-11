@@ -19,6 +19,8 @@ DEFAULT_CONFIG = {
     # Modo mesas (restaurantes): apagado por defecto; "Mostrador" es fijo y no se lista.
     "tables_enabled": False,
     "tables": [f"Mesa {i}" for i in range(1, 7)],
+    # Fiados: activado por defecto.
+    "fiados_enabled": True,
     # Boletas electronicas (Fase S): preparacion interna, sin proveedor real.
     # dte_enabled=False por defecto: la app se comporta exactamente como hoy.
     "dte_enabled": False,
