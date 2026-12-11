@@ -3,6 +3,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
+from core import config as core_config
 from core import session
 
 PAY_METHODS = ("efectivo", "credito", "debito", "transferencia", "fiado", "mixto")
@@ -142,6 +143,8 @@ def cobrar_ticket(
 
         # Fase Z: el fiado exige un cliente activo; los demas medios no guardan cliente.
         if final_pay_method == "fiado":
+            if not core_config.fiados_enabled():
+                raise ValueError("Los fiados están desactivados en este local.")
             if cliente_fiado_id is None:
                 raise ValueError("Elige o crea un cliente para fiar.")
             cur.execute("SELECT activo FROM clientes_fiado WHERE id=?", (int(cliente_fiado_id),))

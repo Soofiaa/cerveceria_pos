@@ -8,6 +8,7 @@ La venta fiada la registra sales_service.cobrar_ticket(pay_method='fiado').
 import sqlite3
 from typing import Any, Dict, List, Optional
 
+from core import config as core_config
 from core import session
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
@@ -32,6 +33,8 @@ def _cliente(row) -> Dict[str, Any]:
 
 def create_cliente(nombre: str, telefono: Optional[str] = None) -> int:
     exigir_escritura()
+    if not core_config.fiados_enabled():
+        raise ValueError("Los fiados están desactivados en este local.")
     session.exigir_sesion()
     nombre = str(nombre or "").strip()
     if not nombre:
@@ -124,3 +127,8 @@ def historial(cliente_id: int) -> Dict[str, Any]:
         "abonos": [{"id": r[0], "fecha": r[1], "monto": int(r[2]), "medio": r[3], "usuario": r[4]}
                    for r in abonos],
     }
+
+
+def hay_saldos_pendientes() -> bool:
+    """True si algún cliente activo debe plata (para no esconder la pestaña)."""
+    return bool(list_clientes(solo_con_deuda=True))
