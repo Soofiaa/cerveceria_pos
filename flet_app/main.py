@@ -229,6 +229,22 @@ def low_stock_remaining(product, items):
     return remaining if remaining <= min_stock else None
 
 
+def low_stock_messages(products, items):
+    """Avisos vigentes para el ticket actual, recalculados desde sus lineas.
+
+    Se usa en cada refresco del POS: agregar, editar, subir/bajar cantidad o
+    quitar una linea actualiza o retira el aviso, tambien en productos por peso.
+    """
+    messages = []
+    for product in products:
+        if not product:
+            continue
+        remaining = low_stock_remaining(product, items)
+        if remaining is not None:
+            messages.append(low_stock_message(product, remaining))
+    return messages
+
+
 def es_por_peso(product_or_item):
     """Fase AE: el producto (o la linea) se vende por peso."""
     return (product_or_item or {}).get("sale_mode") == PESO
@@ -1011,6 +1027,15 @@ def main(page: ft.Page, restore=None):
         current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
         ticket_title.value = f'Ticket actual · {(current or {}).get("name") or ""}'.rstrip(" ·")
         cobrar_btn.disabled = not items or not conn["online"] or read_only()
+        product_ids = []
+        for item in items:
+            if item["product_id"] not in product_ids:
+                product_ids.append(item["product_id"])
+        messages = low_stock_messages(
+            [backend.get_product(product_id) for product_id in product_ids], items
+        )
+        stock_text.value = "\n".join(messages)
+        stock_bar.visible = bool(messages)
         refresh_ticket_list()
         page.update()
 
@@ -1147,13 +1172,6 @@ def main(page: ft.Page, restore=None):
         """Agrega qty (unidades, o gramos si es por peso) y avisa si el stock queda bajo."""
         ensure_ticket()
         backend.add_item(current_ticket_id, product["id"], qty, product["sale_price"])
-        prod = backend.get_product(product["id"]) or product
-        remaining = low_stock_remaining(prod, backend.list_items(current_ticket_id))
-        if remaining is not None:
-            stock_text.value = low_stock_message(prod, remaining)
-            stock_bar.visible = True
-        else:
-            stock_bar.visible = False
         refresh_ui()
 
     # ---------- Venta por peso (Fase AE) ----------
