@@ -117,6 +117,17 @@ INVENTARIO_HTML = """<!DOCTYPE html>
     return dos(d.getDate()) + "-" + dos(d.getMonth() + 1) + "-" + d.getFullYear() + " " + dos(d.getHours()) + ":" + dos(d.getMinutes());
   }
 
+  // Fase AE: en productos por peso stock y minimo vienen en gramos enteros: 2500 -> "2,500 kg".
+  function cantidad(n, modo){
+    n = Number(n) || 0;
+    if (modo !== "peso") return String(n);
+    const signo = n < 0 ? "-" : "";
+    const g = Math.abs(n);
+    let kilos = String(Math.floor(g / 1000));
+    for (let i = kilos.length - 3; i > 0; i -= 3) kilos = kilos.slice(0, i) + "." + kilos.slice(i);
+    return signo + kilos + "," + String(g % 1000).padStart(3, "0") + " kg";
+  }
+
   function horaAhora(){
     return new Date().toLocaleTimeString("es-ES", { hour:"2-digit", minute:"2-digit" });
   }
@@ -211,7 +222,7 @@ INVENTARIO_HTML = """<!DOCTYPE html>
 
         const stockEl = document.createElement("div");
         stockEl.className = "stock";
-        stockEl.textContent = "Quedan " + stock + " (min " + p.min_stock + ")";
+        stockEl.textContent = "Quedan " + cantidad(stock, p.sale_mode) + " (min " + cantidad(p.min_stock, p.sale_mode) + ")";
 
         info.appendChild(sello);
         info.appendChild(comprar);
@@ -290,7 +301,7 @@ INVENTARIO_HTML = """<!DOCTYPE html>
 
         const stockEl = document.createElement("div");
         stockEl.className = "stock";
-        stockEl.textContent = "Quedan " + stock + " (min " + p.min_stock + ")";
+        stockEl.textContent = "Quedan " + cantidad(stock, p.sale_mode) + " (min " + cantidad(p.min_stock, p.sale_mode) + ")";
 
         info.appendChild(sello);
         info.appendChild(comprar);

@@ -25,6 +25,7 @@ from flet_app.api_client import ApiError, SinConexion
 from flet_app.backend import LocalBackend
 from flet_app.lista_compras_pdf import build_lista_compras_pdf
 from core.utils_format import fmt_fecha, fmt_fecha_hora, fmt_money as _fmt_money
+from core.venta_peso import fmt_qty
 
 
 def _iso(d):
@@ -286,7 +287,8 @@ class ReportesView(ft.Column):
         self.top_table.rows = [
             ft.DataRow(cells=[
                 ft.DataCell(ft.Text(p["name"])),
-                ft.DataCell(ft.Text(str(p["qty"]))),
+                # Fase AE: unidades o kilos segun el modo de la fila (nunca mezclados).
+                ft.DataCell(ft.Text(fmt_qty(p["qty"], p.get("sale_mode") or "unidad"))),
                 ft.DataCell(ft.Text(_fmt_money(p["revenue"]))),
             ])
             for p in top
@@ -311,7 +313,7 @@ class ReportesView(ft.Column):
                                 ft.Column([
                                     ft.Text(item['name'], weight=ft.FontWeight.BOLD, size=16),
                                     ft.Text(spans=[
-                                        ft.TextSpan(f"Quedan {item['stock']}", style=ft.TextStyle(weight=ft.FontWeight.BOLD, color=self.colors["danger"])),
+                                        ft.TextSpan(f"Quedan {fmt_qty(item['stock'], item.get('sale_mode') or 'unidad')}", style=ft.TextStyle(weight=ft.FontWeight.BOLD, color=self.colors["danger"])),
                                         ft.TextSpan(" · Comprar")
                                     ], size=13),
                                 ], expand=True),

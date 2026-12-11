@@ -4,6 +4,7 @@ from typing import List, Dict, Optional, Any
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
+from core.venta_peso import norm_sale_mode
 
 MSG_BARCODE_DUPLICADO = "Ya existe un producto con ese código de barras."
 
@@ -22,9 +23,13 @@ def create_product(
     stock: int = 0,
     min_stock: int = 0,
     category_id: Optional[int] = None,
+    sale_mode: str = "unidad",
 ) -> int:
+    """Crea un producto. Fase AE: con sale_mode='peso', sale_price y
+    purchase_price son por kilo y stock/min_stock van en gramos enteros."""
     exigir_escritura()
     session.exigir_admin()  # Fase W: cajero solo ve productos
+    sale_mode = norm_sale_mode(sale_mode)
     if not name or sale_price is None:
         raise ValueError("Nombre y precio de venta son obligatorios.")
     if sale_price < 0 or purchase_price < 0:
@@ -36,9 +41,11 @@ def create_product(
         cur = con.cursor()
         try:
             cur.execute("""
-                INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (name.strip(), int(sale_price), int(purchase_price), _norm_barcode(barcode), int(stock), int(min_stock), category_id))
+                INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id,
+                                      sale_mode)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (name.strip(), int(sale_price), int(purchase_price), _norm_barcode(barcode), int(stock), int(min_stock),
+                  category_id, sale_mode))
             con.commit()
             return cur.lastrowid
         except sqlite3.IntegrityError:
@@ -51,7 +58,7 @@ def update_product(product_id: int, **fields) -> int:
     if not fields:
         return 0
 
-    allowed = {"name", "sale_price", "purchase_price", "barcode", "stock", "min_stock", "category_id"}
+    allowed = {"name", "sale_price", "purchase_price", "barcode", "stock", "min_stock", "category_id", "sale_mode"}
     sets, values = [], []
 
     for k, v in fields.items():
@@ -63,6 +70,8 @@ def update_product(product_id: int, **fields) -> int:
                 raise ValueError("Los precios y el stock no pueden ser negativos.")
         if k == "barcode":
             v = _norm_barcode(v)
+        if k == "sale_mode":
+            v = norm_sale_mode(v)
         sets.append(f"{k}=?")
         values.append(v)
 
@@ -84,7 +93,8 @@ def get_product(product_id: int) -> Optional[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name
+            SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
+                   p.sale_mode
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             WHERE p.id=?
@@ -103,6 +113,7 @@ def get_product(product_id: int) -> Optional[Dict[str, Any]]:
             "is_active": r[7],
             "category_id": r[8],
             "category_name": r[9],
+            "sale_mode": r[10],
         }
 
 
@@ -130,7 +141,8 @@ def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str
         where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
 
         cur.execute(f"""
-            SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name
+            SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
+                   p.sale_mode
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             {where_sql}
@@ -149,6 +161,7 @@ def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str
                 "is_active": r[7],
                 "category_id": r[8],
                 "category_name": r[9],
+                "sale_mode": r[10],
             }
             for r in rows
         ]
@@ -195,7 +208,7 @@ def list_low_stock_products() -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active
+            SELECT id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active, sale_mode
             FROM products
             WHERE stock <= min_stock AND name != 'Producto común' AND is_active=1
             ORDER BY name
@@ -211,6 +224,7 @@ def list_low_stock_products() -> List[Dict[str, Any]]:
                 "stock": r[5],
                 "min_stock": r[6],
                 "is_active": r[7],
+                "sale_mode": r[8],
             }
             for r in rows
         ]
@@ -220,11 +234,13 @@ def shopping_list() -> List[Dict[str, Any]]:
     """
     Lista de compras para reabastecer productos con stock crítico (bajo o igual a alerta mínima).
     Retorna productos ordenados primero por agotados (menor stock primero), luego por mayor déficit.
+    Fase AE: cada fila trae id y sale_mode; en productos por peso stock, min_stock
+    y sugerido estan en gramos (la UI los muestra en kg).
     """
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT name, stock, min_stock
+            SELECT name, stock, min_stock, id, sale_mode
             FROM products
             WHERE stock <= min_stock AND name != 'Producto común' AND is_active=1
         """)
@@ -236,6 +252,8 @@ def shopping_list() -> List[Dict[str, Any]]:
         agotado = stock <= 0
         sugerido = (2 * min_stock - stock) if min_stock > 0 else None
         items.append({
+            "id": r[3],
+            "sale_mode": r[4],
             "name": name,
             "stock": stock,
             "min_stock": min_stock,
@@ -263,14 +281,14 @@ def inventory_snapshot() -> Dict[str, Any]:
     """
     with get_conn() as con:
         rows = con.execute("""
-            SELECT p.id, p.name, p.stock, p.min_stock, p.category_id, c.name
+            SELECT p.id, p.name, p.stock, p.min_stock, p.category_id, c.name, p.sale_mode
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             WHERE p.is_active=1 AND p.name != 'Producto común'
         """).fetchall()
     inventario = [
         {"id": r[0], "name": r[1], "stock": r[2], "min_stock": r[3],
-         "category_id": r[4], "category_name": r[5]}
+         "category_id": r[4], "category_name": r[5], "sale_mode": r[6]}
         for r in rows
     ]
     inventario.sort(key=lambda p: (

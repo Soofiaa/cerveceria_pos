@@ -34,7 +34,8 @@ def test_producto_guarda_el_mismo_valor_con_cualquier_forma(temp_db, texto):
     import asyncio
     asyncio.run(view._open_dialog())
     fields = page.overlay[-1].content.controls
-    fields[0].value, fields[1].value, fields[2].value = "Rubia", texto, texto
+    # Fase AE: el selector "Se vende" es el campo 1; precios en 2 y 3.
+    fields[0].value, fields[2].value, fields[3].value = "Rubia", texto, texto
     page.overlay[-1].actions[0].on_click(None)
     p = ps.find_product_by_exact_code_or_name("Rubia")
     assert (p["sale_price"], p["purchase_price"]) == (1000, 1000)
@@ -46,7 +47,8 @@ def test_editar_producto_muestra_precio_en_formato_y_lo_conserva(temp_db):
     page = FakePage()
     asyncio.run(ProductosView(page)._open_dialog(pid))
     dlg = page.overlay[-1]
-    assert (dlg.content.controls[1].value, dlg.content.controls[2].value) == ("$1.234.567", "$1.000")
+    # Fase AE: el selector "Se vende" es el campo 1; precios en 2 y 3.
+    assert (dlg.content.controls[2].value, dlg.content.controls[3].value) == ("$1.234.567", "$1.000")
     dlg.actions[0].on_click(None)
     assert ps.get_product(pid)["sale_price"] == 1234567
 

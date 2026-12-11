@@ -251,7 +251,9 @@ def test_comprobante_trae_ids_items_y_datos_del_negocio(client):
     data = client.get(f"/api/sales/{sale_id}/receipt").get_json()
     assert data["sale_id"] == sale_id and data["total"] == 3000
     assert data["business_name"] == "Cervecería Ñandú" and data["rut"] == "76.1-7"
-    assert data["items"] == [{"name": "Rubia", "qty": 2, "unit_price": 1500, "line_total": 3000}]
+    # Fase AE: cada item dice su modo de venta (la caja cliente imprime kg en peso).
+    assert data["items"] == [{"name": "Rubia", "qty": 2, "unit_price": 1500, "line_total": 3000,
+                              "sale_mode": "unidad"}]
     assert data["pay_method"] == "efectivo" and data["received"] is None
     assert client.get("/api/sales/999/receipt").status_code == 404
 

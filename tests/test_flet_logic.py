@@ -14,6 +14,7 @@ from flet_app.main import (
     fmt_money,
     get_next_ticket_number,
     items_total,
+    low_stock_messages,
     low_stock_remaining,
     parse_price,
     search_grid_products,
@@ -141,3 +142,20 @@ def test_search_grid_products_limita_resultados(temp_db):
     shown, total = search_grid_products("Relleno", limit=12)
     assert total == 15
     assert len(shown) == 12
+
+
+def test_low_stock_messages_se_recalcula_al_bajar_cantidad():
+    queso = {"id": 1, "name": "Queso demo", "stock": 1300, "min_stock": 500,
+             "sale_mode": "peso"}
+    cerveza = {"id": 2, "name": "Cerveza demo", "stock": 16, "min_stock": 6,
+               "sale_mode": "unidad"}
+    items = [{"product_id": 1, "qty": 900}, {"product_id": 2, "qty": 10}]
+    messages = low_stock_messages([queso, cerveza], items)
+    assert "quedaría con 0,400 kg" in messages[0]
+    assert "quedaría con 6" in messages[1]
+    # Al bajar las cantidades (+/- o edicion), el aviso viejo desaparece.
+    items = [{"product_id": 1, "qty": 750}, {"product_id": 2, "qty": 8}]
+    assert low_stock_messages([queso, cerveza], items) == []
+    # Y si la cantidad vuelve a subir, reaparece con el valor nuevo.
+    items = [{"product_id": 1, "qty": 1500}]
+    assert "quedaría con -0,200 kg" in low_stock_messages([queso], items)[0]

@@ -2,10 +2,13 @@ import os
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
+from core.venta_peso import fmt_qty
+
 def build_lista_compras_pdf(items, business_name, generado_el, path):
     """
     Genera un PDF A4 con la lista de productos faltantes.
-    Items: lista de dicts con name, stock, sugerido, agotado.
+    Items: lista de dicts con name, stock, sugerido, agotado (y sale_mode, Fase AE:
+    en productos por peso el stock viene en gramos y se imprime en kg).
     """
     pdf = FPDF(orientation="P", unit="mm", format="A4")
     pdf.add_page()
@@ -32,7 +35,7 @@ def build_lista_compras_pdf(items, business_name, generado_el, path):
     for item in items:
         # Una linea por producto: Nombre (bold) - quedan {stock} (bold red) -  — comprar (normal) - MARCA
         name = _s(item['name'])
-        q = item['stock']
+        q = fmt_qty(item['stock'], item.get('sale_mode') or 'unidad')
         marca = "AGOTADO" if item['agotado'] else "QUEDA POCO"
         
         # 1. Nombre

@@ -5,6 +5,7 @@ from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
 from core import config as core_config
 from core import session
+from core.venta_peso import line_total as _line_total, sql_line_total
 
 PAY_METHODS = ("efectivo", "credito", "debito", "transferencia", "fiado", "mixto")
 
@@ -31,7 +32,7 @@ def _stock_warnings_for_ticket(cur, ticket_id: int) -> List[Dict[str, Any]]:
     'Producto común' queda excluido porque no tiene control de stock.
     """
     cur.execute("""
-        SELECT p.name, p.stock, i.qty, (p.stock - i.qty) AS resultante
+        SELECT p.name, p.stock, i.qty, (p.stock - i.qty) AS resultante, i.sale_mode
         FROM open_ticket_items i
         JOIN products p ON p.id = i.product_id
         WHERE i.ticket_id=? AND p.name != 'Producto común' AND (p.stock - i.qty) < 0
@@ -42,6 +43,7 @@ def _stock_warnings_for_ticket(cur, ticket_id: int) -> List[Dict[str, Any]]:
             "stock_actual": r[1],
             "qty": r[2],
             "stock_resultante": r[3],
+            "sale_mode": r[4],  # Fase AE: en peso las cantidades van en gramos
         }
         for r in cur.fetchall()
     ]
@@ -116,7 +118,7 @@ def cobrar_ticket(
 
         # Ítems del ticket
         cur.execute("""
-            SELECT i.product_id, i.qty, i.unit_price, i.gain_per_unit, i.display_name
+            SELECT i.product_id, i.qty, i.unit_price, i.gain_per_unit, i.display_name, i.sale_mode
             FROM open_ticket_items i
             WHERE i.ticket_id=?
         """, (ticket_id,))
@@ -125,8 +127,8 @@ def cobrar_ticket(
             raise ValueError("El ticket no tiene ítems.")
 
         # Recalcular subtotal
-        cur.execute("""
-            SELECT IFNULL(SUM(qty * unit_price), 0)
+        cur.execute(f"""
+            SELECT IFNULL(SUM({sql_line_total()}), 0)
             FROM open_ticket_items
             WHERE ticket_id=?
         """, (ticket_id,))
@@ -179,23 +181,26 @@ def cobrar_ticket(
         # Insertar detalle y descontar stock
         stock_warnings = _stock_warnings_for_ticket(cur, ticket_id)
 
-        for (product_id, qty, unit_price, gain_per_unit, display_name) in items:
+        for (product_id, qty, unit_price, gain_per_unit, display_name, sale_mode) in items:
             qty = int(qty)
             unit_price = int(unit_price)
             gain_per_unit = int(gain_per_unit or 0)
-            line_total = qty * unit_price
+            # Fase AE: en peso qty son gramos y unit_price es por kilo (redondeo comercial).
+            line_total = _line_total(qty, unit_price, sale_mode)
 
             if product_id != common_product_id:
                 # Ganancia congelada al cobrar: el costo de hoy, leido en esta misma
                 # transaccion. El gain_per_unit del ticket es 0 en productos regulares.
+                # En peso es el margen por kilo (precio_kilo - costo_kilo).
                 cur.execute("SELECT COALESCE(purchase_price, 0) FROM products WHERE id=?", (product_id,))
                 row = cur.fetchone()
                 gain_per_unit = unit_price - int(row[0] if row else 0)
 
             cur.execute("""
-                INSERT INTO sale_items (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, gain_frozen)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-            """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name))
+                INSERT INTO sale_items (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name,
+                                        gain_frozen, sale_mode)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+            """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, sale_mode))
 
             if product_id != common_product_id:
                 cur.execute(
@@ -212,7 +217,8 @@ def annul_sale(sale_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
     """
     Anula una venta:
     - Pasa status a 'anulada' y asigna annulled_at local.
-    - Devuelve el stock de cada producto (excepto 'Producto común').
+    - Devuelve el stock de cada producto (excepto 'Producto común'). En una
+      línea por peso qty son gramos: vuelven los gramos exactos (Fase AE).
     - Lanza ValueError si no existe o ya está anulada.
     - Solo un admin puede anular (SinPermisoError para cajero).
 
@@ -319,7 +325,7 @@ def items_de_venta(sale_id: int) -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT si.id, COALESCE(si.display_name, p.name), si.qty, si.unit_price, si.line_total
+            SELECT si.id, COALESCE(si.display_name, p.name), si.qty, si.unit_price, si.line_total, si.sale_mode
             FROM sale_items si
             JOIN products p ON p.id = si.product_id
             WHERE si.sale_id=?
@@ -332,6 +338,7 @@ def items_de_venta(sale_id: int) -> List[Dict[str, Any]]:
             "qty": r[2],
             "unit_price": r[3],
             "line_total": r[4],
+            "sale_mode": r[5],
         } for r in rows]
 
 

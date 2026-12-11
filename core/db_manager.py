@@ -410,8 +410,13 @@ def migrate_products_barcode_unico_entre_activos():
             for idx in con.execute("PRAGMA index_list(products)").fetchall()
         )
         if unique_en_columna:
+            # Fase AE: si la base ya tiene sale_mode, la reconstruccion lo conserva.
+            con_modo = _column_exists(con, "products", "sale_mode")
+            col_modo = (",\n              sale_mode TEXT NOT NULL DEFAULT 'unidad' "
+                        "CHECK (sale_mode IN ('unidad','peso'))") if con_modo else ""
+            sel_modo = ", sale_mode" if con_modo else ""
             con.execute("PRAGMA foreign_keys=OFF;")
-            con.executescript("""
+            con.executescript(f"""
             BEGIN IMMEDIATE;
             CREATE TABLE products_new (
               id INTEGER PRIMARY KEY,
@@ -422,10 +427,11 @@ def migrate_products_barcode_unico_entre_activos():
               stock INTEGER NOT NULL DEFAULT 0,
               min_stock INTEGER NOT NULL DEFAULT 0,
               is_active INTEGER NOT NULL DEFAULT 1,
-              category_id INTEGER
+              category_id INTEGER{col_modo}
             );
-            INSERT INTO products_new (id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active, category_id)
-              SELECT id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active, category_id
+            INSERT INTO products_new (id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active,
+                                      category_id{sel_modo})
+              SELECT id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active, category_id{sel_modo}
               FROM products;
             DROP TABLE products;
             ALTER TABLE products_new RENAME TO products;
@@ -446,6 +452,25 @@ def migrate_sales_add_mixto_columns_if_missing():
             con.execute("ALTER TABLE sales ADD COLUMN monto_efectivo INTEGER;")
         if not _column_exists(con, "sales", "monto_tarjeta"):
             con.execute("ALTER TABLE sales ADD COLUMN monto_tarjeta INTEGER;")
+        con.commit()
+
+
+SQL_SALE_MODE_COL = ("sale_mode TEXT NOT NULL DEFAULT 'unidad' "
+                     "CHECK (sale_mode IN ('unidad','peso'))")
+
+
+def migrate_sale_mode_ae():
+    """Fase AE: venta por peso.
+
+    products gana sale_mode ('unidad' o 'peso'); open_ticket_items y sale_items
+    lo guardan como snapshot de la linea. Todo lo existente queda 'unidad' por
+    el DEFAULT, asi que las bases antiguas siguen vendiendo exactamente igual.
+    Idempotente: solo agrega la columna donde falta.
+    """
+    with get_conn() as con:
+        for table in ("products", "open_ticket_items", "sale_items"):
+            if not _column_exists(con, table, "sale_mode"):
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {SQL_SALE_MODE_COL};")
         con.commit()
 
 
@@ -567,6 +592,8 @@ def bootstrap():
     migrate_products_add_category_id_if_missing()
     migrate_products_barcode_unico_entre_activos()
     migrate_sales_add_mixto_columns_if_missing()
+    # Despues de la reconstruccion de products de la Fase AB.
+    migrate_sale_mode_ae()
     migrate_dte_documentos_aa()
     
     # Migración sales.user_id y tabla users

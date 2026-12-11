@@ -46,7 +46,8 @@ def test_inventory_snapshot_orden_categoria_y_faltantes(temp_db):
 
     # cada item tiene los campos esperados
     for p in snap["inventario"]:
-        assert set(p.keys()) == {"id", "name", "stock", "min_stock", "category_id", "category_name"}
+        # Fase AE: sale_mode para mostrar kg en productos por peso.
+        assert set(p.keys()) == {"id", "name", "stock", "min_stock", "category_id", "category_name", "sale_mode"}
 
     # faltantes coincide con shopping_list()
     assert snap["faltantes"] == ps.shopping_list()

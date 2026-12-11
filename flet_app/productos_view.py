@@ -26,6 +26,7 @@ from core import product_service as ps
 from core import category_service as cs
 from core import licencia as core_licencia
 from core.utils_format import fmt_money as _fmt_money, parse_money
+from core.venta_peso import PESO, UNIDAD, fmt_kg_input, fmt_precio, fmt_qty, parse_kilos
 from flet_app import multicaja
 from flet_app.config_view import _ip_local, _qr_svg, INVENTARIO_PUERTO
 
@@ -53,6 +54,34 @@ _parse_money_or_none = parse_money  # entero del texto, o None si esta vacio o t
 
 def is_common_product(product):
     return (product.get("name") or "").strip().lower() == COMMON_PRODUCT_NAME.lower()
+
+
+# ---------- Venta por peso (Fase AE) ----------
+def etiquetas_formulario(sale_mode):
+    """Etiquetas de precio y stock del formulario segun como se vende el producto."""
+    if sale_mode == PESO:
+        return {"sale": "Precio por kilo*", "purchase": "Costo por kilo",
+                "stock": "Stock (kg)", "min_stock": "Alerta de stock (kg)"}
+    return {"sale": "Precio venta*", "purchase": "Precio compra",
+            "stock": "Stock actual", "min_stock": "Stock mínimo"}
+
+
+def valor_stock_campo(cantidad, sale_mode):
+    """Texto inicial de un campo de stock: kilos sin ceros de sobra (2,5) o unidades."""
+    return fmt_kg_input(cantidad) if sale_mode == PESO else str(cantidad)
+
+
+def leer_stock_campo(txt, sale_mode):
+    """Texto de un campo de stock -> entero guardado (gramos en peso, unidades si no).
+
+    Por peso acepta kilos con coma o punto ('2,5' -> 2500 g); un texto invalido
+    lanza ValueError. Por unidad se conserva el comportamiento de siempre:
+    vacio o ilegible -> 0.
+    """
+    if sale_mode == PESO:
+        return parse_kilos(txt) or 0
+    v = _parse_money_or_none(txt)
+    return 0 if v is None else v
 
 
 def _state_style(bg, fg, radius=10):
@@ -299,8 +328,9 @@ class ProductosView(ft.Column):
             min_stock = int(p["min_stock"] or 0)
             low = stock <= min_stock
             estado = "Inactivo" if not p["is_active"] else ("Activo · Stock bajo" if low else "Activo")
+            modo = p.get("sale_mode") or UNIDAD
             stock_text = ft.Text(
-                str(stock),
+                fmt_qty(stock, modo),
                 color=ERROR if low else TEXT,
                 weight=ft.FontWeight.BOLD if low else None,
             )
@@ -338,10 +368,10 @@ class ProductosView(ft.Column):
                     cells=[
                         ft.DataCell(ft.Text(p["name"], color=TEXT)),
                         ft.DataCell(ft.Text(p["barcode"] or "", color=TEXT)),
-                        ft.DataCell(ft.Text(_fmt_money(p["sale_price"]), color=TEXT)),
-                        ft.DataCell(ft.Text(_fmt_money(p["purchase_price"]), color=TEXT)),
+                        ft.DataCell(ft.Text(fmt_precio(p["sale_price"], modo), color=TEXT)),
+                        ft.DataCell(ft.Text(fmt_precio(p["purchase_price"], modo), color=TEXT)),
                         ft.DataCell(stock_text),
-                        ft.DataCell(ft.Text(str(min_stock), color=TEXT)),
+                        ft.DataCell(ft.Text(fmt_qty(min_stock, modo), color=TEXT)),
                         ft.DataCell(ft.Text(estado, color=ERROR if low else TEXT)),
                         ft.DataCell(ft.Row(acciones, spacing=0)),
                     ]
@@ -391,26 +421,51 @@ class ProductosView(ft.Column):
                 keyboard_type=ft.KeyboardType.NUMBER if keyboard_number else ft.KeyboardType.TEXT,
             )
 
+        modo_inicial = (data.get("sale_mode") or UNIDAD) if data else UNIDAD
+        labels = etiquetas_formulario(modo_inicial)
         in_name = field("Nombre*", data.get("name", "") if data else "")
+        # Fase AE: como se vende. Cambia el significado de precios y stock, por
+        # eso va antes de ellos; el texto escrito se lee en la unidad elegida.
+        in_mode = ft.RadioGroup(
+            value=modo_inicial,
+            content=ft.Row(
+                [
+                    ft.Text("Se vende:", color=TEXT),
+                    ft.Radio(value=UNIDAD, label="por unidad", label_style=ft.TextStyle(color=TEXT)),
+                    ft.Radio(value=PESO, label="por peso", label_style=ft.TextStyle(color=TEXT)),
+                ],
+                spacing=4,
+            ),
+        )
         in_sale = field(
-            "Precio venta*",
+            labels["sale"],
             _fmt_money(data.get("sale_price")) if data else "",
             keyboard_number=True,
         )
         in_purchase = field(
-            "Precio compra",
+            labels["purchase"],
             _fmt_money(data.get("purchase_price")) if data else "",
             keyboard_number=True,
         )
         in_barcode = field("Código de barras", (data.get("barcode") or "") if data else (barcode or ""))
         in_stock = field(
-            "Stock actual", str(data.get("stock", "")) if data else "", keyboard_number=True
-        )
-        in_min_stock = field(
-            "Stock mínimo",
-            str(data.get("min_stock", "")) if data else "",
+            labels["stock"],
+            valor_stock_campo(data.get("stock", 0), modo_inicial) if data else "",
             keyboard_number=True,
         )
+        in_min_stock = field(
+            labels["min_stock"],
+            valor_stock_campo(data.get("min_stock", 0), modo_inicial) if data else "",
+            keyboard_number=True,
+        )
+
+        def on_mode_change(e=None):
+            lab = etiquetas_formulario(in_mode.value)
+            in_sale.label, in_purchase.label = lab["sale"], lab["purchase"]
+            in_stock.label, in_min_stock.label = lab["stock"], lab["min_stock"]
+            self._page.update()
+
+        in_mode.on_change = on_mode_change
         
         cats = cs.list_categories()
         cat_options = [ft.DropdownOption(key="", text="Sin categoría")]
@@ -468,7 +523,7 @@ class ProductosView(ft.Column):
                 "Editar producto" if is_edit else "Nuevo producto", color=TEXT
             ),
             content=ft.Column(
-                [in_name, in_sale, in_purchase, in_barcode, in_stock, in_min_stock, 
+                [in_name, in_mode, in_sale, in_purchase, in_barcode, in_stock, in_min_stock, 
                  ft.Row([in_category, btn_new_cat], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                  error_lbl],
                 tight=True,
@@ -490,14 +545,17 @@ class ProductosView(ft.Column):
                 self._page.update()
                 return
             purchase = _parse_money_or_none(in_purchase.value)
-            stock = _parse_money_or_none(in_stock.value)
-            min_stock = _parse_money_or_none(in_min_stock.value)
             if purchase is None:
                 purchase = 0
-            if stock is None:
-                stock = 0
-            if min_stock is None:
-                min_stock = 0
+            sale_mode = in_mode.value or UNIDAD
+            # Fase AE: por peso el stock se escribe en kilos y se guarda en gramos enteros.
+            try:
+                stock = leer_stock_campo(in_stock.value, sale_mode)
+                min_stock = leer_stock_campo(in_min_stock.value, sale_mode)
+            except ValueError as exc:
+                error_lbl.value = f"Stock: {exc}"
+                self._page.update()
+                return
             barcode = (in_barcode.value or "").strip() or None
             
             cat_val = in_category.value
@@ -514,6 +572,7 @@ class ProductosView(ft.Column):
                         stock=stock,
                         min_stock=min_stock,
                         category_id=category_id,
+                        sale_mode=sale_mode,
                     )
                 else:
                     ps.create_product(
@@ -524,6 +583,7 @@ class ProductosView(ft.Column):
                         stock=stock,
                         min_stock=min_stock,
                         category_id=category_id,
+                        sale_mode=sale_mode,
                     )
             except (ValueError, core_licencia.SoloLecturaError) as exc:
                 error_lbl.value = str(exc)

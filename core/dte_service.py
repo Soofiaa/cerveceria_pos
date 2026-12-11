@@ -113,6 +113,37 @@ def _rut(valor):
     return str(valor or "").replace(".", "").replace(" ", "").upper()
 
 
+def cantidad_kilos(gramos: int):
+    """Gramos enteros -> kilos con 3 decimales para QtyItem (350 -> 0.35, 1500 -> 1.5).
+
+    El formato DTE del SII define QtyItem como decimal (hasta 6 decimales). La
+    cantidad se guarda siempre en gramos enteros; este numero solo existe en el
+    JSON que se envia. gramos/1000 tiene a lo mas 3 decimales y json lo escribe
+    con su representacion decimal mas corta (0.35, nunca 0.35000000000000003).
+    Un kilo exacto sale como entero (2000 -> 2).
+    """
+    g = int(gramos)
+    return g // 1000 if g % 1000 == 0 else g / 1000
+
+
+def linea_detalle(n, nombre, qty, precio, monto, sale_mode="unidad") -> Dict[str, Any]:
+    """Una linea del Detalle del DTE.
+
+    Fase AE: una linea por peso va en kilos (QtyItem decimal, 3 decimales), con
+    UnmdItem "KG" y PrcItem por kilo. MontoItem es el total ya cobrado, que
+    coincide con el redondeo comercial de QtyItem * PrcItem.
+    """
+    linea = {"NroLinDet": n, "NmbItem": str(nombre)[:80]}
+    if sale_mode == "peso":
+        linea["QtyItem"] = cantidad_kilos(qty)
+        linea["UnmdItem"] = "KG"
+    else:
+        linea["QtyItem"] = int(qty)
+    linea["PrcItem"] = int(precio)
+    linea["MontoItem"] = int(monto)
+    return linea
+
+
 def armar_dte(doc: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
     """JSON del DTE para OpenFactura desde la venta y la configuracion.
 
@@ -126,14 +157,13 @@ def armar_dte(doc: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
     with db_manager.get_conn() as con:
         fecha = con.execute("SELECT created_at FROM sales WHERE id=?", (doc["sale_id"],)).fetchone()[0]
         items = con.execute("""
-            SELECT COALESCE(si.display_name, p.name), si.qty, si.unit_price, si.line_total
+            SELECT COALESCE(si.display_name, p.name), si.qty, si.unit_price, si.line_total, si.sale_mode
             FROM sale_items si JOIN products p ON p.id = si.product_id
             WHERE si.sale_id=? ORDER BY si.id
         """, (doc["sale_id"],)).fetchall()
         ref = _get_doc(con.cursor(), doc["ref_doc_id"]) if doc["ref_doc_id"] else None
-    detalle = [{"NroLinDet": n, "NmbItem": str(nombre)[:80], "QtyItem": int(qty),
-                "PrcItem": int(precio), "MontoItem": int(monto)}
-               for n, (nombre, qty, precio, monto) in enumerate(items, start=1)]
+    detalle = [linea_detalle(n, nombre, qty, precio, monto, modo)
+               for n, (nombre, qty, precio, monto, modo) in enumerate(items, start=1)]
     totales = {"MntNeto": int(doc["neto"]), "IVA": int(doc["iva"]), "MntTotal": int(doc["total"])}
     nombre = str(cfg.get("business_name") or "").strip()
     emisor_base = {"RUTEmisor": _rut(cfg["rut"]), "DirOrigen": str(cfg["address"]).strip(),

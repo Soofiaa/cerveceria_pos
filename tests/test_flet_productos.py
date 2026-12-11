@@ -142,9 +142,10 @@ def test_dialog_create_product_saves(temp_db):
     assert isinstance(dlg, ft.AlertDialog)
     fields = dlg.content.controls
     fields[0].value = "DialogoTest"
-    fields[1].value = "1.000"
-    fields[2].value = "500"
-    fields[4].value = "3"
+    # Fase AE: el selector "Se vende" es el campo 1; los demas corren una posicion.
+    fields[2].value = "1.000"
+    fields[3].value = "500"
+    fields[5].value = "3"
     dlg.actions[0].on_click(None)
     assert any(p["name"] == "DialogoTest" for p in ps.list_products(""))
     assert dlg.open is False
@@ -158,10 +159,10 @@ def test_dialog_duplicate_barcode_keeps_dialog_open(temp_db):
     dlg = page.overlay[-1]
     fields = dlg.content.controls
     fields[0].value = "Otro"
-    fields[1].value = "2000"
-    fields[3].value = "DUP2"
+    fields[2].value = "2000"  # Fase AE: el selector "Se vende" es el campo 1
+    fields[4].value = "DUP2"
     dlg.actions[0].on_click(None)
-    assert "código de barras" in fields[7].value
+    assert "código de barras" in fields[8].value
     assert dlg.open is True
     assert len(ps.list_products("Otro")) == 0
 
@@ -252,7 +253,7 @@ def test_boton_editar_abre_dialogo_con_datos(temp_db):
     dlg = _open_dialogs(page)[-1]
     assert dlg.title.value == "Editar producto"
     assert dlg.content.controls[0].value == "Normal"
-    dlg.content.controls[1].value = "2.000"
+    dlg.content.controls[2].value = "2.000"  # Fase AE: el selector "Se vende" es el campo 1
     _click(_dialog_button(dlg, "Guardar"))
     assert ps.find_product_by_exact_code_or_name("Normal")["sale_price"] == 2000
 
