@@ -11,6 +11,7 @@ from flet_app.main import (
     charge_summary,
     find_empty_ticket,
     find_product,
+    hoy_label,
     fmt_money,
     get_next_ticket_number,
     items_total,
@@ -159,3 +160,9 @@ def test_low_stock_messages_se_recalcula_al_bajar_cantidad():
     # Y si la cantidad vuelve a subir, reaparece con el valor nuevo.
     items = [{"product_id": 1, "qty": 1500}]
     assert "quedaría con -0,200 kg" in low_stock_messages([queso], items)[0]
+
+
+def test_hoy_label_pluraliza_ventas():
+    assert hoy_label(8277, 1) == "Hoy: $8.277 · 1 venta"
+    assert hoy_label(0, 0) == "Hoy: $0 · 0 ventas"
+    assert hoy_label(20000, 3) == "Hoy: $20.000 · 3 ventas"
