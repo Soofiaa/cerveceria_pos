@@ -276,6 +276,12 @@ def low_stock_message(product, remaining):
             f'(mínimo {fmt_qty(minimo, modo)}). La venta sigue normal.')
 
 
+def hoy_label(total, tickets):
+    """Resumen del dia: 'Hoy: $8.277 · 1 venta' / '· 3 ventas'."""
+    n = int(tickets or 0)
+    return f"Hoy: {fmt_money(total)} · {n} {'venta' if n == 1 else 'ventas'}"
+
+
 def find_empty_ticket(exclude_id=None):
     """Id del ticket abierto vacio mas reciente, o None."""
     for t in backend.list_open_tickets():
@@ -554,7 +560,7 @@ def main(page: ft.Page, restore=None):
         try:
             hoy = date.today().strftime("%Y-%m-%d")
             s = backend.report_summary(hoy, hoy)
-            hoy_lbl.value = f"Hoy: {fmt_money(s['total'])} · {s['tickets']} ventas"
+            hoy_lbl.value = hoy_label(s["total"], s["tickets"])
         except (SinConexion, ApiError):
             hoy_lbl.value = "Hoy: sin conexión"
 
