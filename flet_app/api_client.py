@@ -215,6 +215,13 @@ class ApiClient:
     def annul_sale(self, sale_id):
         return self._request("POST", f"/api/sales/{int(sale_id)}/annul")
 
+    def detalle_devolucion(self, sale_id):
+        return self._request("GET", f"/api/sales/{int(sale_id)}/devolucion")
+
+    def devolver_venta(self, sale_id, lineas, medio, motivo=None):
+        return self._request("POST", f"/api/sales/{int(sale_id)}/devoluciones",
+                             json={"lineas": lineas, "medio": medio, "motivo": motivo})
+
     def receipt(self, sale_id):
         """Datos del comprobante tal como los arma el servidor (se imprime en esta caja)."""
         return self._request("GET", f"/api/sales/{int(sale_id)}/receipt")
@@ -246,6 +253,9 @@ class ApiClient:
 
     def report_sales(self, date_from, date_to):
         return self._request("GET", "/api/reports/sales", params={"from": date_from, "to": date_to})
+
+    def report_devoluciones(self, date_from, date_to):
+        return self._request("GET", "/api/reports/devoluciones", params={"from": date_from, "to": date_to})
 
     def report_top_products(self, date_from, date_to, limit=10):
         return self._request("GET", "/api/reports/top-products", params={"from": date_from, "to": date_to, "limit": limit})

@@ -22,7 +22,9 @@ _SALDO_SQL = """
            COALESCE((SELECT SUM(s.total) FROM sales s
                      WHERE s.cliente_fiado_id = c.id AND s.pay_method = 'fiado'
                        AND s.status <> 'anulada'), 0)
-         - COALESCE((SELECT SUM(a.monto) FROM abonos a WHERE a.cliente_fiado_id = c.id), 0) AS saldo
+         - COALESCE((SELECT SUM(a.monto) FROM abonos a WHERE a.cliente_fiado_id = c.id), 0)
+         - COALESCE((SELECT SUM(d.monto_deuda) FROM devoluciones d JOIN sales s ON s.id = d.sale_id
+                     WHERE s.cliente_fiado_id = c.id AND s.pay_method = 'fiado'), 0) AS saldo
     FROM clientes_fiado c
 """
 
@@ -121,11 +123,20 @@ def historial(cliente_id: int) -> Dict[str, Any]:
             WHERE a.cliente_fiado_id = ?
             ORDER BY a.creado_en DESC, a.id DESC
         """, (int(cliente_id),)).fetchall()
+        devoluciones = con.execute("""
+            SELECT d.id, d.sale_id, d.creado_en, d.monto_total, d.monto_deuda, d.medio, u.nombre
+            FROM devoluciones d JOIN sales s ON s.id = d.sale_id
+            LEFT JOIN users u ON u.id = d.user_id
+            WHERE s.cliente_fiado_id = ? AND s.pay_method = 'fiado'
+            ORDER BY d.creado_en DESC, d.id DESC
+        """, (int(cliente_id),)).fetchall()
     return {
         "cliente": cliente,
         "compras": [{"sale_id": r[0], "fecha": r[1], "total": int(r[2]), "status": r[3]} for r in compras],
         "abonos": [{"id": r[0], "fecha": r[1], "monto": int(r[2]), "medio": r[3], "usuario": r[4]}
                    for r in abonos],
+        "devoluciones": [{"id": r[0], "sale_id": r[1], "fecha": r[2], "monto": int(r[3]), "monto_deuda": int(r[4]),
+                          "medio": r[5], "usuario": r[6]} for r in devoluciones],
     }
 
 

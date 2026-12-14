@@ -94,7 +94,7 @@ def documento_de_venta(sale_id: int, tipo_dte: int = 39) -> Optional[Dict[str, A
     """Documento de una venta (por defecto la boleta 39), o None."""
     with db_manager.get_conn() as con:
         return _doc_to_dict(con.execute(
-            f"SELECT {_COLS} FROM dte_documentos WHERE sale_id=? AND tipo_dte=?", (sale_id, tipo_dte)
+            f"SELECT {_COLS} FROM dte_documentos WHERE sale_id=? AND tipo_dte=? ORDER BY id", (sale_id, tipo_dte)
         ).fetchone())
 
 
@@ -162,6 +162,16 @@ def armar_dte(doc: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
             WHERE si.sale_id=? ORDER BY si.id
         """, (doc["sale_id"],)).fetchall()
         ref = _get_doc(con.cursor(), doc["ref_doc_id"]) if doc["ref_doc_id"] else None
+        # Fase AF: una 61 ligada a una devolucion es parcial: solo las lineas y montos devueltos.
+        devolucion = (con.execute("SELECT id FROM devoluciones WHERE dte_nota_61_id=?", (doc.get("id"),)).fetchone()
+                      if int(doc["tipo_dte"]) == 61 else None)
+        if devolucion:
+            items = con.execute("""
+                SELECT COALESCE(si.display_name, p.name), di.qty, si.unit_price, di.monto, si.sale_mode
+                FROM devolucion_items di JOIN sale_items si ON si.id = di.sale_item_id
+                JOIN products p ON p.id = si.product_id
+                WHERE di.devolucion_id=? ORDER BY di.id
+            """, (devolucion[0],)).fetchall()
     detalle = [linea_detalle(n, nombre, qty, precio, monto, modo)
                for n, (nombre, qty, precio, monto, modo) in enumerate(items, start=1)]
     totales = {"MntNeto": int(doc["neto"]), "IVA": int(doc["iva"]), "MntTotal": int(doc["total"])}
@@ -180,7 +190,7 @@ def armar_dte(doc: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
         }
         return {"Encabezado": encabezado, "Detalle": detalle}
 
-    # Nota de credito 61: anula la boleta original (CodRef 1).
+    # Nota de credito 61: anula la boleta original (CodRef 1) o corrige montos por una devolucion (CodRef 3).
     if not ref or ref.get("folio") is None:
         raise EmisorError("La boleta original aún no tiene folio.")
     emisor = {**emisor_base, "RznSoc": nombre, "GiroEmis": str(cfg["dte_giro"]).strip()}
@@ -194,8 +204,10 @@ def armar_dte(doc: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
                      "CmnaRecep": str(cfg["dte_comuna"]).strip()},
         "Totales": {**totales, "TasaIVA": "19"},
     }
+    cod_ref, razon = ((3, f"Devolución parcial venta {doc['sale_id']}") if devolucion
+                      else (1, f"Anula venta {doc['sale_id']}"))
     referencia = [{"NroLinRef": 1, "TpoDocRef": 39, "FolioRef": int(ref["folio"]), "FchRef": str(fecha)[:10],
-                   "CodRef": 1, "RazonRef": f"Anula venta {doc['sale_id']}"}]
+                   "CodRef": cod_ref, "RazonRef": razon}]
     return {"Encabezado": encabezado, "Detalle": detalle, "Referencia": referencia}
 
 
@@ -292,6 +304,9 @@ def procesar_documento(doc_id: int, emisor: Optional[Any] = None) -> Optional[Di
     # La venta se anulo mientras la boleta esperaba en la cola: ahora toca su nota de credito.
     if doc["tipo_dte"] == 39 and _venta_anulada(doc["sale_id"]):
         anular_documento(doc["sale_id"])
+    # Devoluciones hechas mientras la boleta esperaba: ahora tocan sus notas parciales.
+    if doc["tipo_dte"] == 39:
+        encolar_notas_devolucion(doc["sale_id"])
     with db_manager.get_conn() as con:
         return _get_doc(con.cursor(), doc_id)
 
@@ -369,11 +384,58 @@ def tras_anulacion(sale_id: int, emisor: Optional[Any] = None) -> None:
         pass
 
 
+def tras_devolucion(sale_id: int, emisor: Optional[Any] = None) -> None:
+    """Gancho post-devolucion (LocalBackend y ruta de la API): encola las notas parciales
+    que correspondan y procesa la cola. Nunca lanza."""
+    if licencia.solo_lectura():  # no-op: la devolucion ya la bloquea sales_service
+        return
+    try:
+        encolar_notas_devolucion(sale_id)
+        procesar_pendientes(emisor)
+    except Exception:
+        pass
+
+
+def encolar_notas_devolucion(sale_id: int) -> List[Dict[str, Any]]:
+    """Fase AF: una nota de credito 61 parcial (CodRef 3) por cada devolucion de la venta que
+    aun no tiene la suya, solo si la boleta 39 esta 'emitida' (con folio).
+
+    Boleta 'pendiente'/'error': no hace nada; procesar_documento la llama al emitirse.
+    Boleta 'simulada' o sin boleta (DTE apagado): no hay nota. Idempotente: cada devolucion
+    queda ligada a su nota por devoluciones.dte_nota_61_id.
+    """
+    licencia.exigir_escritura()
+    notas = []
+    with db_manager.get_conn() as con:
+        cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")  # dos procesos no encolan dos notas para la misma devolucion
+        boleta = _doc_to_dict(cur.execute(f"SELECT {_COLS} FROM dte_documentos WHERE sale_id=? AND tipo_dte=39",
+                                          (sale_id,)).fetchone())
+        if boleta is None or boleta["estado"] != "emitida":
+            return notas
+        devs = cur.execute("SELECT id, monto_total FROM devoluciones WHERE sale_id=? AND dte_nota_61_id IS NULL "
+                           "ORDER BY id", (sale_id,)).fetchall()
+        for dev_id, monto in devs:
+            neto, iva, total = calcular_desglose(monto)
+            ahora = now_local_str()
+            cur.execute("""
+                INSERT INTO dte_documentos
+                  (sale_id, tipo_dte, estado, neto, iva, total, created_at, updated_at, idempotency_key, ref_doc_id)
+                VALUES (?, 61, 'pendiente', ?, ?, ?, ?, ?, ?, ?)
+            """, (sale_id, neto, iva, total, ahora, ahora, _nueva_clave(), boleta["id"]))
+            nota_id = cur.lastrowid
+            cur.execute("UPDATE devoluciones SET dte_nota_61_id=? WHERE id=?", (nota_id, dev_id))
+            notas.append(_get_doc(cur, nota_id))
+        con.commit()
+    return notas
+
+
 def anular_documento(sale_id: int) -> Optional[Dict[str, Any]]:
     """Refleja la anulacion de una venta en su boleta.
 
     - 'simulada', o 'pendiente' nunca enviada: la boleta pasa a 'anulada'.
-    - 'emitida': encola una nota de credito 61 que referencia su folio (una sola).
+    - 'emitida': encola una nota de credito 61 que referencia su folio (una sola nota de
+      anulacion; las notas parciales de devoluciones no cuentan como tal).
     - 'error', o pendiente ya enviada al proveedor: queda en la cola; al emitirse,
       procesar_documento encola su nota de credito.
     Devuelve la nota de credito si la hay.
@@ -381,6 +443,7 @@ def anular_documento(sale_id: int) -> Optional[Dict[str, Any]]:
     licencia.exigir_escritura()
     with db_manager.get_conn() as con:
         cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")  # leer si ya hay nota y crearla sin otro proceso entremedio
         row = cur.execute(f"SELECT {_COLS} FROM dte_documentos WHERE sale_id=? AND tipo_dte=39",
                           (sale_id,)).fetchone()
         if row is None:
@@ -392,12 +455,23 @@ def anular_documento(sale_id: int) -> Optional[Dict[str, Any]]:
             con.commit()
             return None
         if doc["estado"] != "emitida":
+            con.commit()
             return None
+        # Fase AF: la tabla admite varias 61 por venta; la nota de anulacion es la que no es de una devolucion.
+        previa = cur.execute(f"""
+            SELECT {_COLS} FROM dte_documentos d
+            WHERE d.sale_id=? AND d.tipo_dte=61 AND d.ref_doc_id=?
+              AND NOT EXISTS (SELECT 1 FROM devoluciones v WHERE v.dte_nota_61_id = d.id)
+            ORDER BY d.id LIMIT 1
+        """, (sale_id, doc["id"])).fetchone()
+        if previa:
+            con.commit()
+            return _doc_to_dict(previa)
         cur.execute("""
-            INSERT OR IGNORE INTO dte_documentos
+            INSERT INTO dte_documentos
               (sale_id, tipo_dte, estado, neto, iva, total, created_at, updated_at, idempotency_key, ref_doc_id)
             VALUES (?, 61, 'pendiente', ?, ?, ?, ?, ?, ?, ?)
         """, (sale_id, doc["neto"], doc["iva"], doc["total"], ahora, ahora, _nueva_clave(), doc["id"]))
+        nota = _get_doc(cur, cur.lastrowid)
         con.commit()
-        return _doc_to_dict(cur.execute(f"SELECT {_COLS} FROM dte_documentos WHERE sale_id=? AND tipo_dte=61",
-                                        (sale_id,)).fetchone())
+        return nota
