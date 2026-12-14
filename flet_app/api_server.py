@@ -412,7 +412,18 @@ def create_app():
         expected_total = body.get("expected_total")
         cliente_id = body.get("cliente_fiado_id")
         monto_efectivo = body.get("monto_efectivo")
+        # Fase AH: el PIN de admin solo viaja en este cobro; no se registra ni se devuelve.
+        desc_tipo, desc_valor = body.get("descuento_tipo"), body.get("descuento_valor")
+        desc_motivo, pin_admin = body.get("descuento_motivo"), body.get("pin_admin")
         try:
+            if desc_tipo is not None:
+                if desc_tipo not in ss.TIPOS_DESCUENTO:
+                    raise ValueError("descuento_tipo debe ser porcentaje o monto.")
+                desc_valor = _int(desc_valor, "descuento_valor", 1)
+                if desc_motivo is not None and not isinstance(desc_motivo, str):
+                    raise ValueError("descuento_motivo debe ser texto.")
+                if pin_admin is not None and not isinstance(pin_admin, str):
+                    raise ValueError("pin_admin debe ser texto.")
             if expected_total is not None:
                 expected_total = _int(expected_total, "expected_total", 0)
             if cliente_id is not None:
@@ -432,7 +443,9 @@ def create_app():
             
             sale_id, warnings = ss.cobrar_ticket(
                 ticket_id, pay_method=method, expected_total=expected_total, user_id=user_id, turno_id=turno_id,
-                cliente_fiado_id=cliente_id, monto_efectivo=monto_efectivo)
+                cliente_fiado_id=cliente_id, monto_efectivo=monto_efectivo,
+                descuento_tipo=desc_tipo, descuento_valor=desc_valor, descuento_motivo=desc_motivo,
+                pin_admin=pin_admin)
         except (ValueError,) as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
         dte.tras_cobro(sale_id)  # emite la Caja 1, nunca la caja cliente

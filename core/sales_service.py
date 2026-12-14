@@ -26,6 +26,59 @@ def validar_mixto(total: int, monto_efectivo, monto_tarjeta=None) -> Tuple[int, 
     return efectivo, tarjeta
 
 
+TIPOS_DESCUENTO = ("porcentaje", "monto")
+
+
+def calcular_descuento(subtotal: int, tipo: str, valor) -> int:
+    """Fase AH: descuento al total en pesos. Porcentaje entero 1..99 con redondeo comercial,
+    o monto fijo. Nunca llega al subtotal: el total queda > 0. Lanza ValueError para la cajera."""
+    if tipo not in TIPOS_DESCUENTO:
+        raise ValueError("Tipo de descuento inválido: porcentaje o monto.")
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        raise ValueError("El descuento debe ser un número entero.")
+    subtotal = int(subtotal)
+    if tipo == "porcentaje":
+        if not 1 <= valor <= 99:
+            raise ValueError("El porcentaje de descuento debe ser entre 1 y 99.")
+        descuento = (subtotal * valor * 2 + 100) // 200
+    else:
+        descuento = valor
+    if descuento <= 0:
+        raise ValueError("El descuento debe ser mayor que $0.")
+    if descuento >= subtotal:
+        raise ValueError("El descuento no puede ser igual o mayor que el subtotal.")
+    return descuento
+
+
+def prorratear_descuento(totales: List[int], descuento: int) -> List[int]:
+    """Reparte el descuento entre las lineas en proporcion a su total (mayor resto).
+    La suma es exacta y ninguna linea recibe mas que su total."""
+    subtotal = sum(totales)
+    partes = [descuento * t // subtotal for t in totales]
+    faltan = descuento - sum(partes)
+    orden = sorted(range(len(totales)), key=lambda i: -(descuento * totales[i] % subtotal))
+    for i in orden[:faltan]:
+        partes[i] += 1
+    return partes
+
+
+def _autoriza_descuento(user: Dict[str, Any], pin) -> int:
+    """Id del admin que autoriza: el mismo usuario si es admin; si no, el admin activo
+    dueño del PIN. El PIN solo se compara con el hash: no se guarda ni se registra."""
+    if user.get("rol") == "admin":
+        return user["id"]
+    pin = str(pin or "").strip()
+    if not pin:
+        raise session.SinPermisoError("El descuento necesita el PIN de un administrador.")
+    from core import user_service
+    with get_conn() as con:
+        admins = con.execute("SELECT id, pin_hash FROM users WHERE rol='admin' AND activo=1 ORDER BY id").fetchall()
+    for admin_id, pin_hash in admins:
+        if user_service.verify_pin(pin, pin_hash):
+            return admin_id
+    raise session.SinPermisoError("PIN de administrador incorrecto: no se cobró.")
+
+
 def _stock_warnings_for_ticket(cur, ticket_id: int) -> List[Dict[str, Any]]:
     """
     Revisa, usando un cursor ya abierto, qué ítems del ticket dejarían el
@@ -70,6 +123,10 @@ def cobrar_ticket(
     turno_id: Optional[int] = None,
     cliente_fiado_id: Optional[int] = None,
     monto_efectivo: Optional[int] = None,
+    descuento_tipo: Optional[str] = None,
+    descuento_valor: Optional[int] = None,
+    descuento_motivo: Optional[str] = None,
+    pin_admin: Optional[str] = None,
 ) -> Tuple[int, List[Dict[str, Any]]]:
     """
     Convierte un ticket abierto en una venta:
@@ -83,9 +140,19 @@ def cobrar_ticket(
     turno_id: turno activo. Sin turno no se vende.
     cliente_fiado_id: obligatorio si el medio es 'fiado' (Fase Z); sin cliente no se fía.
     monto_efectivo: obligatorio si el medio es 'mixto' (Fase AC); el resto del total es tarjeta.
+    descuento_tipo/valor (Fase AH): 'porcentaje' (1..99) o 'monto', sobre el subtotal real del
+    ticket. subtotal queda a precio de lista y total es lo cobrado; el descuento se reparte en
+    sale_items.descuento_linea. Un cajero necesita pin_admin (PIN de un admin activo).
     """
     exigir_escritura()
-    user_id = session.exigir_sesion_de(user_id)["id"]
+    user = session.exigir_sesion_de(user_id)
+    user_id = user["id"]
+    autorizado_por = None
+    if descuento_tipo is not None:
+        if descuento_tipo not in TIPOS_DESCUENTO:
+            raise ValueError("Tipo de descuento inválido: porcentaje o monto.")
+        # PBKDF2 es lento: se valida antes de tomar el lock de escritura.
+        autorizado_por = _autoriza_descuento(user, pin_admin)
     
     from core import turno_service
     if turno_id is not None:
@@ -134,10 +201,19 @@ def cobrar_ticket(
             WHERE ticket_id=?
         """, (ticket_id,))
         subtotal = cur.fetchone()[0] or 0
-        total = subtotal
 
+        # expected_total es el subtotal (precio de lista) que vio la cajera.
         if expected_total is not None and subtotal != expected_total:
             raise ValueError("El ticket cambió, revisa el total.")
+
+        descuento = 0
+        motivo = None
+        if descuento_tipo is not None:
+            descuento = calcular_descuento(subtotal, descuento_tipo, descuento_valor)
+            motivo = str(descuento_motivo or "").strip()[:200] or None
+        total = subtotal - descuento
+        totales_linea = [_line_total(int(q), int(p), m) for (_, q, p, _, _, m) in items]
+        descuentos_linea = prorratear_descuento(totales_linea, descuento) if descuento else [0] * len(items)
 
         # Usar método de pago provisto o el del ticket
         final_pay_method = pay_method if pay_method is not None else ticket_pay_method
@@ -168,10 +244,11 @@ def cobrar_ticket(
         created_at = now_local_str()
         cur.execute("""
             INSERT INTO sales (subtotal, total, pay_method, status, created_at, table_name, user_id, turno_id,
-                               cliente_fiado_id, monto_efectivo, monto_tarjeta)
-            VALUES (?, ?, ?, 'pagada', ?, ?, ?, ?, ?, ?, ?)
+                               cliente_fiado_id, monto_efectivo, monto_tarjeta,
+                               descuento, descuento_motivo, descuento_autorizado_por)
+            VALUES (?, ?, ?, 'pagada', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (subtotal, total, final_pay_method, created_at, table_name, user_id, turno_id, cliente_fiado_id,
-              monto_efectivo, monto_tarjeta))
+              monto_efectivo, monto_tarjeta, descuento, motivo, autorizado_por))
         sale_id = cur.lastrowid
 
         # Producto común
@@ -182,12 +259,12 @@ def cobrar_ticket(
         # Insertar detalle y descontar stock
         stock_warnings = _stock_warnings_for_ticket(cur, ticket_id)
 
-        for (product_id, qty, unit_price, gain_per_unit, display_name, sale_mode) in items:
+        for (product_id, qty, unit_price, gain_per_unit, display_name, sale_mode), line_total, desc_linea in zip(
+                items, totales_linea, descuentos_linea):
             qty = int(qty)
             unit_price = int(unit_price)
             gain_per_unit = int(gain_per_unit or 0)
             # Fase AE: en peso qty son gramos y unit_price es por kilo (redondeo comercial).
-            line_total = _line_total(qty, unit_price, sale_mode)
 
             if product_id != common_product_id:
                 # Ganancia congelada al cobrar: el costo de hoy, leido en esta misma
@@ -199,9 +276,10 @@ def cobrar_ticket(
 
             cur.execute("""
                 INSERT INTO sale_items (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name,
-                                        gain_frozen, sale_mode)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
-            """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, sale_mode))
+                                        gain_frozen, sale_mode, descuento_linea)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, sale_mode,
+                  desc_linea))
 
             if product_id != common_product_id:
                 mover_stock(cur, product_id, -qty, "venta", user_id, ref_tipo="venta", ref_id=sale_id)
@@ -351,11 +429,13 @@ def _proporcional(total: int, parte: int, de: int) -> int:
 
 def _lineas_devolvibles(cur, sale_id: int) -> List[Dict[str, Any]]:
     cur.execute("""
-        SELECT si.id, COALESCE(si.display_name, p.name), si.qty, si.unit_price, si.line_total, si.sale_mode,
+        SELECT si.id, COALESCE(si.display_name, p.name), si.qty, si.unit_price,
+               si.line_total - COALESCE(si.descuento_linea, 0), si.sale_mode,
                COALESCE(si.gain_per_unit, 0), si.product_id,
                COALESCE((SELECT SUM(di.qty) FROM devolucion_items di WHERE di.sale_item_id = si.id), 0),
                COALESCE((SELECT SUM(di.monto) FROM devolucion_items di WHERE di.sale_item_id = si.id), 0),
-               COALESCE((SELECT SUM(di.ganancia) FROM devolucion_items di WHERE di.sale_item_id = si.id), 0)
+               COALESCE((SELECT SUM(di.ganancia) FROM devolucion_items di WHERE di.sale_item_id = si.id), 0),
+               COALESCE(si.descuento_linea, 0)
         FROM sale_items si JOIN products p ON p.id = si.product_id
         WHERE si.sale_id=? ORDER BY si.id ASC
     """, (sale_id,))
@@ -364,6 +444,7 @@ def _lineas_devolvibles(cur, sale_id: int) -> List[Dict[str, Any]]:
         "line_total": int(r[4]), "sale_mode": r[5], "gain_per_unit": int(r[6]), "product_id": r[7],
         "devuelto": int(r[8]), "monto_devuelto": int(r[9]), "ganancia_devuelta": int(r[10]),
         "devolvible": int(r[2]) - int(r[8]),
+        "descuento_linea": int(r[11]),
     } for r in cur.fetchall()]
 
 
@@ -397,7 +478,7 @@ def detalle_devolucion(sale_id: int) -> Dict[str, Any]:
                            "sale_mode": i[4], "vuelve_stock": bool(i[5])} for i in items],
             })
     for ln in lineas:  # datos internos de calculo: no salen del servicio
-        for k in ("gain_per_unit", "product_id", "monto_devuelto", "ganancia_devuelta"):
+        for k in ("gain_per_unit", "product_id", "monto_devuelto", "ganancia_devuelta", "descuento_linea"):
             ln.pop(k)
     return {
         "venta": {"id": s[0], "created_at": s[1], "total": int(s[2]), "pay_method": s[3], "status": s[4],
@@ -470,7 +551,9 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
                 raise ValueError(f"De «{ln['product_name']}» quedan "
                                  f"{fmt_qty(ln['devolvible'], ln['sale_mode'])} por devolver.")
             acumulado = ln["devuelto"] + p["qty"]
-            ganancia_linea = line_profit(ln["qty"], ln["unit_price"], ln["gain_per_unit"], ln["sale_mode"])
+            # Fase AH: line_total ya viene neto del descuento; la ganancia tambien se rebaja.
+            ganancia_linea = (line_profit(ln["qty"], ln["unit_price"], ln["gain_per_unit"], ln["sale_mode"])
+                              - ln["descuento_linea"])
             monto = _proporcional(ln["line_total"], acumulado, ln["qty"]) - ln["monto_devuelto"]
             ganancia = _proporcional(ganancia_linea, acumulado, ln["qty"]) - ln["ganancia_devuelta"]
             vuelve = p["vuelve_stock"] and ln["product_id"] != common_id
