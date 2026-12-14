@@ -5,7 +5,9 @@ from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
 from core.venta_peso import norm_sale_mode
+from core.compras_service import mover_stock
 
+MOTIVO_CSV = "Importación de productos (CSV)"
 CSV_HEADER = ["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarras", "Stock", "StockMinimo", "Categoria", "Activo",
               "ModoVenta"]
 
@@ -227,9 +229,6 @@ def import_products_csv(path: str):
                 if has_barcode:
                     sets.append("barcode = ?")
                     values.append(barcode)
-                if stock is not None:
-                    sets.append("stock = ?")
-                    values.append(stock)
                 if min_stock is not None:
                     sets.append("min_stock = ?")
                     values.append(min_stock)
@@ -241,15 +240,21 @@ def import_products_csv(path: str):
                     values.append(sale_mode)
                 values.append(product_id)
                 cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id = ?", values)
+                # Fase AD: el stock del archivo entra al kardex como ajuste por la diferencia.
+                actual = cur.execute("SELECT stock FROM products WHERE id=?", (product_id,)).fetchone()[0]
+                if stock is not None and stock != actual:
+                    mover_stock(cur, product_id, stock - actual, "ajuste", session.user_id(), motivo=MOTIVO_CSV)
                 updated += 1
             else:
                 # Crear nuevo
                 cur.execute("""
                     INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id, is_active,
                                           sale_mode)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (name, sale_price, purchase_price, barcode, stock or 0, min_stock or 0, category_id, active,
+                    VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
+                """, (name, sale_price, purchase_price, barcode, min_stock or 0, category_id, active,
                       sale_mode or "unidad"))
+                if stock:
+                    mover_stock(cur, cur.lastrowid, stock, "ajuste", session.user_id(), motivo=MOTIVO_CSV)
                 created += 1
 
         con.commit()

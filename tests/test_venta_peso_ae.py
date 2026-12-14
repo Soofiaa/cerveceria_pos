@@ -381,6 +381,7 @@ def test_csv_nuevo_exporta_modo_y_vuelve_a_importarse(temp_db, tmp_path):
 
     # Una base vacia que importa el respaldo queda igual (gramos exactos y modo).
     with db_manager.get_conn() as con:
+        con.execute("DELETE FROM movimientos_stock")  # Fase AD: kardex con FK a products
         con.execute("DELETE FROM products WHERE name IN ('Queso', 'Rubia')")
         con.commit()
     res = pbs.import_products_csv(str(path))

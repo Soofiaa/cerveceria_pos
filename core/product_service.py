@@ -5,8 +5,11 @@ from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
 from core.venta_peso import norm_sale_mode
+from core.compras_service import mover_stock
 
 MSG_BARCODE_DUPLICADO = "Ya existe un producto con ese código de barras."
+MOTIVO_ALTA = "Stock inicial al crear el producto"
+MOTIVO_EDICION = "Stock editado a mano en el producto"
 
 
 def _norm_barcode(barcode):
@@ -43,13 +46,16 @@ def create_product(
             cur.execute("""
                 INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id,
                                       sale_mode)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (name.strip(), int(sale_price), int(purchase_price), _norm_barcode(barcode), int(stock), int(min_stock),
+                VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+            """, (name.strip(), int(sale_price), int(purchase_price), _norm_barcode(barcode), int(min_stock),
                   category_id, sale_mode))
-            con.commit()
-            return cur.lastrowid
         except sqlite3.IntegrityError:
             raise ValueError(MSG_BARCODE_DUPLICADO)
+        pid = cur.lastrowid
+        if int(stock):
+            mover_stock(cur, pid, int(stock), "ajuste", session.user_id(), motivo=MOTIVO_ALTA)
+        con.commit()
+        return pid
 
 
 def update_product(product_id: int, **fields) -> int:
@@ -78,15 +84,28 @@ def update_product(product_id: int, **fields) -> int:
     if not sets:
         return 0
 
+    # Fase AD: el stock no se pisa; la diferencia entra al kardex como ajuste.
+    i = sets.index("stock=?") if "stock=?" in sets else None
+    nuevo_stock = values[i] if i is not None else None
+    if i is not None:
+        del sets[i], values[i]
+
     values.append(product_id)
     with get_conn() as con:
         cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        row = cur.execute("SELECT stock FROM products WHERE id=?", (product_id,)).fetchone()
+        if row is None:
+            return 0
         try:
-            cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id=?", values)
-            con.commit()
-            return cur.rowcount
+            if sets:
+                cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id=?", values)
         except sqlite3.IntegrityError:
             raise ValueError(MSG_BARCODE_DUPLICADO)
+        if nuevo_stock is not None and nuevo_stock != row[0]:
+            mover_stock(cur, product_id, nuevo_stock - row[0], "ajuste", session.user_id(), motivo=MOTIVO_EDICION)
+        con.commit()
+        return 1
 
 
 def get_product(product_id: int) -> Optional[Dict[str, Any]]:
@@ -192,10 +211,10 @@ def adjust_stock(product_id: int, delta: int) -> None:
     exigir_escritura()
     session.exigir_admin()  # Fase W: cajero solo ve productos
     with get_conn() as con:
-        con.execute(
-            "UPDATE products SET stock = stock + ? WHERE id=?",
-            (int(delta), product_id),
-        )
+        cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        if cur.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone():
+            mover_stock(cur, product_id, int(delta), "ajuste", session.user_id(), motivo="Ajuste de stock")
         con.commit()
 
 
@@ -330,8 +349,14 @@ def delete_product(product_id: int):
                 "El producto tiene ventas registradas y no se puede eliminar.\n"
                 "Puedes dejar de usarlo o renombrarlo, pero no borrarlo."
             )
+        if cur.execute("SELECT 1 FROM compra_items WHERE product_id=? LIMIT 1", (product_id,)).fetchone():
+            raise ValueError(
+                "El producto tiene compras registradas y no se puede eliminar.\n"
+                "Puedes desactivarlo, pero no borrarlo."
+            )
 
-        # Intentar eliminar
+        # Sin ventas ni compras, su kardex solo tiene ajustes: se va con el producto.
+        cur.execute("DELETE FROM movimientos_stock WHERE product_id=?", (product_id,))
         cur.execute("DELETE FROM products WHERE id=?", (product_id,))
         if cur.rowcount == 0:
             raise ValueError("El producto no existe o ya fue eliminado.")

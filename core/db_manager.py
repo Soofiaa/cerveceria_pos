@@ -642,6 +642,74 @@ def migrate_devoluciones_af():
             con.commit()
 
 
+def migrate_compras_ad():
+    """Fase AD: proveedores, compras y kardex (movimientos_stock). Idempotente.
+
+    El saldo inicial de cada producto con stock distinto de 0 se registra una sola vez,
+    en la misma transaccion que crea movimientos_stock: desde ahi todo cambio de stock deja
+    su movimiento y la suma del kardex da el stock.
+    """
+    with get_conn() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS proveedores (
+              id INTEGER PRIMARY KEY,
+              nombre TEXT NOT NULL UNIQUE COLLATE NOCASE,
+              rut TEXT,
+              telefono TEXT,
+              activo INTEGER NOT NULL DEFAULT 1
+            )""")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS compras (
+              id INTEGER PRIMARY KEY,
+              proveedor_id INTEGER REFERENCES proveedores(id),
+              user_id INTEGER NOT NULL REFERENCES users(id),
+              creado_en TEXT NOT NULL,
+              documento TEXT,
+              total INTEGER NOT NULL,
+              estado TEXT NOT NULL DEFAULT 'vigente' CHECK (estado IN ('vigente', 'anulada')),
+              anulada_en TEXT
+            )""")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS compra_items (
+              id INTEGER PRIMARY KEY,
+              compra_id INTEGER NOT NULL REFERENCES compras(id),
+              product_id INTEGER NOT NULL REFERENCES products(id),
+              qty INTEGER NOT NULL CHECK (qty > 0),
+              costo_unitario INTEGER NOT NULL CHECK (costo_unitario >= 0),
+              line_total INTEGER NOT NULL,
+              sale_mode TEXT NOT NULL DEFAULT 'unidad',
+              UNIQUE (compra_id, product_id)
+            )""")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_compra_items_compra ON compra_items(compra_id)")
+        con.commit()
+        if _table_has_column(con, "movimientos_stock", "id"):
+            return
+        cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        cur.execute("""
+            CREATE TABLE movimientos_stock (
+              id INTEGER PRIMARY KEY,
+              product_id INTEGER NOT NULL REFERENCES products(id),
+              creado_en TEXT NOT NULL,
+              user_id INTEGER REFERENCES users(id),
+              tipo TEXT NOT NULL CHECK (tipo IN ('saldo_inicial', 'compra', 'anulacion_compra', 'venta',
+                                                 'anulacion_venta', 'devolucion', 'ajuste', 'merma')),
+              qty INTEGER NOT NULL,
+              saldo INTEGER NOT NULL,
+              costo_unitario INTEGER,
+              motivo TEXT,
+              ref_tipo TEXT,
+              ref_id INTEGER
+            )""")
+        cur.execute("CREATE INDEX idx_movimientos_stock_producto ON movimientos_stock(product_id, id)")
+        cur.execute("""
+            INSERT INTO movimientos_stock (product_id, creado_en, tipo, qty, saldo, costo_unitario, motivo)
+            SELECT id, ?, 'saldo_inicial', stock, stock, purchase_price, 'Stock al activar el kardex'
+            FROM products WHERE stock <> 0 AND name <> 'Producto común' ORDER BY id
+        """, (datetime.now().strftime("%Y-%m-%d %H:%M:%S"),))
+        con.commit()
+
+
 def _backup_db_if_exists(db_path):
     """Crea un respaldo diario de la base existente antes de tocarla.
 
@@ -721,6 +789,7 @@ def bootstrap():
     migrate_dte_documentos_aa()
     migrate_dte_documentos_af_una_nota_por_venta()
     migrate_devoluciones_af()
+    migrate_compras_ad()
     
     # Migración sales.user_id y tabla users
     with get_conn() as con:

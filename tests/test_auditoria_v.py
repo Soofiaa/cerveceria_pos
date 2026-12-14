@@ -81,6 +81,7 @@ def test_csv_productos_categoria_y_activo(temp_db, tmp_path):
     with db_manager.get_conn() as con:
         con.execute("DELETE FROM sale_items")
         con.execute("DELETE FROM sales")
+        con.execute("DELETE FROM movimientos_stock")  # Fase AD: kardex con FK a products
         con.execute("DELETE FROM products")
         con.execute("DELETE FROM categories")
         con.commit()

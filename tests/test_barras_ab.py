@@ -173,6 +173,7 @@ def test_csv_exporta_codigobarras_y_reimporta(temp_db, tmp_path):
     assert "CodigoBarras" in header
     assert any(r[header.index("CodigoBarras")] == "7801" for r in rows)
     with db_manager.get_conn() as con:
+        con.execute("DELETE FROM movimientos_stock")  # Fase AD: kardex con FK a products
         con.execute("DELETE FROM products")
         con.commit()
     pbs.import_products_csv(str(path))

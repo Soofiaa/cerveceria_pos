@@ -58,6 +58,7 @@ from flet_app.productos_view import ProductosView  # noqa: E402
 from flet_app.reportes_view import ReportesView  # noqa: E402
 from flet_app.config_view import ConfigView  # noqa: E402
 from flet_app.fiados_view import FiadosView  # noqa: E402
+from flet_app.compras_view import ComprasView  # noqa: E402
 from flet_app.theme import THEMES, get_theme  # noqa: E402
 
 # Paleta activa. Arranca con el tema de config.json (por defecto lila) y
@@ -2026,9 +2027,11 @@ def main(page: ft.Page, restore=None):
     nav_rep_btn = ft.Container(border_radius=10, ink=True)
     nav_cfg_btn = ft.Container(border_radius=10, ink=True)
     nav_fia_btn = ft.Container(border_radius=10, ink=True)
+    nav_com_btn = ft.Container(border_radius=10, ink=True)
     tabs = (
         (nav_pos_btn, "pos", "POS", ft.Icons.POINT_OF_SALE),
         (nav_prod_btn, "productos", "Productos", ft.Icons.INVENTORY_2),
+        (nav_com_btn, "compras", "Compras", ft.Icons.LOCAL_SHIPPING),
         (nav_fia_btn, "fiados", "Fiados", ft.Icons.MENU_BOOK),
         (nav_rep_btn, "reportes", "Reportes", ft.Icons.BAR_CHART),
         (nav_cfg_btn, "config", "Configuración", ft.Icons.SETTINGS_OUTLINED),
@@ -2130,6 +2133,7 @@ def main(page: ft.Page, restore=None):
         productos_view.set_read_only(read_only() or not core_session.es_admin())
         reportes_view.set_read_only(read_only())
         fiados_view.set_read_only(read_only())
+        compras_view.set_read_only(read_only())
 
     def on_licencia_change(resultado):
         """Se cargo una licencia en Configuracion. Si permite operar, la app
@@ -2155,6 +2159,8 @@ def main(page: ft.Page, restore=None):
     config_card = _card(config_view, expand=True)
     fiados_view = FiadosView(page, _colors(), backend)
     fiados_card = _card(fiados_view, expand=True)
+    compras_view = ComprasView(page, _colors(), backend)
+    compras_card = _card(compras_view, expand=True)
 
     def paint_session():
         """Fase W: pestañas y botones segun el rol de la sesion."""
@@ -2163,9 +2169,10 @@ def main(page: ft.Page, restore=None):
         user_lbl.value = f'{u["nombre"]} · {u["rol"]}' if u else "Sin sesión"
         nav_rep_btn.visible = admin  # Reportes trae ganancia y margen
         nav_cfg_btn.visible = admin
+        nav_com_btn.visible = admin  # Fase AD: compras y costos solo admin
         users_btn.visible = admin and not backend.is_remote  # los usuarios viven en la Caja 1
         productos_view.set_read_only(read_only() or not admin)  # cajero: ver productos y stock
-        if not admin and current_view["name"] in ("reportes", "config"):
+        if not admin and current_view["name"] in ("reportes", "config", "compras"):
             apply_view("pos")
 
     def after_login():
@@ -2189,8 +2196,8 @@ def main(page: ft.Page, restore=None):
         """Muestra la vista `name` en el area central (sin foco)."""
         if backend.is_remote and name == "productos":
             name = "pos"
-        if name in ("reportes", "config") and not core_session.es_admin():
-            name = "pos"  # Fase W: solo admin (ganancia, configuracion, licencia)
+        if name in ("reportes", "config", "compras") and not core_session.es_admin():
+            name = "pos"  # Fase W: solo admin (ganancia, configuracion, licencia); Fase AD: compras
         current_view["name"] = name
         paint_tabs(name)
         if name == "productos":
@@ -2208,6 +2215,10 @@ def main(page: ft.Page, restore=None):
             content_area.controls = [fiados_card]
             tickets_box.visible = False
             fiados_view.load_data()
+        elif name == "compras":
+            content_area.controls = [compras_card]
+            tickets_box.visible = False
+            compras_view.load_data()
         else:
             content_area.controls = [main_col, right_col]
             tickets_box.visible = True
@@ -2238,6 +2249,9 @@ def main(page: ft.Page, restore=None):
     async def show_fiados(e):
         await show_view("fiados")
 
+    async def show_compras(e):
+        await show_view("compras")
+
     user_lbl = ft.Text("", size=12.5, color=MUTED)
     users_btn = ft.TextButton("Usuarios", icon=ft.Icons.MANAGE_ACCOUNTS,
                               on_click=lambda e: usuarios_view.open_users_admin(page),
@@ -2247,6 +2261,7 @@ def main(page: ft.Page, restore=None):
     nav_rep_btn.on_click = show_reportes
     nav_cfg_btn.on_click = show_config
     nav_fia_btn.on_click = show_fiados
+    nav_com_btn.on_click = show_compras
     lic_badge.on_click = show_config
     paint_licencia_badge()
     paint_tabs("pos")
@@ -2282,6 +2297,7 @@ def main(page: ft.Page, restore=None):
                 ft.Container(width=24),
                 nav_pos_btn,
                 nav_prod_btn,
+                nav_com_btn,
                 nav_fia_btn,
                 nav_rep_btn,
                 nav_cfg_btn,

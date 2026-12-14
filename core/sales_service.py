@@ -6,6 +6,7 @@ from core.time_utils import now_local_str
 from core import config as core_config
 from core import session
 from core.venta_peso import line_total as _line_total, sql_line_total
+from core.compras_service import mover_stock
 
 PAY_METHODS = ("efectivo", "credito", "debito", "transferencia", "fiado", "mixto")
 
@@ -203,10 +204,7 @@ def cobrar_ticket(
             """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, sale_mode))
 
             if product_id != common_product_id:
-                cur.execute(
-                    "UPDATE products SET stock = stock - ? WHERE id=?",
-                    (qty, product_id),
-                )
+                mover_stock(cur, product_id, -qty, "venta", user_id, ref_tipo="venta", ref_id=sale_id)
 
         cur.execute("DELETE FROM open_tickets WHERE id=?", (ticket_id,))
         con.commit()
@@ -226,7 +224,7 @@ def annul_sale(sale_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
     la caja cliente lo manda explícito porque la sesión vive en su máquina.
     """
     exigir_escritura()
-    session.exigir_admin_de(user_id)
+    uid = session.exigir_admin_de(user_id)["id"]
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
@@ -265,11 +263,7 @@ def annul_sale(sale_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
 
         for product_id, qty in items:
             if product_id != common_product_id:
-                cur.execute("""
-                    UPDATE products
-                       SET stock = stock + ?
-                     WHERE id=?
-                """, (int(qty), product_id))
+                mover_stock(cur, product_id, int(qty), "anulacion_venta", uid, ref_tipo="venta", ref_id=sale_id)
 
         con.commit()
 
@@ -498,7 +492,8 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
             cur.execute("INSERT INTO devolucion_items (devolucion_id, sale_item_id, qty, monto, ganancia, vuelve_stock) "
                         "VALUES (?, ?, ?, ?, ?, ?)", (dev_id, sid, qty, monto, ganancia, vuelve))
             if vuelve:
-                cur.execute("UPDATE products SET stock = stock + ? WHERE id=?", (qty, product_id))
+                mover_stock(cur, product_id, qty, "devolucion", user_id, motivo=motivo, ref_tipo="devolucion",
+                            ref_id=dev_id)
         con.commit()
     return {"id": dev_id, "sale_id": int(sale_id), "monto_total": monto_total, "monto_deuda": monto_deuda,
             "reembolso": monto_total - monto_deuda, "medio": medio}
