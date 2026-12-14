@@ -10,6 +10,7 @@ Mismos nombres que core: ts.list_open_tickets -> backend.list_open_tickets,
 etc. Las diferencias estan en cobrar() y receipt(), que cubren las dos formas.
 """
 
+from core import caja_service as caja
 from core import compras_service as cs
 from core import db_manager
 from core import dte_service as dte
@@ -66,6 +67,11 @@ class LocalBackend:
         dev = ss.devolver_venta(sale_id, lineas, medio, motivo)
         dte.tras_devolucion(sale_id)
         return dev
+
+    # movimientos de caja (Fase AG)
+    list_movimientos_caja = staticmethod(caja.list_movimientos)
+    registrar_movimiento_caja = staticmethod(caja.registrar_movimiento)
+    anular_movimiento_caja = staticmethod(caja.anular_movimiento)
 
     # compras y kardex (Fase AD)
     list_proveedores = staticmethod(cs.list_proveedores)

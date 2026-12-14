@@ -710,6 +710,26 @@ def migrate_compras_ad():
         con.commit()
 
 
+def migrate_movimientos_caja_ag():
+    """Fase AG: entradas y salidas de efectivo del turno. Idempotente."""
+    with get_conn() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS movimientos_caja (
+              id INTEGER PRIMARY KEY,
+              turno_id INTEGER NOT NULL REFERENCES turnos(id),
+              user_id INTEGER NOT NULL REFERENCES users(id),
+              creado_en TEXT NOT NULL,
+              tipo TEXT NOT NULL CHECK (tipo IN ('entrada', 'salida')),
+              monto INTEGER NOT NULL CHECK (monto > 0),
+              motivo TEXT NOT NULL CHECK (length(trim(motivo)) > 0),
+              estado TEXT NOT NULL DEFAULT 'vigente' CHECK (estado IN ('vigente', 'anulado')),
+              anulado_por INTEGER REFERENCES users(id),
+              anulado_en TEXT
+            )""")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_movimientos_caja_turno ON movimientos_caja(turno_id)")
+        con.commit()
+
+
 def _backup_db_if_exists(db_path):
     """Crea un respaldo diario de la base existente antes de tocarla.
 
@@ -845,6 +865,7 @@ def bootstrap():
         if not _column_exists(con, "sales", "cliente_fiado_id"):
             con.execute("ALTER TABLE sales ADD COLUMN cliente_fiado_id INTEGER REFERENCES clientes_fiado(id);")
         con.commit()
+    migrate_movimientos_caja_ag()  # despues de turnos y users
 
     ensure_common_product_exists()
 

@@ -4,6 +4,7 @@ from typing import List, Dict, Optional, Any
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
+from core import caja_service
 
 # Parte en efectivo y en tarjeta de cada venta (Fase AC: la mixta aporta a las dos).
 SQL_EFECTIVO = ("CASE pay_method WHEN 'efectivo' THEN total "
@@ -80,6 +81,8 @@ def get_expected_cash(turno_id: int) -> int:
         cur.execute("SELECT SUM(monto) FROM abonos WHERE turno_id = ? AND medio = 'efectivo'", (turno_id,))
         ventas += cur.fetchone()[0] or 0
         ventas -= _reembolsos(turno_id, "efectivo")
+        # Fase AG: entradas y salidas de caja vigentes (no son ventas, pero mueven el efectivo).
+        ventas += caja_service.neto_turno(cur, turno_id)
 
         # Anulaciones en efectivo? El diseño dice "anulaciones en efectivo del turno".
         # En este sistema, status cambia a 'anulada' y queda annulled_at.
@@ -94,12 +97,15 @@ def get_expected_cash(turno_id: int) -> int:
 
 def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int) -> Dict[str, Any]:
     exigir_escritura()
-    esperado = get_expected_cash(turno_id)
-    diferencia = efectivo_contado - esperado
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     with get_conn() as con:
         cur = con.cursor()
+        # Fase AG: el esperado se calcula con la escritura tomada; ninguna venta ni
+        # movimiento de caja entra al turno entre el calculo y el cierre.
+        cur.execute("BEGIN IMMEDIATE")
+        esperado = get_expected_cash(turno_id)
+        diferencia = efectivo_contado - esperado
         cur.execute("""
             UPDATE turnos
             SET cerrado_en = ?,
@@ -118,6 +124,7 @@ def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int) -> Dict[s
         "efectivo_contado": efectivo_contado,
         "diferencia": diferencia,
         "tarjeta": get_card_total(turno_id),
+        "movimientos": caja_service.list_turno(turno_id),
     }
 
 def list_turns() -> List[Dict[str, Any]]:

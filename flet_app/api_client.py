@@ -247,6 +247,16 @@ class ApiClient:
         return self._request("POST", f"/api/fiados/clientes/{int(cliente_id)}/abonos",
                              json={"monto": int(monto), "medio": medio})["abono_id"]
 
+    # ---------- movimientos de caja (Fase AG: turno de quien opera en esta caja) ----------
+    def list_movimientos_caja(self):
+        return self._request("GET", "/api/caja/movimientos")
+
+    def registrar_movimiento_caja(self, tipo, monto, motivo):
+        return self._request("POST", "/api/caja/movimientos", json={"tipo": tipo, "monto": monto, "motivo": motivo})
+
+    def anular_movimiento_caja(self, mov_id):
+        return self._request("POST", f"/api/caja/movimientos/{int(mov_id)}/anular")
+
     # ---------- compras y kardex (Fase AD: viven en la Caja 1) ----------
     def list_proveedores(self):
         return self._request("GET", "/api/proveedores")

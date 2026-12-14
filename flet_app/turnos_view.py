@@ -1,7 +1,7 @@
 
 import flet as ft
 from core import turno_service, session
-from core.utils_format import fmt_money, parse_money
+from core.utils_format import fmt_fecha, fmt_money, parse_money
 
 
 def _monto(txt):
@@ -34,6 +34,88 @@ def open_turn_dialog(page, on_done):
     dlg.open = True
     page.update()
 
+def _linea_movimiento(m):
+    signo = '+' if m['tipo'] == 'entrada' else '-'
+    txt = f'{fmt_fecha(m["fecha"])} · {m["tipo"].capitalize()} {signo}{fmt_money(m["monto"])} · {m["motivo"]}'
+    if m.get('usuario'):
+        txt += f' · {m["usuario"]}'
+    if m['estado'] == 'anulado':
+        txt += f' · anulado por {m.get("anulado_por") or "?"} el {fmt_fecha(m["anulado_en"])}'
+    return txt
+
+
+def _resumen_movimientos(movs):
+    """Fase AG: movimientos de caja del turno en el resumen del cierre."""
+    if not movs:
+        return []
+    return [ft.Text('Movimientos de caja', weight=ft.FontWeight.BOLD),
+            *[ft.Text(_linea_movimiento(m), size=12,
+                      color=ft.Colors.GREY if m['estado'] == 'anulado' else None) for m in movs]]
+
+
+def movimientos_caja_dialog(page, backend, read_only=False):
+    """Fase AG: entrada o salida de efectivo en el turno propio y lista del turno.
+
+    Solo el admin ve el boton anular. No muestra el efectivo esperado (conteo ciego).
+    """
+    tipo = ft.RadioGroup(value='salida', content=ft.Row([ft.Radio(value='entrada', label='Entrada'),
+                                                         ft.Radio(value='salida', label='Salida')]))
+    monto = ft.TextField(label='Monto', width=200, keyboard_type=ft.KeyboardType.NUMBER, autofocus=True)
+    motivo = ft.TextField(label='Motivo (obligatorio)', width=320)
+    error = ft.Text('', color=ft.Colors.RED)
+    lista = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=180)
+    admin = session.es_admin()
+
+    def _err(exc):
+        return getattr(exc, 'mensaje', None) or str(exc)
+
+    def cargar():
+        try:
+            movs = backend.list_movimientos_caja()
+        except Exception as exc:
+            lista.controls = [ft.Text(f'No se pudieron cargar los movimientos: {_err(exc)}', color=ft.Colors.RED)]
+            return
+        lista.controls = [
+            ft.Row([ft.Text(_linea_movimiento(m), size=12, expand=True,
+                            color=ft.Colors.GREY if m['estado'] == 'anulado' else None),
+                    *([ft.TextButton('Anular', disabled=read_only, on_click=lambda e, mid=m['id']: anular(mid))]
+                      if admin and m['estado'] == 'vigente' else [])])
+            for m in reversed(movs)] or [ft.Text('Sin movimientos en este turno.', size=12)]
+
+    def anular(mov_id):
+        try:
+            backend.anular_movimiento_caja(mov_id)
+            error.value = ''
+        except Exception as exc:
+            error.value = _err(exc)
+        cargar()
+        page.update()
+
+    def guardar(e):
+        try:
+            backend.registrar_movimiento_caja(tipo.value, _monto(monto.value), motivo.value)
+        except Exception as exc:
+            error.value = _err(exc)
+            page.update()
+            return
+        error.value, monto.value, motivo.value = '', '', ''
+        cargar()
+        page.update()
+
+    cargar()
+    dlg = ft.AlertDialog(
+        modal=True,
+        title=ft.Text('Movimientos de caja'),
+        content=ft.Column([ft.Text('Solo efectivo, en tu turno abierto.', size=13), tipo, monto, motivo, error,
+                           ft.Divider(), ft.Text('Este turno', weight=ft.FontWeight.BOLD), lista], tight=True),
+        actions=[ft.TextButton('Cerrar', on_click=lambda e: (setattr(dlg, 'open', False), page.update())),
+                 ft.FilledButton('Registrar', on_click=guardar, disabled=read_only)],
+    )
+    page.overlay.append(dlg)
+    dlg.open = True
+    page.update()
+
+
 def close_turn_dialog(page, on_done):
     """Cierre de turno con conteo ciego (no ve el esperado hasta despues)."""
     uid = session.user_id()
@@ -64,8 +146,9 @@ def close_turn_dialog(page, on_done):
                     ft.Text(f'Efectivo contado: {fmt_money(res["efectivo_contado"])}'),
                     ft.Text(f'Tarjeta (aparte, no va en caja): {fmt_money(res["tarjeta"])}'),
                     ft.Text(f'Diferencia: {fmt_money(res["diferencia"])}', weight=ft.FontWeight.BOLD, 
-                            color=ft.Colors.RED if res["diferencia"] != 0 else ft.Colors.GREEN)
-                ], tight=True),
+                            color=ft.Colors.RED if res["diferencia"] != 0 else ft.Colors.GREEN),
+                    *_resumen_movimientos(res.get("movimientos") or []),
+                ], tight=True, scroll=ft.ScrollMode.AUTO),
                 actions=[ft.FilledButton('Aceptar', on_click=lambda ev: (setattr(res_dlg, 'open', False), page.update(), on_done()))]
             )
             page.overlay.append(res_dlg)
