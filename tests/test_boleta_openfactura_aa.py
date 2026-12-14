@@ -314,8 +314,9 @@ def test_migracion_de_fase_s_conserva_datos_y_permite_nota(tmp_path, monkeypatch
         row = con.execute("SELECT sale_id, estado, referencia, total, idempotency_key FROM dte_documentos").fetchone()
         assert row[:4] == (7, "simulada", "SIM-7", 1190) and row[4].startswith("mipos-")
         con.execute("INSERT INTO dte_documentos (sale_id, tipo_dte) VALUES (7, 61)")  # ya cabe la nota
+        con.execute("INSERT INTO dte_documentos (sale_id, tipo_dte) VALUES (7, 61)")  # Fase AF: varias 61
         with pytest.raises(sqlite3.IntegrityError):
-            con.execute("INSERT INTO dte_documentos (sale_id, tipo_dte) VALUES (7, 61)")
+            con.execute("INSERT INTO dte_documentos (sale_id, tipo_dte) VALUES (7, 39)")  # una sola boleta
 
 
 def test_venta_existente_por_otro_metodo_no_cambia(http):

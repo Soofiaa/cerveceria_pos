@@ -107,15 +107,43 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
         """, (d1, d2))
         efectivo, tarjeta = cur.fetchone()
 
+        # Fase AF: las devoluciones restan en la fecha en que se hacen (no en la de la venta).
+        cur.execute("""
+            SELECT IFNULL(SUM(d.monto_total), 0),
+                   IFNULL((SELECT SUM(di.ganancia) FROM devolucion_items di JOIN devoluciones d2
+                           ON d2.id = di.devolucion_id WHERE date(d2.creado_en) BETWEEN ? AND ?), 0),
+                   IFNULL(SUM(CASE WHEN d.medio = 'efectivo' THEN d.monto_total - d.monto_deuda END), 0),
+                   IFNULL(SUM(CASE WHEN d.medio = 'tarjeta' THEN d.monto_total - d.monto_deuda END), 0)
+            FROM devoluciones d WHERE date(d.creado_en) BETWEEN ? AND ?
+        """, (d1, d2, d1, d2))
+        dev_total, dev_profit, dev_efectivo, dev_tarjeta = cur.fetchone()
+        total_revenue -= int(dev_total)
+        total_profit -= int(dev_profit)
+
         return {
             "total": total_revenue,
             "tickets": tickets,
             "avg_ticket": avg_ticket,
             "profit": total_profit,
             "avg_margin": avg_margin,
-            "efectivo": int(efectivo),
-            "tarjeta": int(tarjeta),
+            "efectivo": int(efectivo) - int(dev_efectivo),
+            "tarjeta": int(tarjeta) - int(dev_tarjeta),
+            "devoluciones": int(dev_total),
         }
+
+
+def list_devoluciones(date_from, date_to) -> List[Dict[str, Any]]:
+    """Fase AF: devoluciones hechas en el rango, mas nuevas primero (para el CSV)."""
+    d1, d2 = _to_date_str(date_from), _to_date_str(date_to)
+    with get_conn() as con:
+        rows = con.execute("""
+            SELECT d.id, d.sale_id, d.creado_en, d.monto_total, d.monto_deuda, d.medio, u.nombre
+            FROM devoluciones d LEFT JOIN users u ON u.id = d.user_id
+            WHERE date(d.creado_en) BETWEEN ? AND ?
+            ORDER BY datetime(d.creado_en) DESC, d.id DESC
+        """, (d1, d2)).fetchall()
+    return [{"id": r[0], "sale_id": r[1], "created_at": r[2], "monto_total": int(r[3]), "monto_deuda": int(r[4]),
+             "medio": r[5], "user_nombre": r[6]} for r in rows]
 
 
 def top_products(date_from, date_to, limit:int=10) -> List[Dict[str, Any]]:

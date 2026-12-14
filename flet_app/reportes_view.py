@@ -25,7 +25,7 @@ from flet_app.api_client import ApiError, SinConexion
 from flet_app.backend import LocalBackend
 from flet_app.lista_compras_pdf import build_lista_compras_pdf
 from core.utils_format import fmt_fecha, fmt_fecha_hora, fmt_money as _fmt_money
-from core.venta_peso import fmt_qty
+from core.venta_peso import fmt_qty, parse_peso
 
 
 def _iso(d):
@@ -177,12 +177,13 @@ class ReportesView(ft.Column):
 
     # ---------- Solo lectura (Fase U) ----------
     def set_read_only(self, value):
-        """Deshabilita Anular. Ver, filtrar y exportar siguen disponibles."""
+        """Deshabilita Anular y Devolver. Ver, filtrar y exportar siguen disponibles."""
         self.read_only = bool(value)
         for row in self.sales_table.rows or []:
-            btn = row.cells[3].content
-            if isinstance(btn, ft.FilledButton):
-                btn.disabled = self.read_only
+            acciones = row.cells[3].content
+            if isinstance(acciones, ft.Row):
+                for btn in acciones.controls:
+                    btn.disabled = self.read_only
 
     # ---------- Colores (se repintan al cambiar de tema) ----------
     def apply_colors(self, colors):
@@ -358,16 +359,21 @@ class ReportesView(ft.Column):
     def _save_csv_to(self, path, d1, d2):
         try:
             sales = self.backend.report_sales(d1, d2)
+            devs = self.backend.report_devoluciones(d1, d2)
         except (SinConexion, ApiError):
             self._show_message("Sin conexión con la Caja 1: no se puede exportar el reporte.")
             return
 
+        # Fase AF: la devolucion va en su propia fecha con total negativo; sumar la columna da el neto.
+        filas = [(v["created_at"], "Venta", v["id"], v["total"]) for v in sales]
+        filas += [(d["created_at"], "Devolución", d["sale_id"], -d["monto_total"]) for d in devs]
+        filas.sort(key=lambda r: r[0], reverse=True)
         try:
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = csv.writer(f)
-                w.writerow(["Fecha/hora", "N° venta", "Total"])
-                for v in sales:
-                    w.writerow([fmt_fecha_hora(v["created_at"]), v["id"], v["total"]])
+                w.writerow(["Fecha/hora", "Tipo", "N° venta", "Total"])
+                for fecha, tipo, sale_id, total in filas:
+                    w.writerow([fmt_fecha_hora(fecha), tipo, sale_id, total])
         except Exception as exc:
             self._show_message(f"No se pudo guardar el reporte: {exc}")
             return
@@ -409,9 +415,13 @@ class ReportesView(ft.Column):
         if is_annulled:
             cells.append(ft.DataCell(ft.Text("Anulada", color=self.colors["danger"], weight=ft.FontWeight.BOLD)))
         else:
-            cells.append(ft.DataCell(ft.FilledButton("Anular", style=ft.ButtonStyle(bgcolor=self.colors["danger"], color=ft.Colors.WHITE),
-                                                   disabled=self.read_only,
-                                                   on_click=lambda e, id=v["id"], tot=v["total"]: self._confirm_annul(id, tot))))
+            cells.append(ft.DataCell(ft.Row([
+                ft.FilledButton("Anular", style=ft.ButtonStyle(bgcolor=self.colors["danger"], color=ft.Colors.WHITE),
+                                disabled=self.read_only,
+                                on_click=lambda e, id=v["id"], tot=v["total"]: self._confirm_annul(id, tot)),
+                ft.OutlinedButton("Devolver", disabled=self.read_only,
+                                  on_click=lambda e, id=v["id"]: self._open_devolucion(id)),
+            ], spacing=6, tight=True)))
         cells.append(ft.DataCell(ft.Text(self._dte_label(v.get("dte_estado")))))
         cells.append(ft.DataCell(ft.Text(v.get("user_nombre") or "—")))  # ventas antiguas: sin usuario
         return ft.DataRow(cells=cells)
@@ -473,6 +483,102 @@ class ReportesView(ft.Column):
             self._show_message(str(exc))
             return
         self.load_data()
+
+    # ---------- Devolucion parcial (Fase AF) ----------
+    def _open_devolucion(self, sale_id):
+        if licencia.solo_lectura():
+            self._show_message(licencia.get_aviso() or licencia.MENSAJE_SOLO_LECTURA)
+            return
+        try:
+            det = self.backend.detalle_devolucion(sale_id)
+        except (SinConexion, ApiError, ValueError) as exc:
+            msg = str(exc) if not isinstance(exc, SinConexion) else "Sin conexión con la Caja 1."
+            self._show_message(msg)
+            return
+        lineas = [ln for ln in det["lineas"] if ln["devolvible"] > 0]
+        if not lineas:
+            self._show_message(f"La venta #{sale_id} ya no tiene nada por devolver.")
+            return
+        campos = []  # (linea, campo cantidad, casilla vuelve al stock)
+        filas = []
+        for ln in lineas:
+            modo = ln.get("sale_mode") or "unidad"
+            qty = ft.TextField(label="Peso (0,350 o 350 g)" if modo == "peso" else "Cantidad", width=170,
+                               keyboard_type=ft.KeyboardType.NUMBER, color=self.colors["text"])
+            stock = ft.Checkbox(label="Vuelve al stock", value=True)
+            campos.append((ln, qty, stock))
+            filas.append(ft.Column([
+                ft.Text(f'{ln["product_name"]} · quedan {fmt_qty(ln["devolvible"], modo)}', color=self.colors["text"]),
+                ft.Row([qty, stock], spacing=10),
+            ], spacing=4))
+        medio = ft.RadioGroup(value="efectivo", content=ft.Row([
+            ft.Radio(value="efectivo", label="Efectivo"), ft.Radio(value="tarjeta", label="Tarjeta")]))
+        motivo = ft.TextField(label="Motivo (opcional)", color=self.colors["text"])
+        error = ft.Text("", color=self.colors["danger"])
+        nota = ("Venta fiada: lo devuelto rebaja primero la deuda del cliente."
+                if det["venta"]["pay_method"] == "fiado" else "")
+        dlg = ft.AlertDialog(
+            title=ft.Text(f"Devolver de la venta #{sale_id}", color=self.colors["text"]),
+            content=ft.Column([*filas, ft.Text("Reembolso en:", color=self.colors["text"]), medio, motivo,
+                               *([ft.Text(nota, color=self.colors["secondary"])] if nota else []), error],
+                              tight=True, scroll=ft.ScrollMode.AUTO, spacing=8),
+            bgcolor=self.colors["surface"],
+        )
+
+        def close(e=None):
+            dlg.open = False
+            self._page.update()
+
+        def confirm(e):
+            pedido = []
+            try:
+                for ln, qty, stock in campos:
+                    if not (qty.value or "").strip():
+                        continue
+                    if (ln.get("sale_mode") or "unidad") == "peso":
+                        n = parse_peso(qty.value)
+                    elif qty.value.strip().isdigit():
+                        n = int(qty.value.strip())
+                    else:
+                        raise ValueError(f'La cantidad de «{ln["product_name"]}» debe ser un número entero.')
+                    if n:
+                        pedido.append({"sale_item_id": ln["id"], "qty": n, "vuelve_stock": bool(stock.value)})
+                if not pedido:
+                    raise ValueError("Escribe la cantidad a devolver de al menos un producto.")
+                dev = self.backend.devolver_venta(sale_id, pedido, medio.value, motivo.value)
+            except SinConexion:
+                error.value = "Sin conexión con la Caja 1: no se registró la devolución."
+                self._page.update()
+                return
+            except (ValueError, ApiError, licencia.SoloLecturaError, PermissionError) as exc:
+                error.value = getattr(exc, "mensaje", None) or str(exc)
+                self._page.update()
+                return
+            close()
+            texto = f"Devolución registrada por {_fmt_money(dev['monto_total'])}."
+            if dev.get("monto_deuda"):
+                texto += f" Rebaja la deuda en {_fmt_money(dev['monto_deuda'])}."
+            if dev.get("reembolso"):
+                texto += f" Entregar {_fmt_money(dev['reembolso'])} en {dev['medio']}."
+            self.load_data()
+            self._show_message(texto)
+
+        dlg.actions = [
+            ft.TextButton("Cancelar", on_click=close, style=ft.ButtonStyle(color=self.colors["secondary"])),
+            ft.FilledButton("Devolver", on_click=confirm,
+                            style=ft.ButtonStyle(bgcolor=self.colors["primary"], color=self.colors["primary_text"])),
+        ]
+
+        async def on_dismiss(e):
+            if dlg in self._page.overlay:
+                self._page.overlay.remove(dlg)
+            self._page.update()
+
+        dlg.on_dismiss = on_dismiss
+        self._page.overlay.append(dlg)
+        dlg.open = True
+        self._page.update()
+
     def _save_pdf_to(self, path):
         try:
             items = self.backend.shopping_list()

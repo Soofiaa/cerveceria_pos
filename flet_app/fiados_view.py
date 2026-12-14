@@ -87,6 +87,10 @@ class FiadosView(ft.Column):
         abonos = [ft.Text(f'{fmt_fecha(a["fecha"])} · {fmt_money(a["monto"])} · {a["medio"]}'
                           + (f' · {a["usuario"]}' if a.get("usuario") else ""), color=self.c["text"])
                   for a in h["abonos"]]
+        devoluciones = [ft.Text(f'Venta {d["sale_id"]} · {fmt_fecha(d["fecha"])} · {fmt_money(d["monto"])}'
+                                + (f' · rebaja deuda {fmt_money(d["monto_deuda"])}' if d["monto_deuda"] else ""),
+                                color=self.c["text"])
+                        for d in h.get("devoluciones", [])]
         self.detalle.controls = [
             ft.Text(c["nombre"], size=18, weight=ft.FontWeight.BOLD, color=self.c["text"]),
             ft.Text(f'Saldo: {fmt_money(c["saldo"])}', size=16, color=self.c["danger"], weight=ft.FontWeight.BOLD),
@@ -95,6 +99,8 @@ class FiadosView(ft.Column):
             *(compras or [ft.Text("Sin compras.", color=self.c["secondary"])]),
             ft.Text("Abonos", weight=ft.FontWeight.BOLD, color=self.c["text"]),
             *(abonos or [ft.Text("Sin abonos.", color=self.c["secondary"])]),
+            *([ft.Text("Devoluciones", weight=ft.FontWeight.BOLD, color=self.c["text"]), *devoluciones]
+              if devoluciones else []),
         ]
         self._update()
 

@@ -17,6 +17,14 @@ def get_card_total(turno_id: int) -> int:
     with get_conn() as con:
         row = con.execute(f"SELECT SUM({SQL_TARJETA}) FROM sales WHERE turno_id = ? AND status <> 'anulada'",
                           (turno_id,)).fetchone()
+    return int(row[0] or 0) - _reembolsos(turno_id, "tarjeta")
+
+
+def _reembolsos(turno_id: int, medio: str) -> int:
+    """Fase AF: lo devuelto al cliente en el turno por ese medio (lo que rebajo deuda no sale de caja)."""
+    with get_conn() as con:
+        row = con.execute("SELECT SUM(monto_total - monto_deuda) FROM devoluciones WHERE turno_id = ? AND medio = ?",
+                          (turno_id, medio)).fetchone()
     return int(row[0] or 0)
 
 
@@ -71,6 +79,7 @@ def get_expected_cash(turno_id: int) -> int:
         # Fase Z: abonos de fiado recibidos en efectivo en este turno (la venta fiada no suma).
         cur.execute("SELECT SUM(monto) FROM abonos WHERE turno_id = ? AND medio = 'efectivo'", (turno_id,))
         ventas += cur.fetchone()[0] or 0
+        ventas -= _reembolsos(turno_id, "efectivo")
 
         # Anulaciones en efectivo? El diseño dice "anulaciones en efectivo del turno".
         # En este sistema, status cambia a 'anulada' y queda annulled_at.

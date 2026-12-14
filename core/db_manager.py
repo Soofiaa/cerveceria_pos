@@ -132,6 +132,34 @@ CREATE TABLE IF NOT EXISTS dte_documentos (
   UNIQUE (sale_id, tipo_dte)
 );
 
+-- Fase AF: devoluciones parciales de venta.
+CREATE TABLE IF NOT EXISTS devoluciones (
+  id INTEGER PRIMARY KEY,
+  sale_id INTEGER NOT NULL REFERENCES sales(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  turno_id INTEGER NOT NULL REFERENCES turnos(id),
+  creado_en TEXT NOT NULL,
+  medio TEXT NOT NULL CHECK (medio IN ('efectivo', 'tarjeta')),
+  monto_total INTEGER NOT NULL,
+  monto_deuda INTEGER NOT NULL DEFAULT 0,
+  motivo TEXT,
+  dte_nota_61_id INTEGER REFERENCES dte_documentos(id)
+);
+
+CREATE TABLE IF NOT EXISTS devolucion_items (
+  id INTEGER PRIMARY KEY,
+  devolucion_id INTEGER NOT NULL REFERENCES devoluciones(id) ON DELETE CASCADE,
+  sale_item_id INTEGER NOT NULL REFERENCES sale_items(id),
+  qty INTEGER NOT NULL,
+  monto INTEGER NOT NULL,
+  ganancia INTEGER NOT NULL,
+  vuelve_stock INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_devoluciones_sale ON devoluciones(sale_id);
+CREATE INDEX IF NOT EXISTS idx_devoluciones_turno ON devoluciones(turno_id);
+CREATE INDEX IF NOT EXISTS idx_devolucion_items_devolucion ON devolucion_items(devolucion_id);
+CREATE INDEX IF NOT EXISTS idx_devolucion_items_sale_item ON devolucion_items(sale_item_id);
+
 -- Nota: el esquema histórico tenía 'datetime'. Lo conservamos para compatibilidad,
 -- y añadimos 'created_at' vía migración.
 CREATE TABLE IF NOT EXISTS sales (
@@ -518,6 +546,102 @@ def migrate_dte_documentos_aa():
         con.commit()
 
 
+def migrate_dte_documentos_af_una_nota_por_venta():
+    """Fase AF: permitir varias notas de credito 61 por venta, seguir con una sola
+    boleta 39 por venta y conservar los documentos existentes.
+
+    La reconstruccion de Fase AA puso UNIQUE(sale_id, tipo_dte) como constraint de
+    tabla, que bloquea una segunda 61 de la misma venta. SQLite no permite quitar
+    esa constraint sin reconstruir la tabla, y tampoco permite UNIQUE parcial como
+    constraint de tabla: se reconstruye sin el UNIQUE de tabla y se crea un indice
+    unico parcial solo para tipo_dte=39. Idempotente: si ya esta asi, no hace nada.
+    """
+    with get_conn() as con:
+        # Ya tiene el indice parcial (esta version): nada que hacer.
+        tiene_indice_39 = any(
+            idx[1] == "idx_dte_documentos_venta_unica_39"
+            for idx in con.execute("PRAGMA index_list(dte_documentos)").fetchall()
+        )
+        if tiene_indice_39:
+            con.execute("UPDATE dte_documentos SET idempotency_key = 'mipos-' || lower(hex(randomblob(16))) "
+                        "WHERE idempotency_key IS NULL")
+            con.commit()
+            return
+
+        con.execute("PRAGMA foreign_keys=OFF;")
+        con.executescript("""
+        BEGIN IMMEDIATE;
+        CREATE TABLE dte_documentos_new (
+          id INTEGER PRIMARY KEY,
+          sale_id INTEGER NOT NULL,
+          tipo_dte INTEGER NOT NULL DEFAULT 39,
+          folio INTEGER,
+          estado TEXT NOT NULL DEFAULT 'pendiente',
+          proveedor TEXT,
+          referencia TEXT,
+          neto INTEGER,
+          iva INTEGER,
+          total INTEGER,
+          error TEXT,
+          created_at TEXT,
+          updated_at TEXT,
+          idempotency_key TEXT,
+          respuesta TEXT,
+          ref_doc_id INTEGER REFERENCES dte_documentos(id)
+        );
+        INSERT INTO dte_documentos_new
+          (id, sale_id, tipo_dte, folio, estado, proveedor, referencia, neto, iva, total, error,
+           created_at, updated_at, idempotency_key, respuesta, ref_doc_id)
+          SELECT id, sale_id, tipo_dte, folio, estado, proveedor, referencia, neto, iva, total, error,
+                 created_at, updated_at, idempotency_key, respuesta, ref_doc_id
+          FROM dte_documentos;
+        DROP TABLE dte_documentos;
+        ALTER TABLE dte_documentos_new RENAME TO dte_documentos;
+        COMMIT;
+        """)
+        con.execute("PRAGMA foreign_keys=ON;")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_dte_documentos_venta_unica_39 "
+                    "ON dte_documentos(sale_id) WHERE tipo_dte = 39")
+        con.execute("UPDATE dte_documentos SET idempotency_key = 'mipos-' || lower(hex(randomblob(16))) "
+                    "WHERE idempotency_key IS NULL")
+        con.commit()
+
+
+def migrate_devoluciones_af():
+    """Fase AF: crea las tablas de devoluciones parciales si no existen.
+    Datos existentes intactos; idempotente."""
+    with get_conn() as con:
+        if not _table_has_column(con, "devoluciones", "id"):
+            con.executescript("""
+            CREATE TABLE IF NOT EXISTS devoluciones (
+              id INTEGER PRIMARY KEY,
+              sale_id INTEGER NOT NULL REFERENCES sales(id),
+              user_id INTEGER NOT NULL REFERENCES users(id),
+              turno_id INTEGER NOT NULL REFERENCES turnos(id),
+              creado_en TEXT NOT NULL,
+              medio TEXT NOT NULL CHECK (medio IN ('efectivo', 'tarjeta')),
+              monto_total INTEGER NOT NULL,
+              monto_deuda INTEGER NOT NULL DEFAULT 0,
+              motivo TEXT,
+              dte_nota_61_id INTEGER REFERENCES dte_documentos(id)
+            );
+            CREATE TABLE IF NOT EXISTS devolucion_items (
+              id INTEGER PRIMARY KEY,
+              devolucion_id INTEGER NOT NULL REFERENCES devoluciones(id) ON DELETE CASCADE,
+              sale_item_id INTEGER NOT NULL REFERENCES sale_items(id),
+              qty INTEGER NOT NULL,
+              monto INTEGER NOT NULL,
+              ganancia INTEGER NOT NULL,
+              vuelve_stock INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX IF NOT EXISTS idx_devoluciones_sale ON devoluciones(sale_id);
+            CREATE INDEX IF NOT EXISTS idx_devoluciones_turno ON devoluciones(turno_id);
+            CREATE INDEX IF NOT EXISTS idx_devolucion_items_devolucion ON devolucion_items(devolucion_id);
+            CREATE INDEX IF NOT EXISTS idx_devolucion_items_sale_item ON devolucion_items(sale_item_id);
+            """)
+            con.commit()
+
+
 def _backup_db_if_exists(db_path):
     """Crea un respaldo diario de la base existente antes de tocarla.
 
@@ -595,6 +719,8 @@ def bootstrap():
     # Despues de la reconstruccion de products de la Fase AB.
     migrate_sale_mode_ae()
     migrate_dte_documentos_aa()
+    migrate_dte_documentos_af_una_nota_por_venta()
+    migrate_devoluciones_af()
     
     # Migración sales.user_id y tabla users
     with get_conn() as con:

@@ -393,6 +393,11 @@ def anular_documento(sale_id: int) -> Optional[Dict[str, Any]]:
             return None
         if doc["estado"] != "emitida":
             return None
+        # Fase AF: la tabla ya no impone una 61 por venta; la nota de anulacion sigue siendo una sola.
+        previa = cur.execute(f"SELECT {_COLS} FROM dte_documentos WHERE sale_id=? AND tipo_dte=61 AND ref_doc_id=?",
+                             (sale_id, doc["id"])).fetchone()
+        if previa:
+            return _doc_to_dict(previa)
         cur.execute("""
             INSERT OR IGNORE INTO dte_documentos
               (sale_id, tipo_dte, estado, neto, iva, total, created_at, updated_at, idempotency_key, ref_doc_id)

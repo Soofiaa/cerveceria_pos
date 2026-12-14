@@ -450,6 +450,32 @@ def create_app():
         dte.tras_anulacion(sale_id)
         return jsonify(sale), 200
 
+    # ---------- Devoluciones (Fase AF) ----------
+    @app.get("/api/sales/<int:sale_id>/devolucion")
+    def sale_devolucion(sale_id):
+        uid = _user_id()
+        session.exigir_sesion_de(uid if uid is not None else 0)
+        try:
+            return jsonify(ss.detalle_devolucion(sale_id))
+        except ValueError as exc:
+            return _err(str(exc), 404)
+
+    @app.post("/api/sales/<int:sale_id>/devoluciones")
+    def sale_devolver(sale_id):
+        uid = _user_id()
+        body = _json_body()
+        motivo = body.get("motivo")
+        if not isinstance(body.get("lineas"), list) or (motivo is not None and not isinstance(motivo, str)):
+            return _err("lineas debe ser una lista y motivo texto.", 400)
+        try:
+            dev = ss.devolver_venta(sale_id, body["lineas"], body.get("medio"), motivo,
+                                    user_id=uid if uid is not None else 0,
+                                    caja=request.headers.get("X-Caja-Nombre", "Caja 1"))
+        except ValueError as exc:
+            msg = str(exc)
+            return _err(msg, 404 if "no existe" in msg else 409)
+        return jsonify(dev), 201
+
     # ---------- Fiados (Fase Z) ----------
     def _exigir_usuario():
         uid = _user_id()
@@ -550,6 +576,13 @@ def create_app():
         if err:
             return _err(err, 400)
         return jsonify(rs.list_sales(d1, d2))
+
+    @app.get("/api/reports/devoluciones")
+    def reports_devoluciones():
+        d1, d2, err = _validate_range_args()
+        if err:
+            return _err(err, 400)
+        return jsonify(rs.list_devoluciones(d1, d2))
 
     @app.get("/api/reports/top-products")
     def reports_top_products():

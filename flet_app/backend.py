@@ -56,6 +56,13 @@ class LocalBackend:
     report_summary = staticmethod(rs.summary)
     report_sales = staticmethod(rs.list_sales)
     report_top_products = staticmethod(rs.top_products)
+    report_devoluciones = staticmethod(rs.list_devoluciones)
+
+    # devoluciones (Fase AF)
+    detalle_devolucion = staticmethod(ss.detalle_devolucion)
+
+    def devolver_venta(self, sale_id, lineas, medio, motivo=None):
+        return ss.devolver_venta(sale_id, lineas, medio, motivo)
 
     # usuarios (Fase W)
     def list_users(self):
