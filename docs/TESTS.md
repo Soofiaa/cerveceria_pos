@@ -5,7 +5,7 @@
 
 Generado el 2026-12-14.
 
-**Total de tests: 821** en 48 archivos.
+**Total de tests: 846** en 49 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -200,6 +200,34 @@ Generado el 2026-12-14.
 - test_cobrar_un_ticket_vacio_sigue_siendo_valueerror_y_no_deja_la_base_bloqueada
 - test_el_stock_negativo_sigue_avisando_y_vendiendo
 - test_si_el_cobro_falla_a_mitad_no_queda_venta_a_medias
+
+## tests/test_compras_ad.py (25)
+
+- test_compra_por_unidad_suma_stock_y_kardex
+- test_compra_por_peso_en_gramos_con_costo_por_kilo
+- test_promedio_ponderado_con_stock_previo
+- test_promedio_ponderado_por_peso_pondera_gramos
+- test_promedio_sin_stock_previo_toma_costo_nuevo[0]
+- test_promedio_sin_stock_previo_toma_costo_nuevo[-3]
+- test_aviso_costo_mayor_o_igual_al_precio
+- test_compra_rechaza_lineas_invalidas
+- test_cajero_rechazado
+- test_solo_lectura_bloquea_todo
+- test_kardex_de_venta_anulacion_y_devolucion
+- test_ajuste_y_merma_con_motivo
+- test_merma_que_dejaria_negativo_se_rechaza
+- test_edicion_manual_y_adjust_stock_dejan_ajuste
+- test_kardex_de_importacion_csv
+- test_anular_compra_con_stock_suficiente
+- test_anular_compra_sin_stock_suficiente_pide_ajuste
+- test_costo_sin_compra_nunca_negativo
+- test_cajero_no_anula
+- test_migracion_con_datos_existentes_y_saldo_inicial_idempotente
+- test_eliminar_producto_con_compras_se_rechaza
+- test_api_paridad_con_local
+- test_api_errores_y_permisos
+- test_ui_nueva_compra_detalle_y_anular
+- test_ui_kardex_muestra_fecha_y_registra_merma
 
 ## tests/test_concurrencia_5_1c.py (14)
 
@@ -541,7 +569,7 @@ Generado el 2026-12-14.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "4LUIZQ4Q629TX-ptOP5mwLvwRpBmSJaJQovQnPxZYrELg6dbgtex1-dPKIdq7UUtG_tMgrgwMDjrC82B26wLCw"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "YBBvJIS-DsQVCNDNANl90uigJB2ye1I8mRqzGzulEkmW7o2H69RG85XjF4HYgCWf2iTTfM-FSQA8jWsC7hJQBw"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 

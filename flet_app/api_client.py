@@ -247,6 +247,35 @@ class ApiClient:
         return self._request("POST", f"/api/fiados/clientes/{int(cliente_id)}/abonos",
                              json={"monto": int(monto), "medio": medio})["abono_id"]
 
+    # ---------- compras y kardex (Fase AD: viven en la Caja 1) ----------
+    def list_proveedores(self):
+        return self._request("GET", "/api/proveedores")
+
+    def create_proveedor(self, nombre, rut=None, telefono=None):
+        return self._request("POST", "/api/proveedores", json={"nombre": nombre, "rut": rut, "telefono": telefono})["id"]
+
+    def list_compras(self):
+        return self._request("GET", "/api/compras")
+
+    def registrar_compra(self, lineas, proveedor_id=None, documento=None):
+        return self._request("POST", "/api/compras",
+                             json={"lineas": lineas, "proveedor_id": proveedor_id, "documento": documento})
+
+    def detalle_compra(self, compra_id):
+        return self._request("GET", f"/api/compras/{int(compra_id)}")
+
+    def anular_compra(self, compra_id):
+        return self._request("POST", f"/api/compras/{int(compra_id)}/anular")
+
+    def kardex(self, product_id):
+        return self._request("GET", f"/api/products/{int(product_id)}/kardex")
+
+    def ajustar_stock(self, product_id, delta, motivo):
+        return self._request("POST", f"/api/products/{int(product_id)}/ajuste", json={"delta": delta, "motivo": motivo})
+
+    def registrar_merma(self, product_id, qty, motivo):
+        return self._request("POST", f"/api/products/{int(product_id)}/merma", json={"qty": qty, "motivo": motivo})
+
     # ---------- reportes ----------
     def report_summary(self, date_from, date_to):
         return self._request("GET", "/api/reports/summary", params={"from": date_from, "to": date_to})

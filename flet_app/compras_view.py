@@ -1,0 +1,335 @@
+"""Mi POS - Pestaña Compras (Fase AD). Solo admin.
+
+Lista de compras, nueva compra buscando o escaneando productos, detalle con
+anulacion, y el kardex de un producto (con ajuste y merma). Los datos vienen
+del backend: base local en la Caja 1, API en una caja cliente.
+"""
+
+import flet as ft
+
+from core import licencia as core_licencia
+from core.compras_service import TIPOS, aviso_costo
+from core.utils_format import fmt_fecha, fmt_money, parse_money
+from core.venta_peso import PESO, fmt_precio, fmt_qty, line_total, parse_peso
+from flet_app.api_client import ApiError, SinConexion
+
+_ERRORES = (ValueError, ApiError, SinConexion, core_licencia.SoloLecturaError, PermissionError)
+
+
+def _msg(exc):
+    if isinstance(exc, SinConexion):
+        return "Sin conexión con la Caja 1: no se guardó nada."
+    return getattr(exc, "mensaje", None) or str(exc)
+
+
+def _leer_cantidad(txt, sale_mode):
+    """Cantidad escrita -> unidades o gramos enteros (None si no sirve)."""
+    if sale_mode == PESO:
+        return parse_peso(txt)
+    raw = str(txt or "").strip()
+    return int(raw) if raw.isdigit() else None
+
+
+class ComprasView(ft.Column):
+    def __init__(self, page, colors, backend):
+        super().__init__(expand=True, spacing=12)
+        self._page, self.c, self.backend = page, colors, backend
+        self.read_only = False
+        self.lineas = []  # [(producto, campo_qty, campo_costo)] de la compra nueva
+
+        self.msg = ft.Text("", color=colors["danger"])
+        self.lista = ft.ListView(expand=True, spacing=4)
+        self.detalle = ft.Column(expand=True, spacing=8, scroll=ft.ScrollMode.AUTO)
+        self.btn_nueva = ft.FilledButton("Nueva compra", icon=ft.Icons.ADD_SHOPPING_CART,
+                                         on_click=lambda e: self.show_nueva())
+        self.buscar_kardex = ft.TextField(label="Kardex: código o nombre", dense=True, width=260,
+                                          prefix_icon=ft.Icons.SEARCH, on_submit=lambda e: self.show_kardex_buscar())
+        self.controls = [
+            ft.Row([ft.Text("Compras", size=22, weight=ft.FontWeight.BOLD, color=colors["text"]),
+                    ft.Row([self.buscar_kardex, self.btn_nueva], spacing=8)],
+                   alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+            self.msg,
+            ft.Row([ft.Container(self.lista, width=360), ft.VerticalDivider(width=1), self.detalle],
+                   expand=True, vertical_alignment=ft.CrossAxisAlignment.START),
+        ]
+
+    def set_read_only(self, value):
+        self.read_only = bool(value)
+        self.btn_nueva.disabled = self.read_only
+
+    def _update(self):
+        try:
+            self._page.update()
+        except Exception:
+            pass  # vista aun no montada
+
+    def _t(self, txt, **kw):
+        kw.setdefault("color", self.c["text"])
+        return ft.Text(txt, **kw)
+
+    # ---------- lista ----------
+    def load_data(self, e=None):
+        self.msg.value = ""
+        try:
+            compras = self.backend.list_compras()
+        except _ERRORES as exc:
+            self.msg.value = f"No se pudieron cargar las compras: {_msg(exc)}"
+            compras = []
+        self.lista.controls = [self._fila(c) for c in compras] or [
+            self._t("Aún no hay compras.", color=self.c["secondary"])]
+        self._update()
+
+    def _fila(self, c):
+        anulada = c["estado"] == "anulada"
+        return ft.ListTile(
+            title=self._t(f'#{c["id"]} · {fmt_fecha(c["fecha"])} · {c.get("proveedor") or "Sin proveedor"}',
+                          weight=ft.FontWeight.W_600),
+            subtitle=self._t((c.get("documento") or "") + (" · anulada" if anulada else ""),
+                             color=self.c["secondary"]),
+            trailing=self._t(fmt_money(c["total"]), weight=ft.FontWeight.BOLD,
+                             color=self.c["secondary"] if anulada else self.c["text"]),
+            data=c["id"],
+            on_click=lambda e, cid=c["id"]: self.show_detalle(cid),
+        )
+
+    # ---------- detalle ----------
+    def show_detalle(self, compra_id):
+        try:
+            d = self.backend.detalle_compra(compra_id)
+        except _ERRORES as exc:
+            self.detalle.controls = [self._t(_msg(exc), color=self.c["danger"])]
+            self._update()
+            return
+        anulada = d["estado"] == "anulada"
+        items = [self._t(f'{i["product_name"]}: {fmt_qty(i["qty"], i["sale_mode"])} × '
+                         f'{fmt_precio(i["costo_unitario"], i["sale_mode"])} = {fmt_money(i["line_total"])}')
+                 for i in d["items"]]
+        self.detalle.controls = [
+            self._t(f'Compra #{d["id"]}', size=18, weight=ft.FontWeight.BOLD),
+            self._t(f'{fmt_fecha(d["fecha"])} · {d.get("proveedor") or "Sin proveedor"}'
+                    + (f' · Doc. {d["documento"]}' if d.get("documento") else "")
+                    + (f' · {d["usuario"]}' if d.get("usuario") else ""), color=self.c["secondary"]),
+            *items,
+            self._t(f'Total: {fmt_money(d["total"])}', size=16, weight=ft.FontWeight.BOLD),
+            *([self._t(f'Anulada el {fmt_fecha(d["anulada_en"])}', color=self.c["danger"])] if anulada else [
+                ft.OutlinedButton("Anular compra", icon=ft.Icons.UNDO, disabled=self.read_only,
+                                  on_click=lambda e: self._confirmar_anular(d["id"]))]),
+        ]
+        self._update()
+
+    def _confirmar_anular(self, compra_id):
+        def anular(e):
+            dlg.open = False
+            try:
+                self.backend.anular_compra(compra_id)
+            except _ERRORES as exc:
+                self.msg.value = _msg(exc)
+                self._update()
+                return
+            self.load_data()
+            self.show_detalle(compra_id)
+
+        dlg = ft.AlertDialog(
+            modal=True, title=self._t(f"¿Anular la compra #{compra_id}?"),
+            content=self._t("Se descuenta del stock lo que ingresó y se recalcula el costo promedio."),
+            actions=[ft.TextButton("Cancelar", on_click=lambda e: (setattr(dlg, "open", False), self._update())),
+                     ft.FilledButton("Anular", on_click=anular)],
+        )
+        self._page.overlay.append(dlg)
+        dlg.open = True
+        self._update()
+
+    # ---------- compra nueva ----------
+    def show_nueva(self):
+        self.lineas = []
+        self.msg.value = ""
+        try:
+            proveedores = self.backend.list_proveedores()
+        except _ERRORES as exc:
+            self.msg.value = _msg(exc)
+            proveedores = []
+        self.in_prov = ft.Dropdown(label="Proveedor (opcional)", width=260, value="", options=[
+            ft.DropdownOption(key="", text="Sin proveedor"),
+            *[ft.DropdownOption(key=str(p["id"]), text=p["nombre"]) for p in proveedores]])
+        self.in_nuevo_prov = ft.TextField(label="o proveedor nuevo", width=200, dense=True)
+        self.in_doc = ft.TextField(label="Documento (opcional)", width=200, dense=True)
+        self.in_buscar = ft.TextField(label="Agregar producto: escanea o escribe código o nombre", autofocus=True,
+                                      prefix_icon=ft.Icons.QR_CODE_SCANNER, on_submit=lambda e: self._agregar())
+        self.filas = ft.Column(spacing=6)
+        self.total_lbl = self._t("Total: $0", size=16, weight=ft.FontWeight.BOLD)
+        self.error = ft.Text("", color=self.c["danger"])
+        self.detalle.controls = [
+            self._t("Nueva compra", size=18, weight=ft.FontWeight.BOLD),
+            ft.Row([self.in_prov, self.in_nuevo_prov, self.in_doc], wrap=True),
+            self.in_buscar, self.filas, self.total_lbl, self.error,
+            ft.Row([ft.FilledButton("Guardar compra", icon=ft.Icons.SAVE, disabled=self.read_only,
+                                    on_click=lambda e: self.guardar()),
+                    ft.TextButton("Cancelar", on_click=lambda e: self._cancelar())]),
+        ]
+        self._update()
+
+    def _cancelar(self):
+        self.lineas = []
+        self.detalle.controls = []
+        self._update()
+
+    def _buscar_producto(self, q):
+        p = self.backend.find_product_by_exact_code_or_name(q)
+        if p:
+            return p
+        candidatos = [x for x in self.backend.list_products(q) if x["name"] != "Producto común"]
+        return candidatos[0] if len(candidatos) == 1 else None
+
+    def _agregar(self):
+        q = (self.in_buscar.value or "").strip()
+        if not q:
+            return
+        try:
+            p = self._buscar_producto(q)
+        except _ERRORES as exc:
+            self.error.value = _msg(exc)
+            self._update()
+            return
+        if p is None or p["name"] == "Producto común":
+            self.error.value = f"No encontré un único producto para «{q}». Escribe el código o el nombre exacto."
+        elif any(lp["id"] == p["id"] for lp, *_ in self.lineas):
+            self.error.value = f"«{p['name']}» ya está en la compra: cambia la cantidad de esa línea."
+        else:
+            self.error.value = ""
+            peso = p.get("sale_mode") == PESO
+            qty = ft.TextField(label="Peso (0,350 o 350 g)" if peso else "Cantidad", width=150, dense=True,
+                               on_change=lambda e: self._recalcular())
+            costo = ft.TextField(label="Costo por kilo" if peso else "Costo unitario", width=150, dense=True,
+                                 value=fmt_money(p.get("purchase_price") or 0), on_change=lambda e: self._recalcular())
+            aviso = ft.Text("", color=self.c["warning"], size=12)
+            self.lineas.append((p, qty, costo, aviso))
+            self.filas.controls.append(ft.Column([
+                self._t(f'{p["name"]} · venta {fmt_precio(p["sale_price"], p.get("sale_mode"))} · '
+                        f'stock {fmt_qty(p["stock"], p.get("sale_mode"))}'),
+                ft.Row([qty, costo], spacing=8), aviso], spacing=2))
+        self.in_buscar.value = ""
+        self._recalcular()
+
+    def _recalcular(self):
+        total = 0
+        for p, qty, costo, aviso in self.lineas:
+            modo = p.get("sale_mode")
+            try:
+                q = _leer_cantidad(qty.value, modo) or 0
+            except ValueError:
+                q = 0
+            c = parse_money(costo.value) or 0
+            total += line_total(q, c, modo)
+            aviso.value = aviso_costo(p["name"], c, p["sale_price"], modo) or ""
+        self.total_lbl.value = f"Total: {fmt_money(total)}"
+        self._update()
+
+    def guardar(self):
+        lineas = []
+        for p, qty, costo, _ in self.lineas:
+            try:
+                q = _leer_cantidad(qty.value, p.get("sale_mode"))
+            except ValueError as exc:
+                q, self.error.value = None, f'{p["name"]}: {exc}'
+            c = parse_money(costo.value)
+            if not q or c is None:
+                self.error.value = self.error.value or f'Revisa la cantidad y el costo de «{p["name"]}».'
+                self._update()
+                return
+            lineas.append({"product_id": p["id"], "qty": q, "costo_unitario": c})
+        try:
+            prov = int(self.in_prov.value) if self.in_prov.value else None
+            nuevo = (self.in_nuevo_prov.value or "").strip()
+            if nuevo:
+                prov = self.backend.create_proveedor(nuevo)
+            res = self.backend.registrar_compra(lineas, prov, self.in_doc.value or None)
+        except _ERRORES as exc:
+            self.error.value = _msg(exc)
+            self._update()
+            return
+        self.lineas = []
+        self.load_data()
+        self.show_detalle(res["id"])
+        if res.get("avisos"):
+            self.msg.value = "Compra guardada. Ojo: " + " ".join(res["avisos"])
+            self.msg.color = self.c["warning"]
+            self._update()
+
+    # ---------- kardex ----------
+    def show_kardex_buscar(self):
+        q = (self.buscar_kardex.value or "").strip()
+        try:
+            p = self._buscar_producto(q) if q else None
+        except _ERRORES as exc:
+            self.msg.value = _msg(exc)
+            self._update()
+            return
+        if p is None:
+            self.msg.value = f"No encontré un único producto para «{q}»."
+            self._update()
+            return
+        self.show_kardex(p["id"])
+
+    def show_kardex(self, product_id):
+        try:
+            k = self.backend.kardex(product_id)
+        except _ERRORES as exc:
+            self.detalle.controls = [self._t(_msg(exc), color=self.c["danger"])]
+            self._update()
+            return
+        p, modo = k["producto"], k["producto"]["sale_mode"]
+        filas = [ft.DataRow(cells=[
+            ft.DataCell(self._t(fmt_fecha(m["fecha"]))),
+            ft.DataCell(self._t(TIPOS.get(m["tipo"], m["tipo"]))),
+            ft.DataCell(self._t(("+" if m["qty"] > 0 else "") + fmt_qty(m["qty"], modo))),
+            ft.DataCell(self._t(fmt_qty(m["saldo"], modo))),
+            ft.DataCell(self._t(m.get("usuario") or "")),
+            ft.DataCell(self._t(m.get("motivo") or "")),
+        ]) for m in reversed(k["movimientos"])]
+        tabla = ft.DataTable(columns=[ft.DataColumn(self._t(t)) for t in
+                                      ("Fecha", "Tipo", "Cantidad", "Saldo", "Usuario", "Motivo")], rows=filas)
+        self.detalle.controls = [
+            self._t(f'Kardex · {p["name"]}', size=18, weight=ft.FontWeight.BOLD),
+            self._t(f'Stock actual: {fmt_qty(p["stock"], modo)}'),
+            ft.Row([ft.OutlinedButton("Ajuste", icon=ft.Icons.TUNE, disabled=self.read_only,
+                                      on_click=lambda e: self._dialogo_ajuste(p, merma=False)),
+                    ft.OutlinedButton("Merma", icon=ft.Icons.DELETE_SWEEP, disabled=self.read_only,
+                                      on_click=lambda e: self._dialogo_ajuste(p, merma=True))]),
+            tabla if filas else self._t("Sin movimientos.", color=self.c["secondary"]),
+        ]
+        self._update()
+
+    def _dialogo_ajuste(self, p, merma):
+        peso = p["sale_mode"] == PESO
+        qty = ft.TextField(label=("Peso" if peso else "Cantidad") + ("" if merma else " (negativa para restar)"),
+                           autofocus=True)
+        motivo = ft.TextField(label="Motivo (obligatorio)")
+        error = ft.Text("", color=self.c["danger"])
+
+        def guardar(e):
+            txt = (qty.value or "").strip()
+            signo = -1 if txt.startswith("-") else 1
+            try:
+                n = _leer_cantidad(txt.lstrip("-"), p["sale_mode"])
+                if not n:
+                    raise ValueError("Escribe la cantidad.")
+                if merma:
+                    self.backend.registrar_merma(p["id"], n, motivo.value)
+                else:
+                    self.backend.ajustar_stock(p["id"], signo * n, motivo.value)
+            except _ERRORES as exc:
+                error.value = _msg(exc)
+                self._update()
+                return
+            dlg.open = False
+            self.show_kardex(p["id"])
+
+        dlg = ft.AlertDialog(
+            modal=True, title=self._t(f'{"Merma" if merma else "Ajuste"} de {p["name"]}'),
+            content=ft.Column([qty, motivo, error], tight=True),
+            actions=[ft.TextButton("Cancelar", on_click=lambda e: (setattr(dlg, "open", False), self._update())),
+                     ft.FilledButton("Guardar", on_click=guardar)],
+        )
+        self._page.overlay.append(dlg)
+        dlg.open = True
+        self._update()

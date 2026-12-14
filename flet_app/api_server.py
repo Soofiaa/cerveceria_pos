@@ -20,6 +20,7 @@ from logging.handlers import RotatingFileHandler
 from flask import Flask, jsonify, request
 from werkzeug.serving import run_simple
 
+from core import compras_service as compras
 from core import config as core_config
 from core import db_manager
 from core import dte_service as dte
@@ -476,6 +477,84 @@ def create_app():
             return _err(msg, 404 if "no existe" in msg else 409)
         dte.tras_devolucion(sale_id)  # la nota parcial la emite la Caja 1
         return jsonify(dev), 201
+
+    # ---------- Compras y kardex (Fase AD): solo admin, lo valida el servicio ----------
+    def _uid():
+        uid = _user_id()
+        return uid if uid is not None else 0
+
+    def _err_valor(exc):
+        msg = str(exc)
+        return _err(msg, 404 if "no existe" in msg else 409)
+
+    @app.get("/api/proveedores")
+    def proveedores_list():
+        return jsonify(compras.list_proveedores(user_id=_uid()))
+
+    @app.post("/api/proveedores")
+    def proveedores_create():
+        body = _json_body()
+        if any(body.get(k) is not None and not isinstance(body.get(k), str) for k in ("nombre", "rut", "telefono")):
+            return _err("nombre, rut y telefono deben ser texto.", 400)
+        try:
+            pid = compras.create_proveedor(body.get("nombre"), body.get("rut"), body.get("telefono"), user_id=_uid())
+        except ValueError as exc:
+            return _err_valor(exc)
+        return jsonify({"id": pid}), 201
+
+    @app.get("/api/compras")
+    def compras_list():
+        return jsonify(compras.list_compras(user_id=_uid()))
+
+    @app.post("/api/compras")
+    def compras_create():
+        body = _json_body()
+        prov, doc = body.get("proveedor_id"), body.get("documento")
+        if not isinstance(body.get("lineas"), list) or (doc is not None and not isinstance(doc, str)):
+            return _err("lineas debe ser una lista y documento texto.", 400)
+        try:
+            if prov is not None:
+                prov = _int(prov, "proveedor_id", 1)
+            return jsonify(compras.registrar_compra(body["lineas"], prov, doc, user_id=_uid())), 201
+        except ValueError as exc:
+            return _err_valor(exc)
+
+    @app.get("/api/compras/<int:compra_id>")
+    def compras_detalle(compra_id):
+        try:
+            return jsonify(compras.detalle_compra(compra_id, user_id=_uid()))
+        except ValueError as exc:
+            return _err_valor(exc)
+
+    @app.post("/api/compras/<int:compra_id>/anular")
+    def compras_anular(compra_id):
+        try:
+            return jsonify(compras.anular_compra(compra_id, user_id=_uid()))
+        except ValueError as exc:
+            return _err_valor(exc)
+
+    @app.get("/api/products/<int:product_id>/kardex")
+    def product_kardex(product_id):
+        try:
+            return jsonify(compras.kardex(product_id, user_id=_uid()))
+        except ValueError as exc:
+            return _err_valor(exc)
+
+    @app.post("/api/products/<int:product_id>/ajuste")
+    def product_ajuste(product_id):
+        body = _json_body()
+        try:
+            return jsonify(compras.ajustar_stock(product_id, body.get("delta"), body.get("motivo"), user_id=_uid()))
+        except ValueError as exc:
+            return _err_valor(exc)
+
+    @app.post("/api/products/<int:product_id>/merma")
+    def product_merma(product_id):
+        body = _json_body()
+        try:
+            return jsonify(compras.registrar_merma(product_id, body.get("qty"), body.get("motivo"), user_id=_uid()))
+        except ValueError as exc:
+            return _err_valor(exc)
 
     # ---------- Fiados (Fase Z) ----------
     def _exigir_usuario():
