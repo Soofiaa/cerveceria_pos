@@ -1962,6 +1962,14 @@ def main(page: ft.Page, restore=None):
         style=ft.ButtonStyle(color=ERROR, shape=ft.RoundedRectangleBorder(radius=10)),
     )
 
+    # Fase AG: entradas y salidas de efectivo del turno (no son ventas).
+    caja_mov_btn = ft.TextButton(
+        "Movimiento de caja",
+        icon=ft.Icons.SWAP_VERT,
+        on_click=lambda e: turnos_view.movimientos_caja_dialog(page, backend, read_only()),
+        style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
+    )
+
 
     def _sum_row(label, value):
         return ft.Row(
@@ -1984,6 +1992,7 @@ def main(page: ft.Page, restore=None):
                     size=12,
                 ),
                 last_receipt_btn,
+                caja_mov_btn,
                 close_turn_btn,
             ],
             spacing=6,

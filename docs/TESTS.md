@@ -5,7 +5,7 @@
 
 Generado el 2026-12-14.
 
-**Total de tests: 846** en 49 archivos.
+**Total de tests: 874** en 50 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -569,7 +569,7 @@ Generado el 2026-12-14.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "YBBvJIS-DsQVCNDNANl90uigJB2ye1I8mRqzGzulEkmW7o2H69RG85XjF4HYgCWf2iTTfM-FSQA8jWsC7hJQBw"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "TAlLELzVrk9NHPEw02T08Knh8u4kyeGB790Jpk803K1WytURHT1ryKOeOErUkg96ycV1Q8ATMANB_xhMVYONDQ"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
@@ -686,6 +686,37 @@ Generado el 2026-12-14.
 - test_copiar_la_clave_usa_el_portapapeles_y_avisa
 - test_copiar_sin_clave_avisa_y_no_toca_el_portapapeles
 - test_el_boton_de_copiar_tiene_nombre_accesible
+
+## tests/test_movimientos_caja_ag.py (28)
+
+- test_entrada_y_salida_con_motivo_en_el_turno_propio
+- test_cajero_registra_en_su_turno_no_en_el_del_admin
+- test_sin_turno_se_rechaza
+- test_motivo_vacio_monto_o_tipo_invalido[entrada-1000-]
+- test_motivo_vacio_monto_o_tipo_invalido[entrada-1000-   ]
+- test_motivo_vacio_monto_o_tipo_invalido[salida-1000-None]
+- test_motivo_vacio_monto_o_tipo_invalido[entrada-0-x]
+- test_motivo_vacio_monto_o_tipo_invalido[salida--5-x]
+- test_motivo_vacio_monto_o_tipo_invalido[entrada-10.5-x]
+- test_motivo_vacio_monto_o_tipo_invalido[entrada-1000-x]
+- test_motivo_vacio_monto_o_tipo_invalido[entrada-True-x]
+- test_motivo_vacio_monto_o_tipo_invalido[retiro-1000-x]
+- test_cierre_con_movimientos_cuadra_en_cero
+- test_tarjeta_no_cambia
+- test_anulado_no_afecta_el_esperado_y_queda_quien_y_cuando
+- test_cajero_no_anula
+- test_turno_cerrado_no_se_anula_y_se_corrige_en_el_siguiente
+- test_anular_inexistente
+- test_no_aparecen_en_reportes_ni_csv
+- test_solo_lectura_bloquea_registrar_y_anular
+- test_migracion_con_datos_existentes
+- test_api_paridad_con_local
+- test_api_usa_el_turno_de_la_caja_que_llama
+- test_api_errores_y_permisos
+- test_ui_registra_lista_y_anula_sin_mostrar_esperado
+- test_ui_cajero_no_ve_anular_y_solo_lectura_deshabilita
+- test_ui_cierre_muestra_movimientos
+- test_pos_tiene_boton_movimiento_de_caja
 
 ## tests/test_precios_clp.py (17)
 

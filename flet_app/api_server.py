@@ -20,6 +20,7 @@ from logging.handlers import RotatingFileHandler
 from flask import Flask, jsonify, request
 from werkzeug.serving import run_simple
 
+from core import caja_service as caja
 from core import compras_service as compras
 from core import config as core_config
 from core import db_manager
@@ -553,6 +554,36 @@ def create_app():
         body = _json_body()
         try:
             return jsonify(compras.registrar_merma(product_id, body.get("qty"), body.get("motivo"), user_id=_uid()))
+        except ValueError as exc:
+            return _err_valor(exc)
+
+    # ---------- Movimientos de caja (Fase AG): turno de quien llama, en su caja ----------
+    def _caja():
+        return request.headers.get("X-Caja-Nombre", "Caja 1")
+
+    @app.get("/api/caja/movimientos")
+    def caja_movimientos():
+        return jsonify(caja.list_movimientos(user_id=_uid(), caja=_caja()))
+
+    @app.post("/api/caja/movimientos")
+    def caja_registrar():
+        body = _json_body()
+        if not isinstance(body.get("tipo"), str) or not isinstance(body.get("motivo"), str):
+            return _err("tipo y motivo deben ser texto.", 400)
+        try:
+            monto = _int(body.get("monto"), "monto", 1)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        try:
+            mov = caja.registrar_movimiento(body["tipo"], monto, body["motivo"], user_id=_uid(), caja=_caja())
+        except ValueError as exc:
+            return _err(str(exc), 409)
+        return jsonify(mov), 201
+
+    @app.post("/api/caja/movimientos/<int:mov_id>/anular")
+    def caja_anular(mov_id):
+        try:
+            return jsonify(caja.anular_movimiento(mov_id, user_id=_uid()))
         except ValueError as exc:
             return _err_valor(exc)
 
