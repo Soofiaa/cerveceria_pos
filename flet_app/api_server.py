@@ -474,6 +474,7 @@ def create_app():
         except ValueError as exc:
             msg = str(exc)
             return _err(msg, 404 if "no existe" in msg else 409)
+        dte.tras_devolucion(sale_id)  # la nota parcial la emite la Caja 1
         return jsonify(dev), 201
 
     # ---------- Fiados (Fase Z) ----------

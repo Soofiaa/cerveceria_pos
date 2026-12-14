@@ -62,7 +62,9 @@ class LocalBackend:
     detalle_devolucion = staticmethod(ss.detalle_devolucion)
 
     def devolver_venta(self, sale_id, lineas, medio, motivo=None):
-        return ss.devolver_venta(sale_id, lineas, medio, motivo)
+        dev = ss.devolver_venta(sale_id, lineas, medio, motivo)
+        dte.tras_devolucion(sale_id)
+        return dev
 
     # usuarios (Fase W)
     def list_users(self):

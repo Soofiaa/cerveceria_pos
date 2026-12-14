@@ -30,6 +30,25 @@ def list_sales(date_from, date_to) -> List[Dict[str, Any]]:
             for r in cur.fetchall()
         ]
 
+def _devuelto_por_linea(cur, d1, d2) -> Dict[int, Any]:
+    """{sale_item_id: (monto, ganancia)} devueltos entre d1 y d2 (fecha de la devolucion)."""
+    cur.execute("""
+        SELECT di.sale_item_id, SUM(di.monto), SUM(di.ganancia)
+        FROM devolucion_items di JOIN devoluciones d ON d.id = di.devolucion_id
+        WHERE date(d.creado_en) BETWEEN ? AND ?
+        GROUP BY di.sale_item_id
+    """, (d1, d2))
+    return {r[0]: (int(r[1] or 0), int(r[2] or 0)) for r in cur.fetchall()}
+
+
+# SQL: (fecha, monto) de ventas vigentes en positivo y devoluciones en negativo, cada una en su fecha.
+_MOVIMIENTOS_SQL = """
+    SELECT created_at AS f, total AS t FROM sales WHERE status <> 'anulada'
+    UNION ALL
+    SELECT creado_en AS f, -monto_total AS t FROM devoluciones
+"""
+
+
 def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]:
     """
     Resumen de ventas y ganancias en el rango.
@@ -50,6 +69,7 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
         cur = con.cursor()
         cur.execute("""
             SELECT
+                si.id,
                 si.qty,
                 si.unit_price,
                 COALESCE(si.gain_per_unit, 0) AS gain_per_unit,
@@ -60,21 +80,26 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
             WHERE date(s.created_at) BETWEEN ? AND ?
               AND s.status <> 'anulada'
         """, (d1, d2))
+        vendidas = cur.fetchall()
+
+        # Fase AF: lo devuelto en el rango (por su fecha de devolucion), por linea de venta.
+        devuelto = _devuelto_por_linea(cur, d1, d2)
 
         total_revenue = 0
         total_profit = 0
         margins_sum = 0.0
         margin_count = 0
 
-        for qty, unit_price, gain_per_unit, sale_mode in cur.fetchall():
+        for item_id, qty, unit_price, gain_per_unit, sale_mode in vendidas:
             qty = int(qty or 0)
             unit_price = int(unit_price or 0)
             gain_per_unit = int(gain_per_unit or 0)
+            dev_monto, dev_ganancia = devuelto.pop(item_id, (0, 0))
 
-            line_revenue = line_total(qty, unit_price, sale_mode)
+            line_revenue = line_total(qty, unit_price, sale_mode) - dev_monto
             total_revenue += line_revenue
 
-            profit = line_profit(qty, unit_price, gain_per_unit, sale_mode)
+            profit = line_profit(qty, unit_price, gain_per_unit, sale_mode) - dev_ganancia
 
             total_profit += profit
 
@@ -82,6 +107,11 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
                 margin = profit / line_revenue
                 margins_sum += margin
                 margin_count += 1
+
+        # Devoluciones en el rango de lineas vendidas fuera de el: solo restan.
+        for dev_monto, dev_ganancia in devuelto.values():
+            total_revenue -= dev_monto
+            total_profit -= dev_ganancia
 
         # Número de ventas distintas en el rango (mismo JOIN/filtro que arriba,
         # pero contando ventas -no líneas de detalle- una sola vez cada una).
@@ -95,7 +125,7 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
         """, (d1, d2))
         tickets = cur.fetchone()[0] or 0
 
-        avg_ticket = round(total_revenue / tickets) if tickets > 0 else 0
+        avg_ticket = round(total_revenue / tickets) if tickets > 0 else 0  # Fase AF: ya neto de devoluciones
 
         avg_margin = (margins_sum / margin_count) if margin_count > 0 else 0.0
 
@@ -110,15 +140,11 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
         # Fase AF: las devoluciones restan en la fecha en que se hacen (no en la de la venta).
         cur.execute("""
             SELECT IFNULL(SUM(d.monto_total), 0),
-                   IFNULL((SELECT SUM(di.ganancia) FROM devolucion_items di JOIN devoluciones d2
-                           ON d2.id = di.devolucion_id WHERE date(d2.creado_en) BETWEEN ? AND ?), 0),
                    IFNULL(SUM(CASE WHEN d.medio = 'efectivo' THEN d.monto_total - d.monto_deuda END), 0),
                    IFNULL(SUM(CASE WHEN d.medio = 'tarjeta' THEN d.monto_total - d.monto_deuda END), 0)
             FROM devoluciones d WHERE date(d.creado_en) BETWEEN ? AND ?
-        """, (d1, d2, d1, d2))
-        dev_total, dev_profit, dev_efectivo, dev_tarjeta = cur.fetchone()
-        total_revenue -= int(dev_total)
-        total_profit -= int(dev_profit)
+        """, (d1, d2))
+        dev_total, dev_efectivo, dev_tarjeta = cur.fetchone()
 
         return {
             "total": total_revenue,
@@ -155,20 +181,29 @@ def top_products(date_from, date_to, limit:int=10) -> List[Dict[str, Any]]:
     d1, d2 = _to_date_str(date_from), _to_date_str(date_to)
     with get_conn() as con:
         cur = con.cursor()
+        # Fase AF: lo devuelto en el rango resta (cantidad y monto) en la fecha de la devolucion,
+        # aunque el producto no se haya vendido en el rango.
         cur.execute(f"""
-            SELECT COALESCE(si.display_name, p.name) AS shown_name,
-                   si.sale_mode              AS mode,
-                   SUM(si.qty)               AS total_qty,
-                   SUM({sql_line_total('si')}) AS revenue
-            FROM sale_items si
-            JOIN sales    s ON s.id = si.sale_id
-            JOIN products p ON p.id = si.product_id
-            WHERE date(s.created_at) BETWEEN ? AND ?
-              AND s.status <> 'anulada'
+            SELECT shown_name, mode, SUM(q) AS total_qty, SUM(m) AS revenue FROM (
+                SELECT COALESCE(si.display_name, p.name) AS shown_name, si.sale_mode AS mode,
+                       si.qty AS q, {sql_line_total('si')} AS m
+                FROM sale_items si
+                JOIN sales    s ON s.id = si.sale_id
+                JOIN products p ON p.id = si.product_id
+                WHERE date(s.created_at) BETWEEN ? AND ?
+                  AND s.status <> 'anulada'
+                UNION ALL
+                SELECT COALESCE(si.display_name, p.name), si.sale_mode, -di.qty, -di.monto
+                FROM devolucion_items di
+                JOIN devoluciones d ON d.id = di.devolucion_id
+                JOIN sale_items si ON si.id = di.sale_item_id
+                JOIN products p ON p.id = si.product_id
+                WHERE date(d.creado_en) BETWEEN ? AND ?
+            )
             GROUP BY shown_name, mode
             ORDER BY revenue DESC
             LIMIT ?
-        """, (d1, d2, limit))
+        """, (d1, d2, d1, d2, limit))
         return [
             {"name": r[0] or "", "sale_mode": r[1], "qty": int(r[2] or 0), "revenue": int(r[3] or 0)}
             for r in cur.fetchall()
@@ -184,12 +219,11 @@ def daily_totals(date_from, date_to) -> List[Dict[str, Any]]:
     d1, d2 = _to_date_str(date_from), _to_date_str(date_to)
     with get_conn() as con:
         cur = con.cursor()
-        cur.execute("""
-            SELECT date(created_at) AS d, IFNULL(SUM(total),0) AS t
-            FROM sales
-            WHERE date(created_at) BETWEEN ? AND ?
-              AND status <> 'anulada'
-            GROUP BY date(created_at)
+        cur.execute(f"""
+            SELECT date(f) AS d, IFNULL(SUM(t),0) AS t
+            FROM ({_MOVIMIENTOS_SQL})
+            WHERE date(f) BETWEEN ? AND ?
+            GROUP BY date(f)
             ORDER BY d ASC
         """, (d1, d2))
         return [{"date": r[0], "total": int(r[1] or 0)} for r in cur.fetchall()]
@@ -201,11 +235,10 @@ def hourly_totals(day) -> List[Dict[str, Any]]:
     base = {f"{h:02d}": 0 for h in range(24)}
     with get_conn() as con:
         cur = con.cursor()
-        cur.execute("""
-            SELECT strftime('%H', created_at) AS hh, IFNULL(SUM(total),0)
-            FROM sales
-            WHERE date(created_at)=?
-              AND status <> 'anulada'
+        cur.execute(f"""
+            SELECT strftime('%H', f) AS hh, IFNULL(SUM(t),0)
+            FROM ({_MOVIMIENTOS_SQL})
+            WHERE date(f)=?
             GROUP BY hh
             ORDER BY hh
         """, (d,))
@@ -219,11 +252,10 @@ def monthly_totals(date_from, date_to) -> List[Dict[str, Any]]:
     d1, d2 = _to(date_from), _to(date_to)
     with get_conn() as con:
         cur = con.cursor()
-        cur.execute("""
-            SELECT strftime('%Y-%m', created_at) AS ym, IFNULL(SUM(total),0)
-            FROM sales
-            WHERE date(created_at) BETWEEN ? AND ?
-              AND status <> 'anulada'
+        cur.execute(f"""
+            SELECT strftime('%Y-%m', f) AS ym, IFNULL(SUM(t),0)
+            FROM ({_MOVIMIENTOS_SQL})
+            WHERE date(f) BETWEEN ? AND ?
             GROUP BY ym
             ORDER BY ym ASC
         """, (d1, d2))

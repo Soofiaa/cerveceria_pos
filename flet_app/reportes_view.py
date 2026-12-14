@@ -365,7 +365,9 @@ class ReportesView(ft.Column):
             return
 
         # Fase AF: la devolucion va en su propia fecha con total negativo; sumar la columna da el neto.
-        filas = [(v["created_at"], "Venta", v["id"], v["total"]) for v in sales]
+        # La anulada se lista para que se vea, pero en 0: no suma al neto.
+        filas = [(v["created_at"], "Venta anulada", v["id"], 0) if v.get("status") == "anulada"
+                 else (v["created_at"], "Venta", v["id"], v["total"]) for v in sales]
         filas += [(d["created_at"], "Devolución", d["sale_id"], -d["monto_total"]) for d in devs]
         filas.sort(key=lambda r: r[0], reverse=True)
         try:
@@ -496,9 +498,16 @@ class ReportesView(ft.Column):
             self._show_message(msg)
             return
         lineas = [ln for ln in det["lineas"] if ln["devolvible"] > 0]
-        if not lineas:
-            self._show_message(f"La venta #{sale_id} ya no tiene nada por devolver.")
-            return
+        historial = [ft.Text("Devoluciones anteriores", weight=ft.FontWeight.BOLD, color=self.colors["text"])]
+        for d in det["devoluciones"]:
+            historial.append(ft.Text(
+                f'{fmt_fecha_hora(d["fecha"])} · {_fmt_money(d["monto_total"])} · {d["medio"]}'
+                + (f' · {d["motivo"]}' if d.get("motivo") else ""), color=self.colors["text"]))
+            historial += [ft.Text(f'   {i["product_name"]}: {fmt_qty(i["qty"], i.get("sale_mode") or "unidad")} · '
+                                  f'{_fmt_money(i["monto"])}' + ("" if i["vuelve_stock"] else " · no vuelve al stock"),
+                                  color=self.colors["secondary"]) for i in d["items"]]
+        if len(historial) == 1:
+            historial = []
         campos = []  # (linea, campo cantidad, casilla vuelve al stock)
         filas = []
         for ln in lineas:
@@ -517,10 +526,14 @@ class ReportesView(ft.Column):
         error = ft.Text("", color=self.colors["danger"])
         nota = ("Venta fiada: lo devuelto rebaja primero la deuda del cliente."
                 if det["venta"]["pay_method"] == "fiado" else "")
+        if lineas:
+            formulario = [*filas, ft.Text("Reembolso en:", color=self.colors["text"]), medio, motivo,
+                          *([ft.Text(nota, color=self.colors["secondary"])] if nota else [])]
+        else:
+            formulario = [ft.Text("Ya no queda nada por devolver en esta venta.", color=self.colors["secondary"])]
         dlg = ft.AlertDialog(
             title=ft.Text(f"Devolver de la venta #{sale_id}", color=self.colors["text"]),
-            content=ft.Column([*filas, ft.Text("Reembolso en:", color=self.colors["text"]), medio, motivo,
-                               *([ft.Text(nota, color=self.colors["secondary"])] if nota else []), error],
+            content=ft.Column([*formulario, error, *historial],
                               tight=True, scroll=ft.ScrollMode.AUTO, spacing=8),
             bgcolor=self.colors["surface"],
         )
@@ -564,9 +577,11 @@ class ReportesView(ft.Column):
             self._show_message(texto)
 
         dlg.actions = [
-            ft.TextButton("Cancelar", on_click=close, style=ft.ButtonStyle(color=self.colors["secondary"])),
-            ft.FilledButton("Devolver", on_click=confirm,
-                            style=ft.ButtonStyle(bgcolor=self.colors["primary"], color=self.colors["primary_text"])),
+            ft.TextButton("Cancelar" if lineas else "Cerrar", on_click=close,
+                          style=ft.ButtonStyle(color=self.colors["secondary"])),
+            *([ft.FilledButton("Devolver", on_click=confirm,
+                               style=ft.ButtonStyle(bgcolor=self.colors["primary"],
+                                                    color=self.colors["primary_text"]))] if lineas else []),
         ]
 
         async def on_dismiss(e):

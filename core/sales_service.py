@@ -424,8 +424,7 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
     deuda del cliente (monto_deuda); solo lo que el cliente ya pago se le reembolsa por `medio`.
     El turno se deriva de quien devuelve en su caja; sin turno abierto no se devuelve.
     """
-    from core import turno_service
-    from core.venta_peso import line_profit
+    from core.venta_peso import fmt_qty, line_profit
 
     exigir_escritura()
     user_id = session.exigir_admin_de(user_id)["id"]
@@ -448,13 +447,15 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
         pedidas[sid] = {"qty": qty, "vuelve_stock": bool(ln.get("vuelve_stock", True))}
     motivo = str(motivo or "").strip() or None
 
-    turno = turno_service.get_open_turn(user_id, caja)
-    if not turno:
-        raise ValueError("No se puede registrar una devolución sin un turno abierto.")
-
     with get_conn() as con:
         cur = con.cursor()
-        cur.execute("BEGIN IMMEDIATE")  # lo devolvible se lee y se escribe sin otra caja entremedio
+        # Lo devolvible y el turno se leen y se escriben sin otra caja entremedio:
+        # un cierre de turno concurrente no puede dejar la devolucion en un turno ya cerrado.
+        cur.execute("BEGIN IMMEDIATE")
+        turno = cur.execute("SELECT id FROM turnos WHERE user_id=? AND caja=? AND cerrado_en IS NULL",
+                            (user_id, caja)).fetchone()
+        if not turno:
+            raise ValueError("No se puede registrar una devolución sin un turno abierto.")
         s = cur.execute("SELECT status, cliente_fiado_id, pay_method FROM sales WHERE id=?",
                         (int(sale_id),)).fetchone()
         if not s:
@@ -472,7 +473,8 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
             if ln is None:
                 raise ValueError("Esa línea no es de esta venta.")
             if p["qty"] > ln["devolvible"]:
-                raise ValueError(f"De «{ln['product_name']}» quedan {ln['devolvible']} por devolver.")
+                raise ValueError(f"De «{ln['product_name']}» quedan "
+                                 f"{fmt_qty(ln['devolvible'], ln['sale_mode'])} por devolver.")
             acumulado = ln["devuelto"] + p["qty"]
             ganancia_linea = line_profit(ln["qty"], ln["unit_price"], ln["gain_per_unit"], ln["sale_mode"])
             monto = _proporcional(ln["line_total"], acumulado, ln["qty"]) - ln["monto_devuelto"]
@@ -490,7 +492,7 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
         cur.execute("""
             INSERT INTO devoluciones (sale_id, user_id, turno_id, creado_en, medio, monto_total, monto_deuda, motivo)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (int(sale_id), user_id, turno["id"], now_local_str(), medio, monto_total, monto_deuda, motivo))
+        """, (int(sale_id), user_id, turno[0], now_local_str(), medio, monto_total, monto_deuda, motivo))
         dev_id = cur.lastrowid
         for sid, qty, monto, ganancia, vuelve, product_id in filas:
             cur.execute("INSERT INTO devolucion_items (devolucion_id, sale_item_id, qty, monto, ganancia, vuelve_stock) "

@@ -3,9 +3,9 @@
 > Archivo generado automaticamente. No lo edites a mano.
 > Para regenerarlo tras cambiar la suite, corre: `python scripts/gen_tests_doc.py`
 
-Generado el 2026-12-11.
+Generado el 2026-12-14.
 
-**Total de tests: 785** en 47 archivos.
+**Total de tests: 821** en 48 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -234,6 +234,42 @@ Generado el 2026-12-11.
 - test_bootstrap_backup_pruning_keeps_14_most_recent
 - test_bootstrap_backup_failure_does_not_block_startup
 
+## tests/test_devoluciones_af.py (33)
+
+- test_devolucion_parcial_por_unidad_reparte_monto_y_ganancia
+- test_por_peso_la_ultima_devolucion_cierra_exacto
+- test_tope_por_peso_se_informa_con_unidad
+- test_devolucion_invalida_no_toca_nada[lineas0-efectivo-al menos]
+- test_devolucion_invalida_no_toca_nada[lineas1-efectivo-enteros]
+- test_devolucion_invalida_no_toca_nada[lineas2-efectivo-mayor que 0]
+- test_devolucion_invalida_no_toca_nada[lineas3-fiado-Medio]
+- test_devolucion_invalida_no_toca_nada[lineas4-efectivo-no es de esta venta]
+- test_devolucion_invalida_no_toca_nada[lineas5-efectivo-quedan 3]
+- test_sin_turno_no_se_devuelve
+- test_no_vuelve_al_stock_si_se_pide_y_anulada_no_se_devuelve
+- test_cajero_no_devuelve
+- test_devolucion_de_venta_fiada_rebaja_deuda_y_sale_en_historial
+- test_cierre_de_turno_y_resumen_restan_lo_devuelto
+- test_csv_lleva_tipo_y_devolucion_negativa
+- test_api_paridad_con_local
+- test_api_errores
+- test_ui_boton_devolver_abre_dialogo_y_registra
+- test_ui_historial_visible_aunque_no_quede_nada
+- test_devolucion_encola_y_emite_nota_61_parcial
+- test_dos_devoluciones_dos_notas_y_la_anulacion_aparte
+- test_boleta_pendiente_la_nota_se_encola_al_emitirse
+- test_boleta_apagada_o_simulada_no_llama_ni_crea_nota[cfg0]
+- test_boleta_apagada_o_simulada_no_llama_ni_crea_nota[cfg1]
+- test_devolucion_por_api_emite_la_nota
+- test_top_products_resta_devoluciones_en_su_fecha
+- test_ticket_promedio_y_margen_despues_de_restar
+- test_devolucion_en_fecha_distinta_a_la_venta
+- test_csv_con_anulada_no_suma_al_neto
+- test_producto_comun_no_vuelve_al_stock
+- test_venta_mixta_reembolso_sale_del_medio_elegido
+- test_turno_cerrado_la_devolucion_va_al_turno_nuevo
+- test_el_turno_se_lee_dentro_de_la_transaccion
+
 ## tests/test_dte_preparacion_s.py (21)
 
 - test_migracion_crea_la_tabla_y_es_idempotente
@@ -265,7 +301,7 @@ Generado el 2026-12-11.
 - test_admin_cierra_turno_ajeno
 - test_caja_cliente_nombre_distinto
 
-## tests/test_fiados_z.py (24)
+## tests/test_fiados_z.py (25)
 
 - test_fiar_sin_cliente_se_rechaza_y_no_toca_nada
 - test_fiar_a_cliente_inexistente_o_inactivo_se_rechaza
@@ -291,6 +327,7 @@ Generado el 2026-12-11.
 - test_api_solo_lectura_bloquea_fiar_y_abonar
 - test_ui_cobro_fiado_crea_cliente_ahi_mismo
 - test_ui_pestana_fiados_lista_detalle_y_abono
+- test_fiados_desactivados_bloquean_fiar_pero_no_abonar
 
 ## tests/test_flet_boletas.py (29)
 
@@ -324,7 +361,7 @@ Generado el 2026-12-11.
 - test_pdf_cambios_no_tocan_el_contenido_de_la_venta
 - test_pdf_de_ejemplo_para_revisar
 
-## tests/test_flet_logic.py (14)
+## tests/test_flet_logic.py (16)
 
 - test_get_next_ticket_number
 - test_get_next_ticket_number_ignora_nombres_libres
@@ -340,6 +377,8 @@ Generado el 2026-12-11.
 - test_search_grid_products_vacio_no_muestra_nada
 - test_search_grid_products_filtra_y_excluye_comun
 - test_search_grid_products_limita_resultados
+- test_low_stock_messages_se_recalcula_al_bajar_cantidad
+- test_hoy_label_pluraliza_ventas
 
 ## tests/test_flet_productos.py (28)
 
@@ -502,7 +541,7 @@ Generado el 2026-12-11.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "3Di2GIeiGC4mIGlkWS5D0qUAhUfGcdz3nQgj3-D6W-kCX4aj5ORcST1tUSFWi8CoYvqR_VGy1E6jzqime6sIAQ"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "4LUIZQ4Q629TX-ptOP5mwLvwRpBmSJaJQovQnPxZYrELg6dbgtex1-dPKIdq7UUtG_tMgrgwMDjrC82B26wLCw"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
