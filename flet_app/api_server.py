@@ -195,6 +195,9 @@ def create_app():
             # Fase AJ: la caja cliente muestra el mismo redondeo que aplicara la Caja 1.
             "redondeo_efectivo": "legal" if core_config.redondeo_legal(cfg) else "ninguno",
             "tables": core_config.get_tables(cfg),
+            # Fase AK: la caja cliente abre en la misma pagina y ve el mismo diagrama (no lo edita).
+            "pagina_inicial": "mesas" if cfg.get("pagina_inicial") == "mesas" else "productos",
+            "mesas_layout": core_config.get_mesas_layout(cfg),
             # La Caja 1 manda: la caja cliente muestra este aviso (Fase U).
             "licencia_modo": licencia.get_modo(),
             "licencia_aviso": licencia.get_aviso(),

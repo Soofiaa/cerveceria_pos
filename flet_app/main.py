@@ -31,7 +31,7 @@ import os
 import sys
 import threading
 import webbrowser
-from datetime import date, datetime
+from datetime import date
 
 import flet as ft
 
@@ -45,7 +45,7 @@ from core import session as core_session  # noqa: E402
 from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logica pura, sin base)
 from flet_app import turnos_view  # noqa: E402
 from flet_app import usuarios_view  # noqa: E402
-from core.utils_format import fmt_fecha, fmt_money, parse_money  # noqa: E402
+from core.utils_format import fmt_money, parse_money  # noqa: E402
 from core.venta_peso import (  # noqa: E402
     PASO_GRAMOS, PESO, UNIDAD, fmt_linea, fmt_precio, fmt_qty, parse_peso, resumen_cantidades, total_peso,
 )
@@ -58,6 +58,7 @@ from flet_app.productos_view import ProductosView  # noqa: E402
 from flet_app.reportes_view import ReportesView  # noqa: E402
 from flet_app.config_view import ConfigView  # noqa: E402
 from flet_app.fiados_view import FiadosView  # noqa: E402
+from flet_app.mesas_view import MesasView, hace_cuanto  # noqa: E402
 from flet_app.compras_view import ComprasView  # noqa: E402
 from flet_app.theme import THEMES, get_theme  # noqa: E402
 
@@ -783,16 +784,13 @@ def main(page: ft.Page, restore=None):
             return False
         return bool(cfg_now.get("tables_enabled"))
 
-    def hace_cuanto(created_at):
-        """'hace N min' (o 'hace N h'); si es de otro dia, la fecha dd-mm-aaaa."""
+    def inicio_en_mesas():
+        """Fase AK: pagina inicial "Mesas" de la Caja 1; se ignora si el modo mesas esta apagado."""
         try:
-            d = datetime.strptime(str(created_at)[:19], "%Y-%m-%d %H:%M:%S")
-        except (TypeError, ValueError):
-            return ""
-        if d.date() != date.today():
-            return fmt_fecha(created_at)
-        mins = max(0, int((datetime.now() - d).total_seconds() // 60))
-        return f"hace {mins} min" if mins < 60 else f"hace {mins // 60} h"
+            cfg_now = backend.config() if backend.is_remote else core_config.load_config()
+        except (SinConexion, ApiError):
+            return False
+        return core_config.pagina_inicial(cfg_now) == "mesas"
 
     def make_table_handler(name):
         async def handler(e):
@@ -808,6 +806,7 @@ def main(page: ft.Page, restore=None):
         current_ticket_id = backend.ticket_for_table(name)
         stock_bar.visible = False
         refresh_ui()
+        return True
 
     def refresh_tables_grid():
         state = backend.tables_state()
@@ -1382,7 +1381,7 @@ def main(page: ft.Page, restore=None):
 
     # ---------- Cobro ----------
     @guarded
-    def after_charge():
+    def after_charge(mesa=None):
         """Tras cobrar: siempre crea un ticket nuevo, nunca reutiliza uno vacio."""
         nonlocal current_ticket_id
         if tables_mode_on():
@@ -1393,6 +1392,9 @@ def main(page: ft.Page, restore=None):
         stock_bar.visible = False
         refresh_hoy()
         refresh_ui()
+        # Fase AK: con pagina inicial Mesas, cobrar una mesa (no Mostrador) vuelve al salon.
+        if mesa and mesa != core_config.MOSTRADOR and inicio_en_mesas():
+            apply_view("mesas")
 
     # ---------- Boleta (comprobante interno): imprimir y enviar ----------
     def _field(label, value="", **kwargs):
@@ -1658,6 +1660,7 @@ def main(page: ft.Page, restore=None):
         try:
             tid = ensure_ticket()
             items = backend.list_items(tid)
+            mesa = (backend.get_ticket(tid) or {}).get("table_name") if tid is not None else None
             total = items_total(items)
             if not items or total <= 0:
                 show_message("El ticket está vacío.")
@@ -1892,7 +1895,7 @@ def main(page: ft.Page, restore=None):
                     refresh_ui()
                     return
                 close_dialog(dlg)
-                after_charge()
+                after_charge(mesa)
                 show_sale_done(
                     sale_id,
                     charge_summary(sale_id, method, received - neto, sale_warnings),
@@ -2129,8 +2132,10 @@ def main(page: ft.Page, restore=None):
     nav_cfg_btn = ft.Container(border_radius=10, ink=True)
     nav_fia_btn = ft.Container(border_radius=10, ink=True)
     nav_com_btn = ft.Container(border_radius=10, ink=True)
+    nav_mes_btn = ft.Container(border_radius=10, ink=True, visible=tables_mode_on())
     tabs = (
         (nav_pos_btn, "pos", "POS", ft.Icons.POINT_OF_SALE),
+        (nav_mes_btn, "mesas", "Mesas", ft.Icons.TABLE_RESTAURANT),
         (nav_prod_btn, "productos", "Productos", ft.Icons.INVENTORY_2),
         (nav_com_btn, "compras", "Compras", ft.Icons.LOCAL_SHIPPING),
         (nav_fia_btn, "fiados", "Fiados", ft.Icons.MENU_BOOK),
@@ -2195,6 +2200,7 @@ def main(page: ft.Page, restore=None):
         new_name = (cfg.get("business_name") or "Mi POS").strip() or "Mi POS"
         brand_name.value = new_name
         brand_initial.value = (new_name[:1] or "M").upper()
+        nav_mes_btn.visible = tables_mode_on()
         page.update()
 
     # Licencia (Fase U): aviso visible en "aviso" y permanente en gracia y solo
@@ -2234,6 +2240,7 @@ def main(page: ft.Page, restore=None):
         productos_view.set_read_only(read_only() or not core_session.es_admin())
         reportes_view.set_read_only(read_only())
         fiados_view.set_read_only(read_only())
+        mesas_view.set_read_only(read_only())
         compras_view.set_read_only(read_only())
 
     def on_licencia_change(resultado):
@@ -2262,6 +2269,14 @@ def main(page: ft.Page, restore=None):
     fiados_card = _card(fiados_view, expand=True)
     compras_view = ComprasView(page, _colors(), backend)
     compras_card = _card(compras_view, expand=True)
+
+    async def open_table_from_mesas(name):
+        """Fase AK: elegir una mesa en Mesas abre su cuenta en el POS."""
+        if open_table(name):
+            await show_view("pos")
+
+    mesas_view = MesasView(page, _colors(), backend, on_open=open_table_from_mesas)
+    mesas_card = _card(mesas_view, expand=True)
 
     def paint_session():
         """Fase W: pestañas y botones segun el rol de la sesion."""
@@ -2299,9 +2314,15 @@ def main(page: ft.Page, restore=None):
             name = "pos"
         if name in ("reportes", "config", "compras") and not core_session.es_admin():
             name = "pos"  # Fase W: solo admin (ganancia, configuracion, licencia); Fase AD: compras
+        if name == "mesas" and not tables_mode_on():
+            name = "pos"
         current_view["name"] = name
         paint_tabs(name)
-        if name == "productos":
+        if name == "mesas":
+            content_area.controls = [mesas_card]
+            tickets_box.visible = False
+            mesas_view.load_data(current_ticket_id)
+        elif name == "productos":
             content_area.controls = [productos_card]
             tickets_box.visible = False
             productos_view.load_data()
@@ -2353,6 +2374,9 @@ def main(page: ft.Page, restore=None):
     async def show_compras(e):
         await show_view("compras")
 
+    async def show_mesas(e):
+        await show_view("mesas")
+
     user_lbl = ft.Text("", size=12.5, color=MUTED)
     users_btn = ft.TextButton("Usuarios", icon=ft.Icons.MANAGE_ACCOUNTS,
                               on_click=lambda e: usuarios_view.open_users_admin(page),
@@ -2363,6 +2387,7 @@ def main(page: ft.Page, restore=None):
     nav_cfg_btn.on_click = show_config
     nav_fia_btn.on_click = show_fiados
     nav_com_btn.on_click = show_compras
+    nav_mes_btn.on_click = show_mesas
     lic_badge.on_click = show_config
     paint_licencia_badge()
     paint_tabs("pos")
@@ -2398,6 +2423,7 @@ def main(page: ft.Page, restore=None):
                 ft.Container(width=24),
                 nav_pos_btn,
                 nav_prod_btn,
+                nav_mes_btn,
                 nav_com_btn,
                 nav_fia_btn,
                 nav_rep_btn,
@@ -2459,6 +2485,8 @@ def main(page: ft.Page, restore=None):
         if restore.get("view") and restore["view"] != "pos":
             apply_view(restore["view"])
         page.update()
+    elif inicio_en_mesas():
+        apply_view("mesas")  # Fase AK: el local abre en el salon
     # Fase W: sin sesion no se vende. La sesion sobrevive al cambio de tema.
     paint_session()
     page.update()
