@@ -754,6 +754,17 @@ def migrate_historial_ai():
         con.commit()
 
 
+def migrate_redondeo_aj():
+    """Fase AJ: redondeo legal del efectivo, con signo. Idempotente; lo anterior queda en 0.
+    devoluciones.redondeo es la parte del redondeo de la venta que se devuelve: asi el detalle
+    por linea (y su nota de credito) sigue sin redondeo y la suma de devoluciones cierra exacta."""
+    with get_conn() as con:
+        for tabla in ("sales", "devoluciones"):
+            if not _column_exists(con, tabla, "redondeo"):
+                con.execute(f"ALTER TABLE {tabla} ADD COLUMN redondeo INTEGER NOT NULL DEFAULT 0")
+        con.commit()
+
+
 def _backup_db_if_exists(db_path):
     """Crea un respaldo diario de la base existente antes de tocarla.
 
@@ -892,6 +903,7 @@ def bootstrap():
     migrate_movimientos_caja_ag()  # despues de turnos y users
     migrate_descuentos_ah()
     migrate_historial_ai()
+    migrate_redondeo_aj()
 
     ensure_common_product_exists()
 

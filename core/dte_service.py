@@ -73,7 +73,9 @@ def registrar_documento(sale_id: int) -> Optional[Dict[str, Any]]:
     licencia.exigir_escritura()
     with db_manager.get_conn() as con:
         cur = con.cursor()
-        r = cur.execute("SELECT total FROM sales WHERE id=?", (sale_id,)).fetchone()
+        # Fase AJ: la boleta va por el monto de las lineas; el redondeo del efectivo es del pago,
+        # no tiene campo propio en el detalle y no se inventa uno.
+        r = cur.execute("SELECT total - COALESCE(redondeo, 0) FROM sales WHERE id=?", (sale_id,)).fetchone()
         if r is None:
             return None
         existe = cur.execute("SELECT id FROM dte_documentos WHERE sale_id=? AND tipo_dte=39",
@@ -423,7 +425,8 @@ def encolar_notas_devolucion(sale_id: int) -> List[Dict[str, Any]]:
                                           (sale_id,)).fetchone())
         if boleta is None or boleta["estado"] != "emitida":
             return notas
-        devs = cur.execute("SELECT id, monto_total FROM devoluciones WHERE sale_id=? AND dte_nota_61_id IS NULL "
+        devs = cur.execute("SELECT id, monto_total - COALESCE(redondeo, 0) FROM devoluciones "
+                           "WHERE sale_id=? AND dte_nota_61_id IS NULL "
                            "ORDER BY id", (sale_id,)).fetchall()
         for dev_id, monto in devs:
             neto, iva, total = calcular_desglose(monto)

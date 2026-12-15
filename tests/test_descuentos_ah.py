@@ -296,10 +296,11 @@ def test_boleta_y_nota_61_con_montos_netos(http):  # noqa: F811
     sale_id, _ = ss.cobrar_ticket(_ticket([(1190, 0, 3, "unidad"), (1000, 0, 333, "peso")]),
                                   pay_method="efectivo", descuento_tipo="porcentaje", descuento_valor=10)
     dte.tras_cobro(sale_id)
-    (_, total, descuento, *_), lineas = _venta(sale_id)
+    (subtotal, _, descuento, *_), lineas = _venta(sale_id)
     boleta = _posts(http)[-1][2]["dte"]
     det = boleta["Detalle"]
-    assert sum(d["MontoItem"] for d in det) == total == boleta["Encabezado"]["Totales"]["MntTotal"]
+    # Fase AJ: la boleta va por las lineas (neto del descuento), sin el redondeo del efectivo.
+    assert sum(d["MontoItem"] for d in det) == subtotal - descuento == boleta["Encabezado"]["Totales"]["MntTotal"]
     assert sum(d["DescuentoMonto"] for d in det) == descuento
     assert det[0]["MontoItem"] == det[0]["QtyItem"] * det[0]["PrcItem"] - det[0]["DescuentoMonto"]
     LocalBackend().devolver_venta(sale_id, [{"sale_item_id": lineas[0][0], "qty": 1}], "efectivo")

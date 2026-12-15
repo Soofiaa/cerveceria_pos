@@ -5,7 +5,7 @@
 
 Generado el 2026-12-14.
 
-**Total de tests: 928** en 52 archivos.
+**Total de tests: 961** en 53 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -629,7 +629,7 @@ Generado el 2026-12-14.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "sUWiNnQye9DGC5ocoKKB6wvAHZ-Zsrdl_SBkhq-P_7bnbCtfo4OGYlWc5UE1_7EgBPiuyJBQ4pEqoRrlNTEXDA"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "syFDYyVXcUzd6hc61qXbK_1mvCYka27BH49Ze00SQmuM3XadhIU7xg-ALHnL5xap2MUzM5d3NEZOz_Df19ABDw"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
@@ -850,6 +850,42 @@ Generado el 2026-12-14.
 - test_g2_supr_solo_actua_con_foco_en_tabla
 - test_grafito_primario_se_distingue_del_fondo_y_texto_legible
 - test_m6_modern_date_edit_no_tiene_blanco_fijo
+
+## tests/test_redondeo_aj.py (33)
+
+- test_tabla_completa_0_a_9[0-0]
+- test_tabla_completa_0_a_9[1--1]
+- test_tabla_completa_0_a_9[2--2]
+- test_tabla_completa_0_a_9[3--3]
+- test_tabla_completa_0_a_9[4--4]
+- test_tabla_completa_0_a_9[5--5]
+- test_tabla_completa_0_a_9[6-4]
+- test_tabla_completa_0_a_9[7-3]
+- test_tabla_completa_0_a_9[8-2]
+- test_tabla_completa_0_a_9[9-1]
+- test_ejemplos_del_enunciado
+- test_por_defecto_legal_y_sin_redondeo_cobra_exacto
+- test_descuento_antes_del_redondeo
+- test_medios_que_no_redondean[credito]
+- test_medios_que_no_redondean[debito]
+- test_medios_que_no_redondean[transferencia]
+- test_medios_que_no_redondean[fiado]
+- test_medios_que_no_redondean[mixto]
+- test_peso_y_producto_comun
+- test_cierre_e_historial_usan_lo_cobrado
+- test_reportes_y_csv_sin_doble_conteo
+- test_devolucion_por_partes_cierra_exacto[637--1-esperados0]
+- test_devolucion_por_partes_cierra_exacto[979-3-esperados1]
+- test_devolucion_varias_lineas_peso_y_descuento
+- test_anulacion_no_deja_residuo
+- test_comprobante_muestra_redondeo_con_signo_y_vuelto
+- test_vista_previa_del_cobro
+- test_dte_va_por_las_lineas_y_las_notas_suman_la_boleta
+- test_api_config_y_paridad_con_local
+- test_api_sin_redondeo_lo_decide_la_caja_1
+- test_api_solo_lectura_bloquea
+- test_pantalla_cobra_redondeado_en_caja_cliente
+- test_migracion_dos_veces_deja_lo_viejo_en_cero
 
 ## tests/test_report_service.py (4)
 

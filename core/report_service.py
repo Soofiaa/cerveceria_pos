@@ -115,6 +115,16 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
             total_revenue -= dev_monto
             total_profit -= dev_ganancia
 
+        # Fase AJ: el redondeo del efectivo vive en la cabecera, no en las lineas: se suma una vez
+        # (ventas vigentes en su fecha, devoluciones en la suya) al ingreso y a la ganancia.
+        redondeo = cur.execute("""
+            SELECT (SELECT IFNULL(SUM(redondeo), 0) FROM sales
+                    WHERE date(created_at) BETWEEN ? AND ? AND status <> 'anulada')
+                 - (SELECT IFNULL(SUM(redondeo), 0) FROM devoluciones WHERE date(creado_en) BETWEEN ? AND ?)
+        """, (d1, d2, d1, d2)).fetchone()[0]
+        total_revenue += int(redondeo)
+        total_profit += int(redondeo)
+
         # Número de ventas distintas en el rango (mismo JOIN/filtro que arriba,
         # pero contando ventas -no líneas de detalle- una sola vez cada una).
         cur.execute("""
@@ -186,6 +196,8 @@ def top_products(date_from, date_to, limit:int=10) -> List[Dict[str, Any]]:
 
     Fase AE: se agrupa por nombre Y modo de venta (snapshot de la línea), así nunca
     se suman unidades con gramos. En filas 'peso' qty son gramos (la UI muestra kg).
+    Fase AJ: es por línea, sin el redondeo del efectivo (es de la venta, no de un producto);
+    por eso su suma puede diferir del total del resumen en esos pesos.
     """
     d1, d2 = _to_date_str(date_from), _to_date_str(date_to)
     with get_conn() as con:
