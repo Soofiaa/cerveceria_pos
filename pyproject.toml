@@ -19,6 +19,8 @@ dependencies = [
     "qrcode==7.4.2",
     # Fase T: verificacion Ed25519 de la licencia firmada.
     "cryptography==46.0.3",
+    # Fase AL: fotos de productos (ya venia como dependencia de fpdf2; ahora se usa directo).
+    "pillow==13.0.0",
 ]
 
 [tool.flet]

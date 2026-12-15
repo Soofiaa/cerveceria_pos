@@ -21,6 +21,7 @@ import base64
 import flet as ft
 
 import base64
+from core import foto_service as fotos
 from core import product_backup_service as pbs
 from core import product_service as ps
 from core import category_service as cs
@@ -28,6 +29,8 @@ from core import licencia as core_licencia
 from core.utils_format import fmt_money as _fmt_money, parse_money
 from core.venta_peso import PESO, UNIDAD, fmt_kg_input, fmt_precio, fmt_qty, parse_kilos
 from flet_app import multicaja
+from flet_app.api_client import ApiError, SinConexion
+from flet_app.backend import LocalBackend
 from flet_app.config_view import _ip_local, _qr_svg, INVENTARIO_PUERTO
 
 TEXT = "#1c2833"
@@ -82,6 +85,14 @@ def leer_stock_campo(txt, sale_mode):
         return parse_kilos(txt) or 0
     v = _parse_money_or_none(txt)
     return 0 if v is None else v
+
+
+def foto_img(data, width, height=None):
+    """Fase AL: imagen de una foto ya leida (bytes). Solo se llama con bytes reales; si aun asi
+    no se puede dibujar, queda un cuadro vacio en vez del error rojo de Flet."""
+    height = width if height is None else height
+    return ft.Image(src=data, width=width, height=height, fit=ft.BoxFit.COVER, border_radius=8,
+                    error_content=ft.Container(width=width, height=height), gapless_playback=True)
 
 
 def _state_style(bg, fg, radius=10):
@@ -154,7 +165,9 @@ class ProductosView(ft.Column):
                 ft.DataColumn(ft.Text("Stock mín.", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Estado", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Acciones", color=TEXT, weight=ft.FontWeight.BOLD)),
+                ft.DataColumn(ft.Text("Foto", color=TEXT, weight=ft.FontWeight.BOLD)),
             ],
+            data_row_max_height=72,  # Fase AL: cabe la miniatura de 56 px
         )
         # FilePicker es un Service: al construirlo se registra solo en la
         # pagina. NO va en page.overlay: ahi el cliente lo trata como
@@ -374,6 +387,7 @@ class ProductosView(ft.Column):
                         ft.DataCell(ft.Text(fmt_qty(min_stock, modo), color=TEXT)),
                         ft.DataCell(ft.Text(estado, color=ERROR if low else TEXT)),
                         ft.DataCell(ft.Row(acciones, spacing=0)),
+                        ft.DataCell(self._celda_foto(p)),
                     ]
                 )
             )
@@ -690,6 +704,101 @@ class ProductosView(ft.Column):
         self._ask_confirm(
             "Reactivar producto", f'¿Reactivar "{name}"?', do_reactivate
         )
+
+    # ---------- Foto (Fase AL) ----------
+    def _celda_foto(self, p):
+        """Miniatura de la foto (tocar = cambiarla), o "Agregar foto" para el admin."""
+        data = fotos.leer(p.get("foto"))
+        puede = not self.read_only and not is_common_product(p)
+
+        async def abrir(e=None):
+            await self.open_foto_dialog(p, LocalBackend())
+
+        if data is not None:
+            return ft.Container(
+                foto_img(data, 56), width=56, height=56, border_radius=8,
+                on_click=abrir if puede else None, tooltip="Cambiar foto" if puede else None,
+            )
+        if not puede:
+            return ft.Text("")
+        return ft.TextButton("Agregar foto", on_click=abrir, height=48, style=ft.ButtonStyle(color=PRIMARY))
+
+    async def open_foto_dialog(self, product, backend):
+        """Elegir, cambiar o quitar la foto de un producto. Va por `backend`: en una caja cliente
+        la foto se sube a la Caja 1, que la valida y la guarda."""
+        if self._blocked():
+            return
+        pid, name = product["id"], product["name"]
+        actual = {"foto": product.get("foto")}
+        preview = ft.Container(width=240, height=240, border_radius=12, bgcolor=SURFACE2,
+                               alignment=ft.Alignment.CENTER)
+        error_lbl = ft.Text("", color=ERROR)
+        btn_quitar = ft.TextButton("Quitar foto", height=48, style=ft.ButtonStyle(color=ERROR))
+
+        def pintar():
+            data = backend.foto(actual["foto"]) if actual["foto"] else None
+            preview.content = foto_img(data, 240) if data is not None else ft.Text("Sin foto", color=MUTED)
+            btn_quitar.visible = bool(actual["foto"])
+
+        def listo():
+            pintar()
+            self._page.update()
+            if not backend.is_remote:  # en una caja cliente esta vista no se usa
+                self.load_data()
+            self._notify_changed()
+
+        async def elegir(e=None):
+            try:
+                files = await self.picker.pick_files(
+                    dialog_title="Elegir foto", file_type=ft.FilePickerFileType.CUSTOM,
+                    allowed_extensions=["jpg", "jpeg", "png", "webp"],
+                )
+            except Exception as exc:
+                error_lbl.value = f"No se pudo abrir el diálogo: {exc}"
+                self._page.update()
+                return
+            if not files:
+                return
+            try:
+                with open(files[0].path, "rb") as f:
+                    data = f.read(fotos.MAX_BYTES + 1)
+                actual["foto"] = backend.set_foto(pid, data)
+            except (OSError, TypeError):
+                error_lbl.value = "No se pudo leer el archivo elegido."
+            except (ValueError, core_licencia.SoloLecturaError, SinConexion, ApiError) as exc:
+                error_lbl.value = str(exc)
+            else:
+                error_lbl.value = ""
+            listo()
+
+        def quitar(e=None):
+            try:
+                backend.quitar_foto(pid)
+            except (ValueError, core_licencia.SoloLecturaError, SinConexion, ApiError) as exc:
+                error_lbl.value = str(exc)
+                self._page.update()
+                return
+            actual["foto"] = None
+            error_lbl.value = ""
+            listo()
+
+        btn_quitar.on_click = quitar
+        pintar()
+        dlg = ft.AlertDialog(
+            title=ft.Text(f"Foto de {name}", color=TEXT),
+            content=ft.Column(
+                [preview, ft.Text("JPG, PNG o WebP. Se achica sola a 800 px.", color=MUTED, size=12), error_lbl],
+                tight=True, width=260,
+            ),
+            bgcolor=WHITE,
+        )
+        dlg.actions = [
+            ft.FilledButton("Elegir foto...", on_click=elegir, height=48, style=_state_style(PRIMARY, PRIMARY_TEXT)),
+            btn_quitar,
+            ft.TextButton("Cerrar", height=48, on_click=lambda e: self._close_dialog(dlg),
+                          style=ft.ButtonStyle(color=PRIMARY)),
+        ]
+        self._display_dialog(dlg)
 
     # ---------- Exportar CSV ----------
     async def _export_csv(self, e=None):

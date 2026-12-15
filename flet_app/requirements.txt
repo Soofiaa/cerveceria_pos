@@ -8,3 +8,5 @@ flask==3.1.3
 requests==2.34.2
 # Fase T: verificacion Ed25519 de la licencia firmada.
 cryptography==46.0.3
+# Fase AL: fotos de productos (validar, girar segun EXIF y achicar). Ya venia con fpdf2.
+pillow==13.0.0

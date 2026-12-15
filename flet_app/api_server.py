@@ -10,6 +10,8 @@ Alcance: solo el flujo de POS. Autenticacion por clave compartida
 de confianza). El servidor no se empaqueta en esta fase.
 """
 
+import base64
+import binascii
 import hmac
 import logging
 import os
@@ -26,6 +28,7 @@ from core import config as core_config
 from core import db_manager
 from core import dte_service as dte
 from core import fiado_service as fs
+from core import foto_service as fotos
 from core import licencia
 from core import product_service as ps
 from core import report_service as rs
@@ -39,6 +42,8 @@ from flet_app.multicaja import ensure_api_token, ensure_inventory_key
 API_VERSION = 1
 PAY_METHODS = ss.PAY_METHODS
 _STARTED = time.time()  # para uptime_s en /api/health
+# Fase AL: la foto viaja en base64 (4/3 del archivo) dentro del JSON.
+MAX_BODY_FOTO = fotos.MAX_BYTES * 4 // 3 + 4096
 
 _LOG_SEGURIDAD = None
 _LOG_PATH = os.path.join(core_config.USER_DATA_DIR, "api_seguridad.log")
@@ -117,6 +122,7 @@ def _int(value, name, minimum=None):
 def create_app():
     app = Flask(__name__)
     app.json.ensure_ascii = False  # tildes y ñ legibles en la respuesta
+    app.config["MAX_CONTENT_LENGTH"] = MAX_BODY_FOTO  # ninguna request lee un cuerpo mayor
 
     @app.before_request
     def _auth():
@@ -150,6 +156,10 @@ def create_app():
     @app.errorhandler(405)
     def _bad_method(_e):
         return _err("Metodo no permitido.", 405)
+
+    @app.errorhandler(413)
+    def _muy_grande(_e):
+        return _err(f"{fotos.MSG_NO_SIRVE}: pesa más de {fotos.MAX_BYTES // (1024 * 1024)} MB.", 413)
 
     @app.errorhandler(licencia.SoloLecturaError)
     def _solo_lectura(exc):
@@ -574,6 +584,40 @@ def create_app():
             return jsonify(compras.registrar_merma(product_id, body.get("qty"), body.get("motivo"), user_id=_uid()))
         except ValueError as exc:
             return _err_valor(exc)
+
+    # ---------- Fotos (Fase AL): solo admin sube o quita; se piden por hash ----------
+    @app.post("/api/products/<int:product_id>/foto")
+    def product_foto_set(product_id):
+        if (request.content_length or 0) > MAX_BODY_FOTO:
+            return _err(f"{fotos.MSG_NO_SIRVE}: pesa más de {fotos.MAX_BYTES // (1024 * 1024)} MB.", 413)
+        data = _json_body().get("data")
+        try:
+            raw = base64.b64decode(data, validate=True) if isinstance(data, str) else None
+        except (binascii.Error, ValueError):
+            raw = None
+        if not raw:
+            return _err("data debe ser la imagen en base64.", 400)
+        try:
+            return jsonify({"foto": fotos.set_foto(product_id, raw, user_id=_uid())}), 201
+        except ValueError as exc:
+            if str(exc).startswith(fotos.MSG_NO_SIRVE):
+                return _err(str(exc), 400)
+            return _err_valor(exc)
+
+    @app.delete("/api/products/<int:product_id>/foto")
+    def product_foto_quitar(product_id):
+        try:
+            fotos.quitar_foto(product_id, user_id=_uid())
+        except ValueError as exc:
+            return _err_valor(exc)
+        return jsonify({"ok": True})
+
+    @app.get("/api/fotos/<h>")
+    def foto_get(h):
+        data = fotos.leer(h)  # solo un hash valido de un archivo de la carpeta de fotos
+        if data is None:
+            return _err("La foto no existe.", 404)
+        return jsonify({"data": base64.b64encode(data).decode("ascii")})
 
     # ---------- Movimientos de caja (Fase AG): turno de quien llama, en su caja ----------
     def _caja():

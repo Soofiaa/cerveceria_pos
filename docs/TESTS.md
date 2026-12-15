@@ -5,7 +5,7 @@
 
 Generado el 2026-12-15.
 
-**Total de tests: 997** en 54 archivos.
+**Total de tests: 1045** en 55 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -545,6 +545,57 @@ Generado el 2026-12-15.
 - test_fmt_money_behavior
 - test_fmt_money_identity
 
+## tests/test_fotos_al.py (48)
+
+- test_migracion_idempotente
+- test_acepta_jpg_png_webp_y_guarda_jpeg[JPEG]
+- test_acepta_jpg_png_webp_y_guarda_jpeg[PNG]
+- test_acepta_jpg_png_webp_y_guarda_jpeg[WEBP]
+- test_rechaza_lo_que_no_es_imagen_util[-vac\xedo]
+- test_rechaza_lo_que_no_es_imagen_util[no soy una imagen-no es una imagen]
+- test_rechaza_lo_que_no_es_imagen_util[GIF87a,\x01\xc8\x00\x81\x00\x00\xc8\x1e\x1e\x00\x00\x00\x00\x00\x00\x00\x00\x00,\x00\x00\x00\x00,\x01\xc8\x00@\x08\xff\x00\x01\x08\x1cH\xb0\xa0\xc1\x83\x08\x13*\\xc8\xb0\xa1\xc3\x87\x10#J\x9cH\xb1\xa2\xc5\x8b\x183j\xdc\xc8\xb1\xa3\xc7\x8f C\x8a\x1cI\xb2\xa4\xc9\x93(S\xaa\\xc9\xb2\xa5\xcb\x970c\xca\x9cI\xb3\xa6\xcd\x9b8s\xea\xdc\xc9\xb3\xa7\xcf\x9f@\x83\n\x1dJ\xb4\xa8\xd1\xa3H\x93*]\xca\xb4\xa9\xd3\xa7P\xa3J\x9dJ\xb5\xaa\xd5\xabX\xb3j\xdd\xca\xb5\xab\xd7\xaf`\xc3\x8a\x1dK\xb6\xac\xd9\xb3h\xd3\xaa]\xcb\xb6\xad\xdb\xb7p\xe3\xca\x9dK\xb7\xae\xdd\xbbx\xf3\xea\xdd\xcb\xb7\xaf\xdf\xbf\x80\x03\x0b\x1eL\xb8\xb0\xe1\xc3\x88\x13+^\xcc\xb8\xb1\xe3\xc7\x90#K\x9eL\xb9\xb2\xe5\xcb\x983k\xde\xcc\xb9\xb3\xe7\xcf\xa0C\x8b\x1eM\xba\xb4\xe9\xd3\xa8S\xab^\xcd\xba\xb5\xeb\xd7\xb0c\xcb\x9eM\xbb\xb6\xed\xdb\xb8s\xeb\xde\xcd\xbb\xb7\xef\xdf\xc0\x83\x0b\x1fN\xbc\xb8\xf1\xe3\xc8\x93+_\xce\xbc\xb9\xf3\xe7\xd0\xa3K\x9fN\xbd\xba\xf5\xeb\xd8\xb3k\xdf\xce\xbd\xbb\xf7\xef\xe0\xc3\x8b\x94\x1fO\xbe\xbc\xf9\xf3\xe8\xd3\xab_\xcf\xbe\xbd\xfb\xf7\xf0\xe3\xcb\x9fO\xbf\xbe\xfd\xfb\xf8\xf3\xeb\xdf\xcf\xbf\xbf\xff\xff\x00\x06(\xe0\x80\x04\x16h\xe0\x81\x08&\xa8\xe0\x82\x0c6\xe8\xe0\x83\x10F(\xe1\x84\x14Vh\xe1\x85\x18f\xa8\xe1\x86\x1cv\xe8\xe1\x87 \x86(\xe2\x88$\x96h\xe2\x89(\xa6\xa8\xe2\x8a,\xb6\xe8\xe2\x8b0\xc6(\xe3\x8c4\xd6h\xe3\x8d8\xe6\xa8\xe3\x8e<\xf6\xe8\xe3\x8f@\x06)\xe4\x90D\x16i\xe4\x91H&\xa9\xe4\x92L6\xe9\xe4\x93PF)\xe5\x94TVi\xe5\x95Xf\xb9c@\x00;-JPG, PNG o WebP]
+- test_rechaza_lo_que_no_es_imagen_util[\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x01,\x00\x00\x00\xc8\x08\x02\x00\x00\x00\xdd\xbdK\x02\x00\x00\x02FIDATx\x9c\xed\xd51\x11\x000\x0c\x03\xb1\xb4@\xc2\x1fJa\x15\xc6-no es una imagen]
+- test_limites_de_peso_y_dimensiones
+- test_orientacion_exif_y_achica_sin_deformar
+- test_hash_estable_y_un_solo_archivo
+- test_transparencia_queda_sobre_blanco
+- test_cambiar_y_quitar
+- test_foto_compartida_no_se_borra_mientras_otro_la_usa
+- test_producto_comun_no_lleva_foto
+- test_producto_inexistente
+- test_cajero_no_cambia_la_foto
+- test_solo_lectura_bloquea_cambios_no_la_vista
+- test_subida_interrumpida_no_deja_media_foto_ni_cambia_el_producto
+- test_si_falla_la_base_no_queda_el_archivo_nuevo
+- test_solo_hash_valido_lleva_a_un_archivo[../cerveceria]
+- test_solo_hash_valido_lleva_a_un_archivo[..\\x]
+- test_solo_hash_valido_lleva_a_un_archivo[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
+- test_solo_hash_valido_lleva_a_un_archivo[AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]
+- test_solo_hash_valido_lleva_a_un_archivo[gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg]
+- test_solo_hash_valido_lleva_a_un_archivo[None]
+- test_solo_hash_valido_lleva_a_un_archivo[5]
+- test_solo_hash_valido_lleva_a_un_archivo[]
+- test_api_subir_y_bajar_con_token
+- test_api_rechaza_imagen_invalida_con_mensaje
+- test_api_cajero_y_solo_lectura_reciben_403
+- test_api_no_sale_de_la_carpeta_de_fotos[/api/fotos/..%2Fcerveceria.db]
+- test_api_no_sale_de_la_carpeta_de_fotos[/api/fotos/../test.db]
+- test_api_no_sale_de_la_carpeta_de_fotos[/api/fotos/000000000000000000000000000000000000000000000000000000000000000]
+- test_api_no_sale_de_la_carpeta_de_fotos[/api/fotos/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff]
+- test_api_subida_demasiado_grande
+- test_cliente_cachea_y_no_vuelve_a_bajar
+- test_cliente_sin_red_o_sin_archivo_queda_sin_foto
+- test_cliente_admin_sube_la_foto_a_la_caja_1
+- test_paridad_local_y_remota
+- test_respaldo_incluye_fotos_sin_recopiar
+- test_csv_no_exporta_rutas_y_uno_antiguo_no_borra_la_foto
+- test_tarjetas_con_y_sin_foto
+- test_sin_fotos_la_tarjeta_queda_como_antes
+- test_mantener_apretado_solo_para_admin
+- test_productos_admin_elige_cambia_y_quita
+- test_productos_imagen_mala_muestra_mensaje
+- test_productos_cajero_y_solo_lectura_solo_ven
+
 ## tests/test_ganancia_reportes_h.py (2)
 
 - test_ganancia_y_margen
@@ -629,7 +680,7 @@ Generado el 2026-12-15.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "e8teX_Ez4YrImh9eiK6WqO10FrAhvcRdfn7qJqFeuYG8FBbGCG2X9n_ZlJccpBc8RLewF09vNPid6xCW4M-YCg"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "AdwckgayKvi4Jtblo3eaiELIyEsegISrOaEdipjRdE_jXRfzrww-RZSksUH4wrOXEdvE06nNBAlwIof9CkD_DA"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 

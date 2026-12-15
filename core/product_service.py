@@ -113,7 +113,7 @@ def get_product(product_id: int) -> Optional[Dict[str, Any]]:
         cur = con.cursor()
         cur.execute("""
             SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
-                   p.sale_mode
+                   p.sale_mode, p.foto
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             WHERE p.id=?
@@ -133,6 +133,7 @@ def get_product(product_id: int) -> Optional[Dict[str, Any]]:
             "category_id": r[8],
             "category_name": r[9],
             "sale_mode": r[10],
+            "foto": r[11],
         }
 
 
@@ -161,7 +162,7 @@ def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str
 
         cur.execute(f"""
             SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
-                   p.sale_mode
+                   p.sale_mode, p.foto
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             {where_sql}
@@ -181,6 +182,7 @@ def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str
                 "category_id": r[8],
                 "category_name": r[9],
                 "sale_mode": r[10],
+                "foto": r[11],
             }
             for r in rows
         ]

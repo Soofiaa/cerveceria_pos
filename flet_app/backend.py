@@ -10,9 +10,14 @@ Mismos nombres que core: ts.list_open_tickets -> backend.list_open_tickets,
 etc. Las diferencias estan en cobrar() y receipt(), que cubren las dos formas.
 """
 
+import hashlib
+import os
+
 from core import caja_service as caja
 from core import compras_service as cs
+from core import config as core_config
 from core import db_manager
+from core import foto_service as fotos
 from core import dte_service as dte
 from core import fiado_service as fs
 from core import product_service as ps
@@ -24,6 +29,11 @@ from core import user_service as us
 from flet_app import boletas as bol
 from flet_app.api_client import ApiClient, ApiError, SinConexion  # noqa: F401  (re-export)
 from flet_app.multicaja import get_caja_settings
+
+
+def carpeta_cache_fotos():
+    """Fase AL: copia local de las fotos de la Caja 1 en una caja cliente (no tiene base propia)."""
+    return os.path.join(core_config.USER_DATA_DIR, "fotos_cache")
 
 
 class LocalBackend:
@@ -124,17 +134,59 @@ class LocalBackend:
     def ping(self):
         return True
 
+    # fotos (Fase AL)
+    def set_foto(self, product_id, data):
+        return fotos.set_foto(product_id, data)
+
+    quitar_foto = staticmethod(fotos.quitar_foto)
+    foto = staticmethod(fotos.leer)
+
 
 class RemoteBackend(ApiClient):
     """Caja cliente: todo por la API de la Caja 1. Sin base local."""
 
     is_remote = True
 
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._fotos_sin_archivo = set()
+
     def start(self):
         """No hay nada que preparar: ni bootstrap ni base local."""
 
     def ping(self):
         return self.is_alive()
+
+    def foto(self, h):
+        """Fase AL: bytes de la foto desde la cache local; si falta, se baja de la Caja 1 una sola vez.
+        Sin red, sin foto en la Caja 1 o con datos que no calzan con el hash: None (tarjeta sin foto)."""
+        if not fotos.es_hash(h):
+            return None
+        p = fotos.ruta(h, carpeta_cache_fotos())
+        if p:
+            with open(p, "rb") as f:
+                return f.read()
+        if h in self._fotos_sin_archivo:
+            return None
+        try:
+            data = self.descargar_foto(h)
+        except ApiError:
+            self._fotos_sin_archivo.add(h)  # no esta en la Caja 1: no preguntar en cada tecla
+            return None
+        except (SinConexion, ValueError):
+            return None
+        if hashlib.sha256(data).hexdigest() != h:
+            return None
+        try:
+            fotos.escribir_atomico(os.path.join(carpeta_cache_fotos(), h + ".jpg"), data)
+        except OSError:
+            pass  # sin cache igual se muestra; se vuelve a bajar la proxima vez
+        return data
+
+    def set_foto(self, product_id, data):
+        h = super().set_foto(product_id, data)
+        self._fotos_sin_archivo.discard(h)
+        return h
 
     def receipt(self, sale_id, received=None):
         """Datos de la venta que devuelve el servidor; el recibido y vuelto se calculan aqui
