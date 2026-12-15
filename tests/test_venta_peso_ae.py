@@ -575,7 +575,9 @@ def test_pos_buscar_producto_por_peso_abre_dialogo_y_suma_en_la_linea(temp_db):
     _run(search.on_submit)
     dlg = _dialogs(page)[-1]
     peso_in, preview, error = dlg.content.controls
-    assert peso_in.label == "Peso" and ts.list_items(ts.list_open_tickets()[0]["id"]) == []
+    assert peso_in.label == "Peso (en gramos)" and ts.list_items(ts.list_open_tickets()[0]["id"]) == []
+    # Ayuda siempre visible bajo el campo (helper), no solo el hint que se borra al escribir.
+    assert peso_in.helper == "Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350."
     confirm = dlg.actions[0]
     assert confirm.disabled is True               # sin peso no se confirma
 
@@ -637,7 +639,7 @@ def test_pos_producto_por_unidad_se_agrega_directo(temp_db):
     search, _, _ = _pos(page)
     search.value = "7801"
     _run(search.on_submit)
-    assert not any(d.content.controls[0].label == "Peso" for d in _dialogs(page)
+    assert not any(d.content.controls[0].label == "Peso (en gramos)" for d in _dialogs(page)
                    if isinstance(d.content, ft.Column) and d.content.controls)
     (item,) = ts.list_items(ts.list_open_tickets()[0]["id"])
     assert (item["qty"], item["line_total"]) == (1, 1190)

@@ -629,7 +629,7 @@ Generado el 2026-12-14.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "kixln-pFsFMsdFvw1XHS6deF8wPIts9rIkjQ9_axoBghTbTGxDPLZQHHQjordKI0hun2UMbulr4uEGaVqe0fBA"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "syFDYyVXcUzd6hc61qXbK_1mvCYka27BH49Ze00SQmuM3XadhIU7xg-ALHnL5xap2MUzM5d3NEZOz_Df19ABDw"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 

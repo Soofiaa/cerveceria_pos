@@ -1232,8 +1232,10 @@ def main(page: ft.Page, restore=None):
         precio = int(item["unit_price"] if item else product["sale_price"])
         nombre = item["product_name"] if item else product["name"]
         peso_in = ft.TextField(
-            label="Peso",
+            label="Peso (en gramos)",
             hint_text="Gramos (350) o kilos (0,350)",
+            helper="Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350.",
+            helper_style=ft.TextStyle(color=MUTED),
             # Siempre con 3 decimales: "2" se leeria como 2 gramos, "2,000" son 2 kg.
             value=f'{int(item["qty"]) // 1000},{int(item["qty"]) % 1000:03d}' if item else "",
             autofocus=True,
