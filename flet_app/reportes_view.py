@@ -121,6 +121,14 @@ class ReportesView(ft.Column):
             ],
         )
 
+        # Fase AI: historial de turnos (por fecha de apertura); un turno abierto no muestra dinero.
+        self.turnos_table = ft.DataTable(
+            column_spacing=18, horizontal_margin=8, heading_row_height=36,
+            columns=[ft.DataColumn(ft.Text(t), numeric=t in ("Fondo", "Esperado", "Contado", "Diferencia"))
+                     for t in ("Quién", "Caja", "Abierto", "Cerrado", "Fondo", "Esperado", "Contado",
+                               "Diferencia", "")],
+        )
+
         self.btn_ver = ft.FilledButton("Ver", on_click=lambda e: self.load_data())
         self.btn_hoy = ft.OutlinedButton("Hoy", on_click=lambda e: self.set_rango("hoy"))
         self.btn_7dias = ft.OutlinedButton("Últimos 7 días", on_click=lambda e: self.set_rango("7dias"))
@@ -169,6 +177,9 @@ class ReportesView(ft.Column):
                 expand=True,
                 vertical_alignment=ft.CrossAxisAlignment.START,
             ),
+            ft.Divider(),
+            ft.Text("Turnos", size=20, weight=ft.FontWeight.BOLD),
+            ft.Row([self.turnos_table], scroll=ft.ScrollMode.AUTO),
             ft.Divider(),
             ft.Row([ft.Text("Lista de compras", size=20, weight=ft.FontWeight.BOLD), self.btn_pdf], spacing=10),
             ft.Column([self.lista_compras_container], scroll=ft.ScrollMode.AUTO, expand=True),
@@ -254,6 +265,7 @@ class ReportesView(ft.Column):
             self.txt_count.value = "0"
             self.sales_table.rows = []
             self.top_table.rows = []
+            self.turnos_table.rows = []
             self._page.update()
             return
         self.msg.color = self.colors["secondary"]
@@ -262,6 +274,7 @@ class ReportesView(ft.Column):
             s = self.backend.report_summary(d1, d2)
             sales = self.backend.report_sales(d1, d2)
             top = self.backend.report_top_products(d1, d2)
+            turnos = self.backend.list_turns(d1, d2)
         except (SinConexion, ApiError):
             self.msg.value = "Sin conexión con la Caja 1: no se pueden cargar los reportes."
             self.msg.color = self.colors["danger"]
@@ -269,8 +282,10 @@ class ReportesView(ft.Column):
             self.txt_count.value = "0"
             self.sales_table.rows = []
             self.top_table.rows = []
+            self.turnos_table.rows = []
             self._page.update()
             return
+        self.turnos_table.rows = [self._build_turno_row(t) for t in turnos]
 
         self.txt_total.value = _fmt_money(s["total"])
         self.txt_count.value = str(s["tickets"])
@@ -431,6 +446,73 @@ class ReportesView(ft.Column):
         cells.append(ft.DataCell(ft.Text(self._dte_label(v.get("dte_estado")))))
         cells.append(ft.DataCell(ft.Text(v.get("user_nombre") or "—")))  # ventas antiguas: sin usuario
         return ft.DataRow(cells=cells)
+
+    # ---------- Historial de turnos (Fase AI) ----------
+    def _build_turno_row(self, t):
+        txt = lambda s, color=None: ft.DataCell(ft.Text(s, color=color))  # noqa: E731
+        if t["estado"] == "abierto":
+            # Conteo ciego: mientras el turno siga abierto no se muestra nada de dinero salvo el fondo.
+            return ft.DataRow(cells=[txt(t["usuario"]), txt(t["caja"]), txt(fmt_fecha_hora(t["abierto"])),
+                                     txt("Abierto"), txt(_fmt_money(t["fondo"])), txt("—"), txt("—"), txt("—"),
+                                     txt("")])
+        dif = t["diferencia"] or 0
+        return ft.DataRow(cells=[
+            txt(t["usuario"]), txt(t["caja"]), txt(fmt_fecha_hora(t["abierto"])), txt(fmt_fecha_hora(t["cerrado"])),
+            txt(_fmt_money(t["fondo"])), txt(_fmt_money(t["esperado"] or 0)), txt(_fmt_money(t["contado"] or 0)),
+            txt(_fmt_money(dif), self.colors["danger"] if dif < 0 else None),
+            ft.DataCell(ft.TextButton("Detalle", on_click=lambda e, tid=t["id"]: self._open_turno(tid))),
+        ])
+
+    def _open_turno(self, turno_id):
+        try:
+            d = self.backend.detalle_turno(turno_id)
+        except SinConexion:
+            self._show_message("Sin conexión con la Caja 1.")
+            return
+        except (ApiError, ValueError) as exc:
+            self._show_message(str(exc))
+            return
+        c = self.colors["text"]
+        lineas = [
+            ft.Text(f'{d["usuario"]} · {d["caja"]} · {fmt_fecha_hora(d["abierto"])} a {fmt_fecha_hora(d["cerrado"])}',
+                    color=c),
+            ft.Text(f'Fondo: {_fmt_money(d["fondo"])} · Esperado: {_fmt_money(d["esperado"] or 0)} · '
+                    f'Contado: {_fmt_money(d["contado"] or 0)}', color=c),
+            ft.Text(f'Diferencia: {_fmt_money(d["diferencia"] or 0)}',
+                    color=self.colors["danger"] if (d["diferencia"] or 0) < 0 else c),
+            ft.Text(f'Cerró: {d.get("cerrado_por") or "—"}', color=c),
+            ft.Text(f'Tarjeta: {_fmt_money(d["tarjeta"])}' + (" (calculada)" if d["tarjeta_calculada"] else ""),
+                    color=c),
+            ft.Text("Movimientos de caja", weight=ft.FontWeight.BOLD, color=c),
+        ]
+        lineas += [ft.Text(f'{m["tipo"]} · {_fmt_money(m["monto"])} · {m["motivo"]} · {m.get("usuario") or "—"}'
+                           + (f' · ANULADO por {m.get("anulado_por") or "—"}' if m["estado"] == "anulado" else ""),
+                           color=self.colors["secondary"] if m["estado"] == "anulado" else c)
+                   for m in d["movimientos"]] or [ft.Text("Sin movimientos.", color=self.colors["secondary"])]
+        lineas.append(ft.Text("Devoluciones", weight=ft.FontWeight.BOLD, color=c))
+        lineas += [ft.Text(f'Venta #{x["sale_id"]} · {_fmt_money(x["monto_total"])} · {x["medio"]}', color=c)
+                   for x in d["devoluciones"]] or [ft.Text("Sin devoluciones.", color=self.colors["secondary"])]
+        dlg = ft.AlertDialog(
+            title=ft.Text(f"Turno #{turno_id}", color=c),
+            content=ft.Column(lineas, tight=True, scroll=ft.ScrollMode.AUTO, spacing=6),
+            bgcolor=self.colors["surface"],
+        )
+
+        def close(e):
+            dlg.open = False
+            self._page.update()
+
+        dlg.actions = [ft.TextButton("Cerrar", on_click=close, style=ft.ButtonStyle(color=self.colors["primary"]))]
+
+        async def on_dismiss(e):
+            if dlg in self._page.overlay:
+                self._page.overlay.remove(dlg)
+            self._page.update()
+
+        dlg.on_dismiss = on_dismiss
+        self._page.overlay.append(dlg)
+        dlg.open = True
+        self._page.update()
 
     def _confirm_annul(self, sale_id, total):
         if licencia.solo_lectura():

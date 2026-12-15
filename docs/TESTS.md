@@ -5,7 +5,7 @@
 
 Generado el 2026-12-14.
 
-**Total de tests: 915** en 51 archivos.
+**Total de tests: 928** en 52 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -550,6 +550,22 @@ Generado el 2026-12-14.
 - test_ganancia_y_margen
 - test_margen_con_total_cero
 
+## tests/test_historial_turnos_ai.py (13)
+
+- test_migracion_dos_veces_y_turno_antiguo_queda_null
+- test_cierre_guarda_la_tarjeta
+- test_lista_por_rango_de_apertura_y_orden
+- test_turno_abierto_sin_esperado_ni_detalle
+- test_detalle_con_movimientos_vigente_y_anulado_y_devoluciones
+- test_anulacion_posterior_no_reescribe_el_cierre
+- test_detalle_inexistente
+- test_cajero_rechazado
+- test_solo_lectura_puede_ver
+- test_api_paridad_con_local
+- test_api_turno_abierto_sin_dinero
+- test_api_permisos_rango_y_solo_lectura
+- test_ui_tabla_ciega_diferencia_roja_y_detalle
+
 ## tests/test_inventario_e2.py (8)
 
 - test_inventory_snapshot_orden_categoria_y_faltantes
@@ -613,7 +629,7 @@ Generado el 2026-12-14.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "_RSqrZe4cUODGG_qa6LAerdmUXIgeHMg6VmstGT2ExWfsPZi4xo9suTGYRY2gwrpH_zmbJgcbpoAlwe2df7CAQ"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "sUWiNnQye9DGC5ocoKKB6wvAHZ-Zsrdl_SBkhq-P_7bnbCtfo4OGYlWc5UE1_7EgBPiuyJBQ4pEqoRrlNTEXDA"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 

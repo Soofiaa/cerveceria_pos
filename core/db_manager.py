@@ -745,6 +745,15 @@ def migrate_descuentos_ah():
         con.commit()
 
 
+def migrate_historial_ai():
+    """Fase AI: lo cobrado con tarjeta queda guardado al cerrar el turno. Idempotente;
+    los turnos anteriores quedan en NULL (el historial lo calcula y lo marca)."""
+    with get_conn() as con:
+        if not _column_exists(con, "turnos", "tarjeta_total"):
+            con.execute("ALTER TABLE turnos ADD COLUMN tarjeta_total INTEGER")
+        con.commit()
+
+
 def _backup_db_if_exists(db_path):
     """Crea un respaldo diario de la base existente antes de tocarla.
 
@@ -882,6 +891,7 @@ def bootstrap():
         con.commit()
     migrate_movimientos_caja_ag()  # despues de turnos y users
     migrate_descuentos_ah()
+    migrate_historial_ai()
 
     ensure_common_product_exists()
 

@@ -105,6 +105,7 @@ def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int) -> Dict[s
         # movimiento de caja entra al turno entre el calculo y el cierre.
         cur.execute("BEGIN IMMEDIATE")
         esperado = get_expected_cash(turno_id)
+        tarjeta = get_card_total(turno_id)  # Fase AI: queda guardada, el historial no la recalcula
         diferencia = efectivo_contado - esperado
         cur.execute("""
             UPDATE turnos
@@ -112,9 +113,10 @@ def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int) -> Dict[s
                 efectivo_contado = ?,
                 efectivo_esperado = ?,
                 diferencia = ?,
-                cerrado_por = ?
+                cerrado_por = ?,
+                tarjeta_total = ?
             WHERE id = ? AND cerrado_en IS NULL
-        """, (now, efectivo_contado, esperado, diferencia, cerrado_por, turno_id))
+        """, (now, efectivo_contado, esperado, diferencia, cerrado_por, tarjeta, turno_id))
         if cur.rowcount == 0:
             raise ValueError("El turno no existe o ya está cerrado.")
         con.commit()
@@ -123,30 +125,58 @@ def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int) -> Dict[s
         "efectivo_esperado": esperado,
         "efectivo_contado": efectivo_contado,
         "diferencia": diferencia,
-        "tarjeta": get_card_total(turno_id),
+        "tarjeta": tarjeta,
         "movimientos": caja_service.list_turno(turno_id),
     }
 
-def list_turns() -> List[Dict[str, Any]]:
-    session.exigir_admin()
+_SELECT_TURNO = """
+    SELECT t.id, u.nombre, t.caja, t.fondo_inicial, t.abierto_en, t.cerrado_en,
+           t.efectivo_contado, t.efectivo_esperado, t.diferencia, cp.nombre, t.tarjeta_total
+    FROM turnos t
+    JOIN users u ON u.id = t.user_id
+    LEFT JOIN users cp ON cp.id = t.cerrado_por
+"""
+
+
+def _turno_dict(r) -> Dict[str, Any]:
+    """Conteo ciego (Fase AI): de un turno abierto solo se informa quien, caja, fondo y apertura;
+    nada de esperado, ventas ni dinero hasta que se cierre."""
+    d = {"id": r[0], "usuario": r[1], "caja": r[2], "fondo": r[3], "abierto": r[4], "cerrado": r[5],
+         "estado": "cerrado" if r[5] else "abierto"}
+    if r[5]:
+        d.update(contado=r[6], esperado=r[7], diferencia=r[8], cerrado_por=r[9])
+    return d
+
+
+def list_turns(date_from, date_to, user_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Fase AI: turnos abiertos en el rango (por fecha de apertura), mas nuevos primero. Solo admin."""
+    session.exigir_admin_de(user_id)
     with get_conn() as con:
-        cur = con.cursor()
-        cur.execute("""
-            SELECT t.id, u.nombre, t.caja, t.fondo_inicial, t.abierto_en, t.cerrado_en,
-                   t.efectivo_contado, t.efectivo_esperado, t.diferencia, cp.nombre
-            FROM turnos t
-            JOIN users u ON u.id = t.user_id
-            LEFT JOIN users cp ON cp.id = t.cerrado_por
-            ORDER BY t.abierto_en DESC
-        """)
-        return [
-            {
-                "id": r[0], "usuario": r[1], "caja": r[2], "fondo": r[3],
-                "abierto": r[4], "cerrado": r[5], "contado": r[6],
-                "esperado": r[7], "diferencia": r[8], "cerrado_por": r[9]
-            }
-            for r in cur.fetchall()
-        ]
+        rows = con.execute(_SELECT_TURNO + " WHERE date(t.abierto_en) BETWEEN ? AND ? "
+                           "ORDER BY t.abierto_en DESC, t.id DESC", (str(date_from), str(date_to))).fetchall()
+    return [_turno_dict(r) for r in rows]
+
+
+def detalle_turno(turno_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
+    """Fase AI: lo guardado al cerrar, mas movimientos y devoluciones del turno. Solo admin y solo
+    turnos cerrados. El esperado nunca se recalcula: una anulacion posterior no reescribe el cierre."""
+    session.exigir_admin_de(user_id)
+    with get_conn() as con:
+        r = con.execute(_SELECT_TURNO + " WHERE t.id = ?", (int(turno_id),)).fetchone()
+        if not r:
+            raise ValueError("El turno no existe.")
+        if not r[5]:
+            raise ValueError("El turno sigue abierto: su detalle se ve recién al cerrarlo.")
+        devs = con.execute("SELECT id, sale_id, creado_en, monto_total, monto_deuda, medio FROM devoluciones "
+                           "WHERE turno_id = ? ORDER BY id", (int(turno_id),)).fetchall()
+    d = _turno_dict(r)
+    # Turnos cerrados antes de la Fase AI no guardaron la tarjeta: se calcula hoy y se marca.
+    d["tarjeta_calculada"] = r[10] is None
+    d["tarjeta"] = get_card_total(int(turno_id)) if r[10] is None else r[10]
+    d["movimientos"] = caja_service.list_turno(int(turno_id))
+    d["devoluciones"] = [{"id": x[0], "sale_id": x[1], "fecha": x[2], "monto_total": x[3], "monto_deuda": x[4],
+                          "medio": x[5]} for x in devs]
+    return d
 
 def get_turn_by_id(turno_id: int) -> Optional[Dict[str, Any]]:
     with get_conn() as con:
