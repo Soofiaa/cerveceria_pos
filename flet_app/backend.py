@@ -36,6 +36,16 @@ def carpeta_cache_fotos():
     return os.path.join(core_config.USER_DATA_DIR, "fotos_cache")
 
 
+def inventario_enabled(backend):
+    """Fase AN: inventario segun la Caja 1 (en una caja cliente, de /api/config); activado por defecto."""
+    if not getattr(backend, "is_remote", False):
+        return core_config.inventario_enabled()
+    try:
+        return backend.config().get("inventario_enabled", True) is not False
+    except (SinConexion, ApiError):
+        return True
+
+
 class LocalBackend:
     """Base local: standalone y Caja 1 (server)."""
 

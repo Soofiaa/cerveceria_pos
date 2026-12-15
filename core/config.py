@@ -24,6 +24,8 @@ DEFAULT_CONFIG = {
     "mesas_layout": {},
     # Fiados: activado por defecto.
     "fiados_enabled": True,
+    # Fase AN: inventario activado por defecto; apagarlo no borra stock, kardex ni compras.
+    "inventario_enabled": True,
     # Fase AJ: redondeo del efectivo (Ley 20.956): "legal" por defecto o "ninguno".
     "redondeo_efectivo": "legal",
     # Boletas electronicas (Fase S): preparacion interna, sin proveedor real.
@@ -46,6 +48,25 @@ def fiados_enabled(cfg=None):
     """Fiados activados por defecto; solo un False explícito los apaga."""
     cfg = load_config() if cfg is None else cfg
     return cfg.get("fiados_enabled", True) is not False
+
+
+MSG_INVENTARIO_APAGADO = ("El inventario está desactivado en este local: actívalo en Configuración "
+                          "para usar compras, ajustes y kardex.")
+
+
+class InventarioApagadoError(ValueError):
+    """Fase AN: operacion de inventario con el inventario apagado (la API responde 409)."""
+
+
+def inventario_enabled(cfg=None):
+    """Fase AN: inventario activado por defecto; solo un False explícito lo apaga."""
+    cfg = load_config() if cfg is None else cfg
+    return cfg.get("inventario_enabled", True) is not False
+
+
+def exigir_inventario():
+    if not inventario_enabled():
+        raise InventarioApagadoError(MSG_INVENTARIO_APAGADO)
 
 
 def redondeo_legal(cfg=None):

@@ -22,7 +22,7 @@ import flet as ft
 from core import config as core_config
 from core import licencia
 from flet_app.api_client import ApiError, SinConexion
-from flet_app.backend import LocalBackend
+from flet_app.backend import LocalBackend, inventario_enabled
 from flet_app.lista_compras_pdf import build_lista_compras_pdf
 from core.utils_format import fmt_fecha, fmt_fecha_hora, fmt_money as _fmt_money
 from core.venta_peso import fmt_qty, parse_peso
@@ -135,6 +135,12 @@ class ReportesView(ft.Column):
         self.btn_mes = ft.OutlinedButton("Este mes", on_click=lambda e: self.set_rango("mes"))
         self.btn_pdf = ft.TextButton("Exportar PDF...", on_click=self._export_pdf, style=ft.ButtonStyle(color=self.colors["primary"]))
         self.lista_compras_container = ft.Column(spacing=10, expand=True)
+        # Fase AN: la seccion entera se esconde con el inventario apagado.
+        self.lista_compras_box = ft.Column([
+            ft.Divider(),
+            ft.Row([ft.Text("Lista de compras", size=20, weight=ft.FontWeight.BOLD), self.btn_pdf], spacing=10),
+            ft.Column([self.lista_compras_container], scroll=ft.ScrollMode.AUTO, expand=True),
+        ], expand=True)
 
         self.cards = ft.Row(
             [
@@ -180,9 +186,7 @@ class ReportesView(ft.Column):
             ft.Divider(),
             ft.Text("Turnos", size=20, weight=ft.FontWeight.BOLD),
             ft.Row([self.turnos_table], scroll=ft.ScrollMode.AUTO),
-            ft.Divider(),
-            ft.Row([ft.Text("Lista de compras", size=20, weight=ft.FontWeight.BOLD), self.btn_pdf], spacing=10),
-            ft.Column([self.lista_compras_container], scroll=ft.ScrollMode.AUTO, expand=True),
+            self.lista_compras_box,
         ]
         self.apply_colors(colors)
 
@@ -315,7 +319,10 @@ class ReportesView(ft.Column):
 
         # Lista de compras
         self.lista_compras_container.controls = []
-        if getattr(self.backend, "is_remote", False):
+        self.lista_compras_box.visible = inventario_enabled(self.backend)
+        if not self.lista_compras_box.visible:
+            pass
+        elif getattr(self.backend, "is_remote", False):
             self.lista_compras_container.controls = [ft.Text("La lista de compras se genera en la Caja 1.")]
             self.btn_pdf.visible = False
         else:
@@ -522,7 +529,9 @@ class ReportesView(ft.Column):
             title=ft.Text(f"Anular venta #{sale_id}", color=self.colors["text"]),
             content=ft.Text(
                 f"¿Anular la venta #{sale_id} por {_fmt_money(total)}? "
-                "El stock de sus productos vuelve al inventario y la venta deja de contar en los reportes. "
+                + ("El stock de sus productos vuelve al inventario y la venta "
+                   if inventario_enabled(self.backend) else "La venta ")
+                + "deja de contar en los reportes. "
                 "Esta acción no se puede deshacer.",
                 color=self.colors["text"],
             ),
@@ -596,11 +605,12 @@ class ReportesView(ft.Column):
             historial = []
         campos = []  # (linea, campo cantidad, casilla vuelve al stock)
         filas = []
+        inventario = inventario_enabled(self.backend)  # Fase AN: apagado, sin casilla
         for ln in lineas:
             modo = ln.get("sale_mode") or "unidad"
             qty = ft.TextField(label="Peso (0,350 o 350 g)" if modo == "peso" else "Cantidad", width=170,
                                keyboard_type=ft.KeyboardType.NUMBER, color=self.colors["text"])
-            stock = ft.Checkbox(label="Vuelve al stock", value=True)
+            stock = ft.Checkbox(label="Vuelve al stock", value=True, visible=inventario)
             campos.append((ln, qty, stock))
             filas.append(ft.Column([
                 ft.Text(f'{ln["product_name"]} · quedan {fmt_qty(ln["devolvible"], modo)}', color=self.colors["text"]),

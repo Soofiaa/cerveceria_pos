@@ -25,6 +25,7 @@ from core import foto_service as fotos
 from core import product_backup_service as pbs
 from core import product_service as ps
 from core import category_service as cs
+from core import config as core_config
 from core import licencia as core_licencia
 from core.utils_format import fmt_money as _fmt_money, parse_money
 from core.venta_peso import PESO, UNIDAD, fmt_kg_input, fmt_precio, fmt_qty, parse_kilos
@@ -153,10 +154,7 @@ class ProductosView(ft.Column):
             color=MUTED,
             visible=False,
         )
-        self.table = ft.DataTable(
-            column_spacing=16,
-            horizontal_margin=8,
-            columns=[
+        self._columnas = [
                 ft.DataColumn(ft.Text("Nombre", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Código", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Venta", color=TEXT, weight=ft.FontWeight.BOLD)),
@@ -166,7 +164,11 @@ class ProductosView(ft.Column):
                 ft.DataColumn(ft.Text("Estado", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Acciones", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Foto", color=TEXT, weight=ft.FontWeight.BOLD)),
-            ],
+        ]
+        self.table = ft.DataTable(
+            column_spacing=16,
+            horizontal_margin=8,
+            columns=list(self._columnas),
             data_row_max_height=72,  # Fase AL: cabe la miniatura de 56 px
         )
         # FilePicker es un Service: al construirlo se registra solo en la
@@ -181,6 +183,11 @@ class ProductosView(ft.Column):
         self.btn_categories = ft.TextButton(
             "Categorías",
             on_click=self._open_categories_dialog,
+            style=ft.ButtonStyle(color=PRIMARY),
+        )
+        self.btn_telefono = ft.TextButton(
+            "Ver en el teléfono",
+            on_click=self._open_telefono_dialog,
             style=ft.ButtonStyle(color=PRIMARY),
         )
 
@@ -205,11 +212,7 @@ class ProductosView(ft.Column):
                 [
                     self.btn_add,
                     self.btn_categories,
-                    ft.TextButton(
-                        "Ver en el teléfono",
-                        on_click=self._open_telefono_dialog,
-                        style=ft.ButtonStyle(color=PRIMARY),
-                    ),
+                    self.btn_telefono,
                     ft.TextButton(
                         "Guardar lista...",
                         on_click=self._export_csv,
@@ -334,12 +337,17 @@ class ProductosView(ft.Column):
                 cat_id_int = int(cat_filter)
                 prods = [p for p in prods if p["category_id"] == cat_id_int]
 
+        # Fase AN: sin inventario no hay columnas de stock ni "Stock bajo"; el costo sigue.
+        inventario = core_config.inventario_enabled()
+        sin_stock = (lambda xs: xs) if inventario else (lambda xs: xs[:4] + xs[6:])
+        self.table.columns = sin_stock(list(self._columnas))
+        self.btn_telefono.visible = inventario
         rows = []
         for p in prods:
             pid = p["id"]
             stock = int(p["stock"] or 0)
             min_stock = int(p["min_stock"] or 0)
-            low = stock <= min_stock
+            low = inventario and stock <= min_stock
             estado = "Inactivo" if not p["is_active"] else ("Activo · Stock bajo" if low else "Activo")
             modo = p.get("sale_mode") or UNIDAD
             stock_text = ft.Text(
@@ -378,7 +386,7 @@ class ProductosView(ft.Column):
                 )
             rows.append(
                 ft.DataRow(
-                    cells=[
+                    cells=sin_stock([
                         ft.DataCell(ft.Text(p["name"], color=TEXT)),
                         ft.DataCell(ft.Text(p["barcode"] or "", color=TEXT)),
                         ft.DataCell(ft.Text(fmt_precio(p["sale_price"], modo), color=TEXT)),
@@ -388,7 +396,7 @@ class ProductosView(ft.Column):
                         ft.DataCell(ft.Text(estado, color=ERROR if low else TEXT)),
                         ft.DataCell(ft.Row(acciones, spacing=0)),
                         ft.DataCell(self._celda_foto(p)),
-                    ]
+                    ])
                 )
             )
         self.table.rows = rows
@@ -472,6 +480,8 @@ class ProductosView(ft.Column):
             valor_stock_campo(data.get("min_stock", 0), modo_inicial) if data else "",
             keyboard_number=True,
         )
+        # Fase AN: sin inventario no se muestran (el servicio ignora lo que llegue y deja lo guardado).
+        in_stock.visible = in_min_stock.visible = core_config.inventario_enabled()
 
         def on_mode_change(e=None):
             lab = etiquetas_formulario(in_mode.value)

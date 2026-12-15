@@ -5,7 +5,7 @@
 
 Generado el 2026-12-15.
 
-**Total de tests: 1081** en 56 archivos.
+**Total de tests: 1103** en 57 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -656,6 +656,31 @@ Generado el 2026-12-15.
 - test_api_permisos_rango_y_solo_lectura
 - test_ui_tabla_ciega_diferencia_roja_y_detalle
 
+## tests/test_inventario_an.py (22)
+
+- test_config_antigua_sin_la_clave_queda_activado
+- test_apagado_venta_normal_y_por_peso_no_descuentan_ni_avisan
+- test_apagado_producto_comun_sigue_vendiendose
+- test_apagado_anular_y_devolver_no_mueven_stock
+- test_apagado_devolucion_sin_casilla_y_anular_sin_hablar_de_stock
+- test_apagar_y_prender_conserva_stock_kardex_y_compras
+- test_apagado_bloquea_compras_ajustes_y_kardex_en_el_servicio
+- test_apagado_bloquea_compras_ajustes_y_kardex_en_la_api
+- test_apagado_productos_sin_stock_pero_con_costo
+- test_prendido_productos_muestra_stock
+- test_apagado_producto_nuevo_parte_en_cero
+- test_apagado_lista_de_compras_escondida
+- test_apagado_csv_ignora_stock_y_lo_nuevo_parte_en_cero
+- test_apagado_csv_antiguo_sin_columnas_de_stock
+- test_apagado_exportar_csv_no_cambia
+- test_apagado_inventario_del_telefono_responde_desactivado_y_guarda_la_clave
+- test_api_config_y_paridad_local_remota
+- test_caja_cliente_no_puede_cambiar_el_switch
+- test_switch_apagar_y_prender_piden_confirmacion
+- test_solo_lectura_no_cambia_el_switch
+- test_cajero_no_ve_configuracion_ni_el_switch
+- test_apagado_esconde_la_pestana_compras
+
 ## tests/test_inventario_e2.py (8)
 
 - test_inventory_snapshot_orden_categoria_y_faltantes
@@ -719,7 +744,7 @@ Generado el 2026-12-15.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "lpUumie3pboj6_wMgtOWGyv0qRjeM4GiTP6r3G9IvjG9-bL-C5n400piHrd1Xh-sOxyp0i49-Ec6DhRzCGTeBA"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "Eyz_N3rsaY5Pq77RRK1ChW5RMuNnwG6EBqFgQ8rcYhJ9pMc3qsewYGP6_mQN4XfhIA0g5bvue2r8-9mcAwjgCA"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
