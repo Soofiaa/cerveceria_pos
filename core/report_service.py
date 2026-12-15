@@ -16,7 +16,7 @@ def list_sales(date_from, date_to) -> List[Dict[str, Any]]:
         cur = con.cursor()
         cur.execute("""
             SELECT s.id, s.created_at, IFNULL(s.total,0), s.status, s.annulled_at,
-                   d.estado AS dte_estado, u.nombre AS user_nombre
+                   d.estado AS dte_estado, u.nombre AS user_nombre, COALESCE(s.descuento, 0)
             FROM sales s
             LEFT JOIN dte_documentos d ON d.sale_id = s.id AND d.tipo_dte = 39
             LEFT JOIN users u ON u.id = s.user_id
@@ -26,7 +26,7 @@ def list_sales(date_from, date_to) -> List[Dict[str, Any]]:
         return [
             {"id": r[0], "created_at": r[1], "total": int(r[2] or 0),
              "status": r[3], "annulled_at": r[4], "dte_estado": r[5],
-             "user_nombre": r[6]}
+             "user_nombre": r[6], "descuento": int(r[7])}
             for r in cur.fetchall()
         ]
 
@@ -73,7 +73,8 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
                 si.qty,
                 si.unit_price,
                 COALESCE(si.gain_per_unit, 0) AS gain_per_unit,
-                si.sale_mode
+                si.sale_mode,
+                COALESCE(si.descuento_linea, 0)
             FROM sales s
             JOIN sale_items si ON si.sale_id = s.id
             JOIN products p ON p.id = si.product_id
@@ -90,16 +91,17 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
         margins_sum = 0.0
         margin_count = 0
 
-        for item_id, qty, unit_price, gain_per_unit, sale_mode in vendidas:
+        for item_id, qty, unit_price, gain_per_unit, sale_mode, desc_linea in vendidas:
             qty = int(qty or 0)
             unit_price = int(unit_price or 0)
             gain_per_unit = int(gain_per_unit or 0)
             dev_monto, dev_ganancia = devuelto.pop(item_id, (0, 0))
 
-            line_revenue = line_total(qty, unit_price, sale_mode) - dev_monto
+            # Fase AH: ingreso y ganancia netos del descuento prorrateado de la linea.
+            line_revenue = line_total(qty, unit_price, sale_mode) - int(desc_linea) - dev_monto
             total_revenue += line_revenue
 
-            profit = line_profit(qty, unit_price, gain_per_unit, sale_mode) - dev_ganancia
+            profit = line_profit(qty, unit_price, gain_per_unit, sale_mode) - int(desc_linea) - dev_ganancia
 
             total_profit += profit
 
@@ -137,6 +139,12 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
         """, (d1, d2))
         efectivo, tarjeta = cur.fetchone()
 
+        # Fase AH: informativo; "total" ya viene neto, no se resta otra vez.
+        descuentos = cur.execute("""
+            SELECT IFNULL(SUM(descuento), 0) FROM sales
+            WHERE date(created_at) BETWEEN ? AND ? AND status <> 'anulada'
+        """, (d1, d2)).fetchone()[0]
+
         # Fase AF: las devoluciones restan en la fecha en que se hacen (no en la de la venta).
         cur.execute("""
             SELECT IFNULL(SUM(d.monto_total), 0),
@@ -155,6 +163,7 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
             "efectivo": int(efectivo) - int(dev_efectivo),
             "tarjeta": int(tarjeta) - int(dev_tarjeta),
             "devoluciones": int(dev_total),
+            "descuentos": int(descuentos),
         }
 
 
@@ -186,7 +195,7 @@ def top_products(date_from, date_to, limit:int=10) -> List[Dict[str, Any]]:
         cur.execute(f"""
             SELECT shown_name, mode, SUM(q) AS total_qty, SUM(m) AS revenue FROM (
                 SELECT COALESCE(si.display_name, p.name) AS shown_name, si.sale_mode AS mode,
-                       si.qty AS q, {sql_line_total('si')} AS m
+                       si.qty AS q, {sql_line_total('si')} - COALESCE(si.descuento_linea, 0) AS m
                 FROM sale_items si
                 JOIN sales    s ON s.id = si.sale_id
                 JOIN products p ON p.id = si.product_id

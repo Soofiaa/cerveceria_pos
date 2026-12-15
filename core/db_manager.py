@@ -730,6 +730,21 @@ def migrate_movimientos_caja_ag():
         con.commit()
 
 
+def migrate_descuentos_ah():
+    """Fase AH: descuento al total de la venta, prorrateado por linea. Idempotente;
+    las ventas anteriores quedan con descuento 0."""
+    with get_conn() as con:
+        for tabla, col, ddl in (
+            ("sales", "descuento", "INTEGER NOT NULL DEFAULT 0"),
+            ("sales", "descuento_motivo", "TEXT"),
+            ("sales", "descuento_autorizado_por", "INTEGER REFERENCES users(id)"),
+            ("sale_items", "descuento_linea", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if not _column_exists(con, tabla, col):
+                con.execute(f"ALTER TABLE {tabla} ADD COLUMN {col} {ddl}")
+        con.commit()
+
+
 def _backup_db_if_exists(db_path):
     """Crea un respaldo diario de la base existente antes de tocarla.
 
@@ -866,6 +881,7 @@ def bootstrap():
             con.execute("ALTER TABLE sales ADD COLUMN cliente_fiado_id INTEGER REFERENCES clientes_fiado(id);")
         con.commit()
     migrate_movimientos_caja_ag()  # despues de turnos y users
+    migrate_descuentos_ah()
 
     ensure_common_product_exists()
 

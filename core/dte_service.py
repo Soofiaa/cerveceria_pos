@@ -18,6 +18,7 @@ from core import config as core_config
 from core import db_manager
 from core import licencia
 from core.time_utils import now_local_str
+from core.venta_peso import line_total
 
 OPENFACTURA_URLS = {
     "sandbox": "https://dev-api.haulmer.com",
@@ -126,7 +127,7 @@ def cantidad_kilos(gramos: int):
     return g // 1000 if g % 1000 == 0 else g / 1000
 
 
-def linea_detalle(n, nombre, qty, precio, monto, sale_mode="unidad") -> Dict[str, Any]:
+def linea_detalle(n, nombre, qty, precio, monto, sale_mode="unidad", descuento=0) -> Dict[str, Any]:
     """Una linea del Detalle del DTE.
 
     Fase AE: una linea por peso va en kilos (QtyItem decimal, 3 decimales), con
@@ -140,6 +141,9 @@ def linea_detalle(n, nombre, qty, precio, monto, sale_mode="unidad") -> Dict[str
     else:
         linea["QtyItem"] = int(qty)
     linea["PrcItem"] = int(precio)
+    # Fase AH: el descuento al total va prorrateado por linea; MontoItem es el neto cobrado.
+    if int(descuento) > 0:
+        linea["DescuentoMonto"] = int(descuento)
     linea["MontoItem"] = int(monto)
     return linea
 
@@ -157,7 +161,8 @@ def armar_dte(doc: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
     with db_manager.get_conn() as con:
         fecha = con.execute("SELECT created_at FROM sales WHERE id=?", (doc["sale_id"],)).fetchone()[0]
         items = con.execute("""
-            SELECT COALESCE(si.display_name, p.name), si.qty, si.unit_price, si.line_total, si.sale_mode
+            SELECT COALESCE(si.display_name, p.name), si.qty, si.unit_price,
+                   si.line_total - COALESCE(si.descuento_linea, 0), si.sale_mode, COALESCE(si.descuento_linea, 0)
             FROM sale_items si JOIN products p ON p.id = si.product_id
             WHERE si.sale_id=? ORDER BY si.id
         """, (doc["sale_id"],)).fetchall()
@@ -167,13 +172,18 @@ def armar_dte(doc: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
                       if int(doc["tipo_dte"]) == 61 else None)
         if devolucion:
             items = con.execute("""
-                SELECT COALESCE(si.display_name, p.name), di.qty, si.unit_price, di.monto, si.sale_mode
+                SELECT COALESCE(si.display_name, p.name), di.qty, si.unit_price, di.monto, si.sale_mode,
+                       COALESCE(si.descuento_linea, 0)
                 FROM devolucion_items di JOIN sale_items si ON si.id = di.sale_item_id
                 JOIN products p ON p.id = si.product_id
                 WHERE di.devolucion_id=? ORDER BY di.id
             """, (devolucion[0],)).fetchall()
-    detalle = [linea_detalle(n, nombre, qty, precio, monto, modo)
-               for n, (nombre, qty, precio, monto, modo) in enumerate(items, start=1)]
+            # Descuento de lo devuelto: su valor de lista menos el neto reembolsado.
+            items = [(nombre, qty, precio, monto, modo,
+                      max(0, line_total(qty, precio, modo) - monto) if desc else 0)
+                     for nombre, qty, precio, monto, modo, desc in items]
+    detalle = [linea_detalle(n, nombre, qty, precio, monto, modo, desc)
+               for n, (nombre, qty, precio, monto, modo, desc) in enumerate(items, start=1)]
     totales = {"MntNeto": int(doc["neto"]), "IVA": int(doc["iva"]), "MntTotal": int(doc["total"])}
     nombre = str(cfg.get("business_name") or "").strip()
     emisor_base = {"RUTEmisor": _rut(cfg["rut"]), "DirOrigen": str(cfg["address"]).strip(),

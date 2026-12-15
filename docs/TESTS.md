@@ -5,7 +5,7 @@
 
 Generado el 2026-12-14.
 
-**Total de tests: 874** en 50 archivos.
+**Total de tests: 915** en 51 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -261,6 +261,50 @@ Generado el 2026-12-14.
 - test_bootstrap_no_duplicate_backup_same_day
 - test_bootstrap_backup_pruning_keeps_14_most_recent
 - test_bootstrap_backup_failure_does_not_block_startup
+
+## tests/test_descuentos_ah.py (41)
+
+- test_calcula_porcentaje_y_monto[1000-porcentaje-10-100]
+- test_calcula_porcentaje_y_monto[1001-porcentaje-50-501]
+- test_calcula_porcentaje_y_monto[1001-porcentaje-15-150]
+- test_calcula_porcentaje_y_monto[999-porcentaje-1-10]
+- test_calcula_porcentaje_y_monto[5000-monto-4999-4999]
+- test_descuento_invalido[1000-porcentaje-0-entre 1 y 99]
+- test_descuento_invalido[1000-porcentaje-100-entre 1 y 99]
+- test_descuento_invalido[1000-monto-1000-mayor que el subtotal]
+- test_descuento_invalido[1000-monto-1500-mayor que el subtotal]
+- test_descuento_invalido[1000-monto-0-mayor que \\$0]
+- test_descuento_invalido[1000-monto-10-entero]
+- test_descuento_invalido[1000-monto-True-entero]
+- test_descuento_invalido[1000-otro-10-inv\xe1lido]
+- test_descuento_invalido[1-porcentaje-1-mayor que \\$0]
+- test_prorrateo_exacto_con_lineas_desiguales_peso_y_comun
+- test_prorrateo_mayor_resto
+- test_cajero_sin_pin_rechazado_sin_venta
+- test_cajero_con_pin_malo_rechazado_sin_venta[0000]
+- test_cajero_con_pin_malo_rechazado_sin_venta[1357]
+- test_admin_desactivado_no_autoriza
+- test_cajero_con_pin_de_admin_guarda_quien_autoriza
+- test_admin_directo_sin_pin
+- test_descuento_mayor_o_igual_al_subtotal_no_vende
+- test_sin_descuento_queda_en_cero
+- test_solo_lectura_bloquea
+- test_fiado_queda_por_el_neto
+- test_mixto_suma_el_neto
+- test_cierre_de_turno_cuenta_el_neto
+- test_ganancia_reportes_y_top_netos
+- test_csv_total_neto_y_descuento_aparte
+- test_reporte_muestra_descuentos_del_periodo
+- test_devolucion_parcial_neta_y_total_por_partes
+- test_devolucion_neta_con_varias_lineas_y_peso
+- test_anulacion_revierte_el_neto
+- test_comprobante_muestra_subtotal_descuento_total
+- test_boleta_y_nota_61_con_montos_netos
+- test_api_paridad_con_local
+- test_api_cajero_pin_y_errores
+- test_migracion_con_ventas_existentes_es_idempotente
+- test_vista_previa_del_dialogo
+- test_pantalla_cobra_con_descuento_en_caja_cliente
 
 ## tests/test_devoluciones_af.py (33)
 
@@ -569,7 +613,7 @@ Generado el 2026-12-14.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "TAlLELzVrk9NHPEw02T08Knh8u4kyeGB790Jpk803K1WytURHT1ryKOeOErUkg96ycV1Q8ATMANB_xhMVYONDQ"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "_RSqrZe4cUODGG_qa6LAerdmUXIgeHMg6VmstGT2ExWfsPZi4xo9suTGYRY2gwrpH_zmbJgcbpoAlwe2df7CAQ"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 

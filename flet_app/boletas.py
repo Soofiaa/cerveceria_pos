@@ -153,7 +153,8 @@ def get_sale(sale_id):
     with db_manager.get_conn() as con:
         cur = con.cursor()
         cur.execute(
-            "SELECT id, created_at, subtotal, total, pay_method, status FROM sales WHERE id=?",
+            "SELECT id, created_at, subtotal, total, pay_method, status, COALESCE(descuento, 0), descuento_motivo "
+            "FROM sales WHERE id=?",
             (int(sale_id),),
         )
         r = cur.fetchone()
@@ -166,6 +167,8 @@ def get_sale(sale_id):
         "total": r[3],
         "pay_method": r[4],
         "status": r[5],
+        "descuento": int(r[6]),
+        "descuento_motivo": r[7],
     }
 
 
@@ -202,6 +205,9 @@ def build_receipt(sale_id, received=None, cfg=None):
             }
             for i in items
         ],
+        "subtotal": int(sale["subtotal"] or 0),
+        "descuento": sale["descuento"],
+        "descuento_motivo": sale["descuento_motivo"],
         "total": total,
         "pay_method": method,
         "pay_label": PAY_LABELS.get(method, method),
@@ -263,6 +269,10 @@ def receipt_blocks(data, cols=42):
         modo = it.get("sale_mode") or "unidad"
         pair(f"  {fmt_qty(it['qty'], modo)} x {fmt_precio(it['unit_price'], modo)}", fmt_money(it["line_total"]))
     out.append(rule)
+    if data.get("descuento"):
+        pair("Subtotal", fmt_money(data["subtotal"]))
+        motivo = str(data.get("descuento_motivo") or "").strip()
+        pair(f"Descuento ({motivo})" if motivo else "Descuento", "-" + fmt_money(data["descuento"]))
     pair("TOTAL", fmt_money(data["total"]), "bold_left")
     pair("Medio de pago", data["pay_label"])
     if data["received"] is not None:

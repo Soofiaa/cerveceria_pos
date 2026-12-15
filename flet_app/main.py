@@ -301,6 +301,26 @@ def cash_status(total, text):
     return False, f"Faltan {fmt_money(total - received)}."
 
 
+def descuento_preview(subtotal, tipo, texto):
+    """Fase AH: (descuento | None, mensaje) del dialogo de cobro. tipo '' = sin descuento (0).
+    El servicio vuelve a calcularlo sobre el subtotal real; esto es solo la vista previa."""
+    if not tipo:
+        return 0, ""
+    t = (texto or "").strip().rstrip("%").strip()
+    if not t:
+        return None, ""
+    if tipo == "porcentaje":
+        if not t.isdigit():
+            return None, "El porcentaje debe ser un número entero."
+        valor = int(t)
+    else:
+        valor = parse_price(t)
+    try:
+        return core_sales.calcular_descuento(subtotal, tipo, valor), ""
+    except ValueError as exc:
+        return None, str(exc)
+
+
 def charge_summary(sale_id, method, change, warnings):
     """Aviso final: 'Venta N cobrada. Vuelto: $800. Stock negativo: P1'."""
     parts = [f"Venta {sale_id} fiada." if method == "fiado" else f"Venta {sale_id} cobrada."]
@@ -1666,18 +1686,36 @@ def main(page: ft.Page, restore=None):
                 label_style=ft.TextStyle(color=MUTED), border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
             )
 
+            # Fase AH: descuento al total. Un cajero necesita el PIN de un admin.
+            desc_tipo = ft.Dropdown(
+                label="Descuento", value="", width=180, color=TEXT, label_style=ft.TextStyle(color=MUTED),
+                options=[ft.DropdownOption(key="", text="Sin descuento"),
+                         ft.DropdownOption(key="porcentaje", text="Porcentaje (%)"),
+                         ft.DropdownOption(key="monto", text="Monto ($)")],
+            )
+            desc_valor = ft.TextField(label="Valor", width=150, color=TEXT, bgcolor=WHITE, visible=False,
+                                      label_style=ft.TextStyle(color=MUTED), border=_outline(),
+                                      keyboard_type=ft.KeyboardType.NUMBER)
+            desc_motivo = ft.TextField(label="Motivo (opcional)", color=TEXT, bgcolor=WHITE, visible=False,
+                                       label_style=ft.TextStyle(color=MUTED), border=_outline())
+            desc_pin = ft.TextField(label="PIN de administrador", password=True, color=TEXT, bgcolor=WHITE,
+                                    visible=False, label_style=ft.TextStyle(color=MUTED), border=_outline(),
+                                    keyboard_type=ft.KeyboardType.NUMBER)
+            desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
+            desc_box = ft.Column([ft.Row([desc_tipo, desc_valor], spacing=10), desc_motivo, desc_pin, desc_resumen],
+                                 tight=True)
+            total_lbl = ft.Text(fmt_money(total), color=TEXT, size=30, weight=ft.FontWeight.BOLD, font_family=MONO)
+
+            def descuento_actual():
+                return descuento_preview(total, desc_tipo.value or "", desc_valor.value)
+
             def load_fiado_clientes():
                 fiado_cliente.options = [
                     ft.DropdownOption(key=str(c["id"]), text=f'{c["nombre"]} · debe {fmt_money(c["saldo"])}')
                     for c in backend.list_clientes_fiado()
                 ]
 
-            content = [
-                _caps("Total"),
-                ft.Text(
-                    fmt_money(total), color=TEXT, size=30, weight=ft.FontWeight.BOLD, font_family=MONO
-                ),
-            ]
+            content = [_caps("Total"), total_lbl]
             if warnings:
                 detail = ", ".join(
                     f'{w["product_name"]} (quedaría en {fmt_qty(w["stock_resultante"], w.get("sale_mode") or UNIDAD)})'
@@ -1694,15 +1732,29 @@ def main(page: ft.Page, restore=None):
                         border_radius=8,
                     )
                 )
-            content += [metodo, recibido, fiado_box, mixto_efectivo, status_lbl]
+            content += [desc_box, metodo, recibido, fiado_box, mixto_efectivo, status_lbl]
 
             def update_charge_state():
+                con_desc = bool(desc_tipo.value)
+                desc_valor.visible = desc_motivo.visible = con_desc
+                desc_pin.visible = con_desc and not core_session.es_admin()
+                descuento, desc_msg = descuento_actual()
+                neto = total - (descuento or 0)
+                total_lbl.value = fmt_money(neto)
+                if descuento:
+                    desc_resumen.value = (f"Subtotal {fmt_money(total)} · Descuento -{fmt_money(descuento)} · "
+                                          f"Total {fmt_money(neto)}")
+                    desc_resumen.color = TEXT
+                else:
+                    desc_resumen.value = desc_msg
+                    desc_resumen.color = ERROR
+                desc_ok = descuento is not None and (not desc_pin.visible or bool((desc_pin.value or "").strip()))
                 fiado_box.visible = metodo.value == "fiado"
                 mixto_efectivo.visible = metodo.value == "mixto"
                 if metodo.value == "mixto":
                     recibido.visible = False
                     try:
-                        efectivo, tarjeta = core_sales.validar_mixto(total, parse_price(mixto_efectivo.value))
+                        efectivo, tarjeta = core_sales.validar_mixto(neto, parse_price(mixto_efectivo.value))
                         status_lbl.value = f"Efectivo {fmt_money(efectivo)} + tarjeta {fmt_money(tarjeta)}"
                         status_lbl.color = PRIMARY
                         ok = True
@@ -1723,10 +1775,12 @@ def main(page: ft.Page, restore=None):
                     confirmar_btn.disabled = state["charging"]
                 else:
                     recibido.visible = True
-                    ok, msg = cash_status(total, recibido.value)
+                    ok, msg = cash_status(neto, recibido.value)
                     status_lbl.value = msg
                     status_lbl.color = PRIMARY if ok else ERROR
                     confirmar_btn.disabled = state["charging"] or not ok
+                if not desc_ok:
+                    confirmar_btn.disabled = True
                 page.update()
 
             async def on_method_change(e):
@@ -1754,7 +1808,9 @@ def main(page: ft.Page, restore=None):
                     return
                 method = metodo.value
                 received = parse_price(recibido.value)
-                if confirmar_btn.disabled or (method == "efectivo" and received < total):
+                descuento, _msg = descuento_actual()
+                neto = total - (descuento or 0)
+                if confirmar_btn.disabled or descuento is None or (method == "efectivo" and received < neto):
                     # Enter con monto insuficiente: Flutter saca el foco del
                     # campo al enviar; se devuelve para que siga escribiendo.
                     if method == "efectivo":
@@ -1776,9 +1832,18 @@ def main(page: ft.Page, restore=None):
                             cliente_id = int(fiado_cliente.value)
                     # expected_total es el total mostrado al abrir el dialogo;
                     # si el ticket cambio, cobrar_ticket lanza ValueError.
+                    desc_kw = {}
+                    if descuento:
+                        t = desc_tipo.value
+                        desc_kw = dict(
+                            descuento_tipo=t,
+                            descuento_valor=(int(desc_valor.value.strip().rstrip("%").strip()) if t == "porcentaje"
+                                             else parse_price(desc_valor.value)),
+                            descuento_motivo=(desc_motivo.value or "").strip() or None,
+                            pin_admin=(desc_pin.value or "").strip() or None)
                     sale_id, sale_warnings = backend.cobrar(
                         tid, method, expected_total=total, cliente_fiado_id=cliente_id,
-                        monto_efectivo=parse_price(mixto_efectivo.value) if method == "mixto" else None)
+                        monto_efectivo=parse_price(mixto_efectivo.value) if method == "mixto" else None, **desc_kw)
                 except SinConexion:
                     # No se sabe si la Caja 1 llego a cobrar: se cierra el cobro,
                     # se marca sin conexion y el ticket queda abierto. Al volver
@@ -1793,6 +1858,7 @@ def main(page: ft.Page, restore=None):
                     return
                 except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
                     state["charging"] = False
+                    desc_pin.value = ""  # el PIN no queda escrito tras un rechazo
                     update_charge_state()
                     if isinstance(exc, PermissionError):  # Fase W: sin sesion no se vende
                         show_message(getattr(exc, "mensaje", None) or str(exc))
@@ -1806,7 +1872,7 @@ def main(page: ft.Page, restore=None):
                 after_charge()
                 show_sale_done(
                     sale_id,
-                    charge_summary(sale_id, method, received - total, sale_warnings),
+                    charge_summary(sale_id, method, received - neto, sale_warnings),
                     received if method == "efectivo" else None,
                 )
 
@@ -1815,6 +1881,9 @@ def main(page: ft.Page, restore=None):
             fiado_cliente.on_select = lambda e: update_charge_state()
             fiado_nuevo.on_change = lambda e: update_charge_state()
             mixto_efectivo.on_change = lambda e: update_charge_state()
+            desc_tipo.on_select = lambda e: update_charge_state()
+            desc_valor.on_change = lambda e: update_charge_state()
+            desc_pin.on_change = lambda e: update_charge_state()
             mixto_efectivo.on_submit = confirmar
             recibido.on_submit = confirmar
             confirmar_btn.on_click = confirmar

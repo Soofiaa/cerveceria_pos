@@ -200,9 +200,13 @@ class ApiClient:
     def stock_warnings_for_ticket(self, ticket_id):
         return self._request("GET", f"/api/tickets/{int(ticket_id)}/stock_warnings")
 
-    def cobrar(self, ticket_id, method, expected_total=None, cliente_fiado_id=None, monto_efectivo=None):
+    def cobrar(self, ticket_id, method, expected_total=None, cliente_fiado_id=None, monto_efectivo=None,
+               descuento_tipo=None, descuento_valor=None, descuento_motivo=None, pin_admin=None):
         """Cobra en la Caja 1. Devuelve (sale_id, warnings). Lanza ApiError si la rechaza."""
         payload = {"pay_method": method}
+        if descuento_tipo is not None:
+            payload.update(descuento_tipo=descuento_tipo, descuento_valor=descuento_valor,
+                           descuento_motivo=descuento_motivo, pin_admin=pin_admin)
         if expected_total is not None:
             payload["expected_total"] = expected_total
         if cliente_fiado_id is not None:

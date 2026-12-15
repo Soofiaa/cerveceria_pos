@@ -283,6 +283,9 @@ class ReportesView(ft.Column):
         # Fase AC: cada parte de una venta mixta cuenta en su medio.
         self.txt_medios.value = (f"Efectivo: {_fmt_money(s.get('efectivo', 0))} · "
                                  f"Tarjeta: {_fmt_money(s.get('tarjeta', 0))}")
+        # Fase AH: informativo; el total vendido ya viene neto del descuento.
+        if s.get("descuentos"):
+            self.txt_medios.value += f" · Descuentos: {_fmt_money(s['descuentos'])}"
         self.msg.value = "" if sales else f"No hay ventas entre {fmt_fecha(d1)} y {fmt_fecha(d2)}."
         self.sales_table.rows = [self._build_sale_row(v) for v in sales]
         self.top_table.rows = [
@@ -366,16 +369,17 @@ class ReportesView(ft.Column):
 
         # Fase AF: la devolucion va en su propia fecha con total negativo; sumar la columna da el neto.
         # La anulada se lista para que se vea, pero en 0: no suma al neto.
-        filas = [(v["created_at"], "Venta anulada", v["id"], 0) if v.get("status") == "anulada"
-                 else (v["created_at"], "Venta", v["id"], v["total"]) for v in sales]
-        filas += [(d["created_at"], "Devolución", d["sale_id"], -d["monto_total"]) for d in devs]
+        # Fase AH: Total es lo cobrado (neto); Descuento es informativo y no se suma.
+        filas = [(v["created_at"], "Venta anulada", v["id"], 0, 0) if v.get("status") == "anulada"
+                 else (v["created_at"], "Venta", v["id"], v["total"], v.get("descuento", 0)) for v in sales]
+        filas += [(d["created_at"], "Devolución", d["sale_id"], -d["monto_total"], 0) for d in devs]
         filas.sort(key=lambda r: r[0], reverse=True)
         try:
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = csv.writer(f)
-                w.writerow(["Fecha/hora", "Tipo", "N° venta", "Total"])
-                for fecha, tipo, sale_id, total in filas:
-                    w.writerow([fmt_fecha_hora(fecha), tipo, sale_id, total])
+                w.writerow(["Fecha/hora", "Tipo", "N° venta", "Total", "Descuento"])
+                for fecha, tipo, sale_id, total, descuento in filas:
+                    w.writerow([fmt_fecha_hora(fecha), tipo, sale_id, total, descuento])
         except Exception as exc:
             self._show_message(f"No se pudo guardar el reporte: {exc}")
             return
