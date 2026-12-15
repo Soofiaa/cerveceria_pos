@@ -122,6 +122,148 @@ def stock_warnings_for_ticket(ticket_id: int) -> List[Dict[str, Any]]:
         return _stock_warnings_for_ticket(cur, ticket_id)
 
 
+def _inicio_cobro(user_id, turno_id, descuento_tipo, pin_admin):
+    """Lo que se valida antes del lock de escritura: escritura, sesion, PIN del descuento y turno.
+    Devuelve (user_id, turno_id, autorizado_por)."""
+    exigir_escritura()
+    user = session.exigir_sesion_de(user_id)
+    user_id = user["id"]
+    autorizado_por = None
+    if descuento_tipo is not None:
+        if descuento_tipo not in TIPOS_DESCUENTO:
+            raise ValueError("Tipo de descuento inválido: porcentaje o monto.")
+        # PBKDF2 es lento: se valida antes de tomar el lock de escritura.
+        autorizado_por = _autoriza_descuento(user, pin_admin)
+
+    from core import turno_service
+    if turno_id is not None:
+        turn = turno_service.get_turn_by_id(turno_id)
+        if not turn or turn["cerrado"]:
+            raise ValueError("El turno no existe o ya está cerrado.")
+        if turn["user_id"] != user_id:
+            raise ValueError("El turno no pertenece al usuario actual.")
+    else:
+        turno = turno_service.get_open_turn(user_id, "Caja 1")
+        if not turno:
+            raise ValueError("No se puede cobrar sin un turno abierto.")
+        turno_id = turno["id"]
+    return user_id, turno_id, autorizado_por
+
+
+def _validar_seleccion(seleccion) -> Dict[int, int]:
+    """Fase AM: [{"item_id", "qty"}] -> {item_id: qty}. qty en unidades o gramos (linea por peso)."""
+    if not isinstance(seleccion, list) or not seleccion:
+        raise ValueError("Marca al menos un producto para la subcuenta.")
+    out: Dict[int, int] = {}
+    for ln in seleccion:
+        if not isinstance(ln, dict):
+            raise ValueError("Línea de la subcuenta inválida.")
+        iid, qty = ln.get("item_id"), ln.get("qty")
+        for v in (iid, qty):
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise ValueError("La línea y la cantidad de la subcuenta deben ser números enteros.")
+        if qty <= 0:
+            raise ValueError("La cantidad de la subcuenta debe ser mayor que 0.")
+        if iid in out:
+            raise ValueError("Una línea aparece dos veces en la subcuenta.")
+        out[iid] = qty
+    return out
+
+
+def _abrir_ticket(cur, ticket_id, seleccion):
+    """Lee el ticket dentro de la transaccion. Devuelve (ticket_pay_method, table_name, lineas) con
+    lineas = [(item_id, product_id, qty_a_cobrar, unit_price, gain, display_name, sale_mode, qty_en_ticket)].
+    Con seleccion (Fase AM) solo esas lineas, revalidando que la cantidad siga en el ticket: si otra
+    caja ya cobro parte, aqui se rechaza."""
+    from core.venta_peso import fmt_qty
+    t = cur.execute("SELECT COALESCE(pay_method,''), table_name FROM open_tickets WHERE id=?",
+                    (ticket_id,)).fetchone()
+    if not t:
+        raise ValueError("Ticket no existe.")
+    rows = cur.execute("""
+        SELECT i.id, i.product_id, i.qty, i.unit_price, i.gain_per_unit, i.display_name, i.sale_mode,
+               COALESCE(i.display_name, p.name)
+        FROM open_ticket_items i JOIN products p ON p.id = i.product_id
+        WHERE i.ticket_id=? ORDER BY i.id
+    """, (ticket_id,)).fetchall()
+    if not rows:
+        raise ValueError("El ticket no tiene ítems.")
+    if seleccion is None:
+        return t[0], t[1], [r[:7] + (r[2],) for r in rows]
+    por_id = {r[0]: r for r in rows}
+    lineas = []
+    for iid, qty in seleccion.items():
+        r = por_id.get(iid)
+        if r is None:
+            raise ValueError("Esa línea ya no está en la cuenta (puede haberla cobrado otra caja).")
+        if qty > int(r[2]):
+            raise ValueError(f"De «{r[7]}» quedan {fmt_qty(r[2], r[6])} en la cuenta.")
+        lineas.append((r[0], r[1], qty) + tuple(r[3:7]) + (r[2],))
+    return t[0], t[1], lineas
+
+
+def _registrar_venta(cur, lineas, subtotal, descuento, venta):
+    """Inserta la venta y sus lineas y mueve el stock. `venta`: columnas de cabecera de sales.
+    Devuelve (sale_id, avisos de stock negativo)."""
+    venta = dict(venta, subtotal=subtotal, descuento=descuento, status="pagada", created_at=now_local_str())
+    cols = ", ".join(venta)
+    cur.execute(f"INSERT INTO sales ({cols}) VALUES ({', '.join('?' * len(venta))})", tuple(venta.values()))
+    sale_id = cur.lastrowid
+    common_row = cur.execute("SELECT id FROM products WHERE name='Producto común' LIMIT 1").fetchone()
+    common_product_id = common_row[0] if common_row else None
+
+    totales_linea = [_line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas]
+    descuentos_linea = prorratear_descuento(totales_linea, descuento) if descuento else [0] * len(lineas)
+
+    # Avisos antes de mover el stock (no bloquean la venta).
+    warnings = []
+    for _iid, product_id, qty, _p, _g, _n, sale_mode, _q in lineas:
+        if product_id == common_product_id:
+            continue
+        name, stock = cur.execute("SELECT name, stock FROM products WHERE id=?", (product_id,)).fetchone()
+        if stock - int(qty) < 0:
+            warnings.append({"product_name": name, "stock_actual": stock, "qty": int(qty),
+                             "stock_resultante": stock - int(qty), "sale_mode": sale_mode})
+
+    for (_iid, product_id, qty, unit_price, gain_per_unit, display_name, sale_mode, _q), line_total, desc_linea in zip(
+            lineas, totales_linea, descuentos_linea):
+        qty = int(qty)
+        unit_price = int(unit_price)
+        gain_per_unit = int(gain_per_unit or 0)
+        # Fase AE: en peso qty son gramos y unit_price es por kilo (redondeo comercial).
+        if product_id != common_product_id:
+            # Ganancia congelada al cobrar: el costo de hoy, leido en esta misma
+            # transaccion. El gain_per_unit del ticket es 0 en productos regulares.
+            # En peso es el margen por kilo (precio_kilo - costo_kilo).
+            row = cur.execute("SELECT COALESCE(purchase_price, 0) FROM products WHERE id=?", (product_id,)).fetchone()
+            gain_per_unit = unit_price - int(row[0] if row else 0)
+
+        cur.execute("""
+            INSERT INTO sale_items (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name,
+                                    gain_frozen, sale_mode, descuento_linea)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, sale_mode,
+              desc_linea))
+        if product_id != common_product_id:
+            mover_stock(cur, product_id, -qty, "venta", venta["user_id"], ref_tipo="venta", ref_id=sale_id)
+    return sale_id, warnings
+
+
+def _cerrar_lineas(con, cur, ticket_id, lineas, parcial):
+    """Saca del ticket lo cobrado. Sin resto el ticket se borra y la mesa queda libre."""
+    if parcial:
+        for iid, _pid, qty, _p, _g, _n, _m, en_ticket in lineas:
+            if qty >= int(en_ticket):
+                cur.execute("DELETE FROM open_ticket_items WHERE id=?", (iid,))
+            else:
+                cur.execute("UPDATE open_ticket_items SET qty=? WHERE id=?", (int(en_ticket) - qty, iid))
+        if cur.execute("SELECT 1 FROM open_ticket_items WHERE ticket_id=? LIMIT 1", (ticket_id,)).fetchone():
+            from core.ticket_service import _recalc_ticket_totals
+            _recalc_ticket_totals(con, ticket_id)
+            return
+    cur.execute("DELETE FROM open_tickets WHERE id=?", (ticket_id,))
+
+
 def cobrar_ticket(
     ticket_id: int, 
     pay_method: Optional[str] = None, 
@@ -134,6 +276,7 @@ def cobrar_ticket(
     descuento_valor: Optional[int] = None,
     descuento_motivo: Optional[str] = None,
     pin_admin: Optional[str] = None,
+    seleccion: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[int, List[Dict[str, Any]]]:
     """
     Convierte un ticket abierto en una venta:
@@ -150,29 +293,14 @@ def cobrar_ticket(
     descuento_tipo/valor (Fase AH): 'porcentaje' (1..99) o 'monto', sobre el subtotal real del
     ticket. subtotal queda a precio de lista y total es lo cobrado; el descuento se reparte en
     sale_items.descuento_linea. Un cajero necesita pin_admin (PIN de un admin activo).
+    seleccion (Fase AM, dividir por consumo): [{"item_id", "qty"}] cobra solo eso como subcuenta,
+    con el mismo flujo; en la misma transaccion rebaja esas cantidades del ticket. El resto queda
+    en la mesa; si no queda nada, el ticket se cierra. expected_total es entonces el subtotal
+    de la subcuenta.
     """
-    exigir_escritura()
-    user = session.exigir_sesion_de(user_id)
-    user_id = user["id"]
-    autorizado_por = None
-    if descuento_tipo is not None:
-        if descuento_tipo not in TIPOS_DESCUENTO:
-            raise ValueError("Tipo de descuento inválido: porcentaje o monto.")
-        # PBKDF2 es lento: se valida antes de tomar el lock de escritura.
-        autorizado_por = _autoriza_descuento(user, pin_admin)
-    
-    from core import turno_service
-    if turno_id is not None:
-        turn = turno_service.get_turn_by_id(turno_id)
-        if not turn or turn["cerrado"]:
-            raise ValueError("El turno no existe o ya está cerrado.")
-        if turn["user_id"] != user_id:
-            raise ValueError("El turno no pertenece al usuario actual.")
-    else:
-        turno = turno_service.get_open_turn(user_id, "Caja 1")
-        if not turno:
-            raise ValueError("No se puede cobrar sin un turno abierto.")
-        turno_id = turno["id"]
+    if seleccion is not None:
+        seleccion = _validar_seleccion(seleccion)
+    user_id, turno_id, autorizado_por = _inicio_cobro(user_id, turno_id, descuento_tipo, pin_admin)
 
     if pay_method and pay_method not in PAY_METHODS:
         raise ValueError("Método de pago inválido.")
@@ -180,34 +308,8 @@ def cobrar_ticket(
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
-
-        # Obtener ticket
-        cur.execute("""
-            SELECT id, COALESCE(pay_method,''), COALESCE(pending_total,0), table_name
-            FROM open_tickets WHERE id=?
-        """, (ticket_id,))
-        t = cur.fetchone()
-        if not t:
-            raise ValueError("Ticket no existe.")
-        _, ticket_pay_method, ticket_pending_total, table_name = t
-
-        # Ítems del ticket
-        cur.execute("""
-            SELECT i.product_id, i.qty, i.unit_price, i.gain_per_unit, i.display_name, i.sale_mode
-            FROM open_ticket_items i
-            WHERE i.ticket_id=?
-        """, (ticket_id,))
-        items = cur.fetchall()
-        if not items:
-            raise ValueError("El ticket no tiene ítems.")
-
-        # Recalcular subtotal
-        cur.execute(f"""
-            SELECT IFNULL(SUM({sql_line_total()}), 0)
-            FROM open_ticket_items
-            WHERE ticket_id=?
-        """, (ticket_id,))
-        subtotal = cur.fetchone()[0] or 0
+        ticket_pay_method, table_name, lineas = _abrir_ticket(cur, ticket_id, seleccion)
+        subtotal = sum(_line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas)
 
         # expected_total es el subtotal (precio de lista) que vio la cajera.
         if expected_total is not None and subtotal != expected_total:
@@ -219,8 +321,6 @@ def cobrar_ticket(
             descuento = calcular_descuento(subtotal, descuento_tipo, descuento_valor)
             motivo = str(descuento_motivo or "").strip()[:200] or None
         total = subtotal - descuento
-        totales_linea = [_line_total(int(q), int(p), m) for (_, q, p, _, _, m) in items]
-        descuentos_linea = prorratear_descuento(totales_linea, descuento) if descuento else [0] * len(items)
 
         # Usar método de pago provisto o el del ticket
         final_pay_method = pay_method if pay_method is not None else ticket_pay_method
@@ -254,53 +354,112 @@ def cobrar_ticket(
             redondeo = redondeo_efectivo(total)
         total += redondeo
 
-        # Insertar venta
-        created_at = now_local_str()
-        cur.execute("""
-            INSERT INTO sales (subtotal, total, pay_method, status, created_at, table_name, user_id, turno_id,
-                               cliente_fiado_id, monto_efectivo, monto_tarjeta,
-                               descuento, descuento_motivo, descuento_autorizado_por, redondeo)
-            VALUES (?, ?, ?, 'pagada', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (subtotal, total, final_pay_method, created_at, table_name, user_id, turno_id, cliente_fiado_id,
-              monto_efectivo, monto_tarjeta, descuento, motivo, autorizado_por, redondeo))
-        sale_id = cur.lastrowid
-
-        # Producto común
-        cur.execute("SELECT id FROM products WHERE name='Producto común' LIMIT 1")
-        common_row = cur.fetchone()
-        common_product_id = common_row[0] if common_row else None
-
-        # Insertar detalle y descontar stock
-        stock_warnings = _stock_warnings_for_ticket(cur, ticket_id)
-
-        for (product_id, qty, unit_price, gain_per_unit, display_name, sale_mode), line_total, desc_linea in zip(
-                items, totales_linea, descuentos_linea):
-            qty = int(qty)
-            unit_price = int(unit_price)
-            gain_per_unit = int(gain_per_unit or 0)
-            # Fase AE: en peso qty son gramos y unit_price es por kilo (redondeo comercial).
-
-            if product_id != common_product_id:
-                # Ganancia congelada al cobrar: el costo de hoy, leido en esta misma
-                # transaccion. El gain_per_unit del ticket es 0 en productos regulares.
-                # En peso es el margen por kilo (precio_kilo - costo_kilo).
-                cur.execute("SELECT COALESCE(purchase_price, 0) FROM products WHERE id=?", (product_id,))
-                row = cur.fetchone()
-                gain_per_unit = unit_price - int(row[0] if row else 0)
-
-            cur.execute("""
-                INSERT INTO sale_items (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name,
-                                        gain_frozen, sale_mode, descuento_linea)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-            """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, sale_mode,
-                  desc_linea))
-
-            if product_id != common_product_id:
-                mover_stock(cur, product_id, -qty, "venta", user_id, ref_tipo="venta", ref_id=sale_id)
-
-        cur.execute("DELETE FROM open_tickets WHERE id=?", (ticket_id,))
+        sale_id, stock_warnings = _registrar_venta(cur, lineas, subtotal, descuento, dict(
+            total=total, pay_method=final_pay_method, table_name=table_name, user_id=user_id, turno_id=turno_id,
+            cliente_fiado_id=cliente_fiado_id, monto_efectivo=monto_efectivo, monto_tarjeta=monto_tarjeta,
+            descuento_motivo=motivo, descuento_autorizado_por=autorizado_por, redondeo=redondeo))
+        _cerrar_lineas(con, cur, ticket_id, lineas, seleccion is not None)
         con.commit()
         return sale_id, stock_warnings
+
+
+# --------- Fase AM: dividir por monto ---------
+
+MEDIOS_POR_MONTO = ("efectivo", "credito", "debito", "transferencia")
+
+
+def partes_iguales(total: int, n: int) -> List[int]:
+    """Reparte el total en n partes enteras; los pesos que sobran van a las primeras."""
+    total, n = int(total), int(n)
+    if n < 2:
+        raise ValueError("Dividir por monto necesita al menos 2 pagadores.")
+    base, resto = divmod(total, n)
+    return [base + (1 if i < resto else 0) for i in range(n)]
+
+
+def validar_pagos(neto: int, pagos) -> List[Tuple[str, int]]:
+    """Pagadores de una venta dividida por monto: [(medio, monto)], minimo 2, cada uno > 0, sin
+    fiado ni mixto, y que sumen exacto el neto (subtotal - descuento). ValueError con lo que falta o sobra."""
+    from core.utils_format import fmt_money
+    if not isinstance(pagos, list) or len(pagos) < 2:
+        raise ValueError("Dividir por monto necesita al menos 2 pagadores.")
+    out = []
+    for p in pagos:
+        if not isinstance(p, dict):
+            raise ValueError("Pago inválido.")
+        medio, monto = p.get("medio"), p.get("monto")
+        if medio not in MEDIOS_POR_MONTO:
+            raise ValueError("Cada pagador paga con efectivo, crédito, débito o transferencia.")
+        if isinstance(monto, bool) or not isinstance(monto, int) or monto <= 0:
+            raise ValueError("Cada pagador debe pagar un monto mayor que $0.")
+        out.append((medio, monto))
+    suma = sum(m for _, m in out)
+    if suma < neto:
+        raise ValueError(f"Faltan {fmt_money(neto - suma)} para completar el total.")
+    if suma > neto:
+        raise ValueError(f"Sobran {fmt_money(suma - neto)}: la suma pasa el total.")
+    return out
+
+
+def redondeo_por_monto(pagos: List[Tuple[str, int]], legal: bool) -> int:
+    """Fase AM: solo si todos pagan en efectivo se redondea, una vez sobre el total."""
+    if legal and all(m == "efectivo" for m, _ in pagos):
+        return redondeo_efectivo(sum(x for _, x in pagos))
+    return 0
+
+
+def cobrar_por_monto(
+    ticket_id: int,
+    pagos: List[Dict[str, Any]],
+    expected_total: Optional[int] = None,
+    user_id: Optional[int] = None,
+    turno_id: Optional[int] = None,
+    descuento_tipo: Optional[str] = None,
+    descuento_valor: Optional[int] = None,
+    descuento_motivo: Optional[str] = None,
+    pin_admin: Optional[str] = None,
+) -> Tuple[int, List[Dict[str, Any]]]:
+    """Fase AM: una sola venta por todo el ticket pagada por varios (pay_method='dividido').
+    Cada pagador queda en venta_pagos (orden, medio, monto). La suma debe ser exacta al neto;
+    todo o nada. Si todos pagan en efectivo y la Caja 1 redondea, el ajuste va una vez sobre el
+    total y se suma al ultimo pagador en efectivo (venta_pagos cuadra con sales.total)."""
+    user_id, turno_id, autorizado_por = _inicio_cobro(user_id, turno_id, descuento_tipo, pin_admin)
+    with get_conn() as con:
+        cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        _tpm, table_name, lineas = _abrir_ticket(cur, ticket_id, None)
+        subtotal = sum(_line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas)
+        if expected_total is not None and subtotal != expected_total:
+            raise ValueError("El ticket cambió, revisa el total.")
+        descuento, motivo = 0, None
+        if descuento_tipo is not None:
+            descuento = calcular_descuento(subtotal, descuento_tipo, descuento_valor)
+            motivo = str(descuento_motivo or "").strip()[:200] or None
+        neto = subtotal - descuento
+        validos = validar_pagos(neto, pagos)
+        redondeo = redondeo_por_monto(validos, core_config.redondeo_legal())
+        if redondeo:
+            medio, monto = validos[-1]
+            validos[-1] = (medio, monto + redondeo)
+            if validos[-1][1] <= 0:
+                raise ValueError("Con el redondeo, el último pagador quedaría en $0: ajusta los montos.")
+        sale_id, warnings = _registrar_venta(cur, lineas, subtotal, descuento, dict(
+            total=neto + redondeo, pay_method="dividido", table_name=table_name, user_id=user_id,
+            turno_id=turno_id, descuento_motivo=motivo, descuento_autorizado_por=autorizado_por,
+            redondeo=redondeo))
+        cur.executemany("INSERT INTO venta_pagos (sale_id, orden, medio, monto) VALUES (?, ?, ?, ?)",
+                        [(sale_id, i, m, x) for i, (m, x) in enumerate(validos, 1)])
+        _cerrar_lineas(con, cur, ticket_id, lineas, False)
+        con.commit()
+        return sale_id, warnings
+
+
+def pagos_de_venta(sale_id: int) -> List[Dict[str, Any]]:
+    """Pagadores de una venta dividida por monto, en orden ([] en las demas)."""
+    with get_conn() as con:
+        rows = con.execute("SELECT orden, medio, monto FROM venta_pagos WHERE sale_id=? ORDER BY orden",
+                           (int(sale_id),)).fetchall()
+    return [{"orden": r[0], "medio": r[1], "monto": r[2]} for r in rows]
 
 
 def annul_sale(sale_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:

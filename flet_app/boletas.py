@@ -43,6 +43,7 @@ PAY_LABELS = {
     "transferencia": "Transferencia",
     "fiado": "Fiado",
     "mixto": "Mixto (efectivo + tarjeta)",
+    "dividido": "Cuenta dividida",
 }
 
 DOC_TITLE = "COMPROBANTE DE VENTA"
@@ -215,6 +216,8 @@ def build_receipt(sale_id, received=None, cfg=None):
         "pay_label": PAY_LABELS.get(method, method),
         "received": None,
         "change": None,
+        # Fase AM: pagadores de una venta dividida por monto ([] en las demas).
+        "pagos": ss.pagos_de_venta(sale_id),
     }
     doc = dte.documento_de_venta(sale["id"])
     data["dte_estado"] = doc["estado"] if doc else None
@@ -282,6 +285,8 @@ def receipt_blocks(data, cols=42):
         pair("Redondeo", ("+" if r > 0 else "") + fmt_money(r))
     pair("TOTAL", fmt_money(data["total"]), "bold_left")
     pair("Medio de pago", data["pay_label"])
+    for p in data.get("pagos") or []:
+        pair(f"  {p['orden']}. {PAY_LABELS.get(p['medio'], p['medio'])}", fmt_money(p["monto"]))
     if data["received"] is not None:
         pair("Recibido", fmt_money(data["received"]))
         pair("Vuelto", fmt_money(data["change"]))

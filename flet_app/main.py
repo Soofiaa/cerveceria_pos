@@ -330,6 +330,55 @@ def cobro_preview(neto, method, legal):
     return redondeo, neto + redondeo
 
 
+def consumo_preview(items, textos):
+    """Fase AM, dividir por consumo: (seleccion | None, subtotal, mensaje).
+
+    textos[i] es lo que se lleva esa persona de items[i]: unidades, o gramos/kilos si la linea
+    es por peso. Vacio = nada. Nunca mas de lo que hay en la cuenta (el servicio lo revalida)."""
+    seleccion, subtotal = [], 0
+    for item, texto in zip(items, textos):
+        t = (texto or "").strip()
+        if not t:
+            continue
+        nombre, modo = item["product_name"], item.get("sale_mode") or UNIDAD
+        if modo == PESO:
+            try:
+                qty = parse_peso(t)
+            except ValueError as exc:
+                return None, 0, f"{nombre}: {exc}"
+        else:
+            qty = int(t) if t.isdigit() else None
+        if not qty or qty <= 0:
+            return None, 0, f"{nombre}: la cantidad debe ser mayor que cero."
+        if qty > int(item["qty"]):
+            return None, 0, f"De «{nombre}» quedan {fmt_qty(item['qty'], modo)} en la cuenta."
+        seleccion.append({"item_id": item["id"], "qty": qty})
+        subtotal += core_sales._line_total(qty, int(item["unit_price"]), modo)
+    if not seleccion:
+        return None, 0, "Marca lo que paga esta persona."
+    return seleccion, subtotal, f"Subcuenta: {fmt_money(subtotal)}"
+
+
+def monto_preview(neto, filas, legal):
+    """Fase AM, dividir por monto: (pagos | None, mensaje, redondeo). filas = [(medio, texto)].
+    Bloquea mientras la suma no sea exacta al neto y dice cuanto falta o sobra."""
+    pagos = [{"medio": m, "monto": parse_price(t)} for m, t in filas]
+    suma = sum(p["monto"] for p in pagos)
+    if suma != neto:
+        return None, (f"Faltan {fmt_money(neto - suma)}." if suma < neto
+                      else f"Sobran {fmt_money(suma - neto)}."), 0
+    try:
+        validos = core_sales.validar_pagos(neto, pagos)
+    except ValueError as exc:
+        return None, str(exc), 0
+    redondeo = core_sales.redondeo_por_monto(validos, legal)
+    msg = f"Cuadra: {fmt_money(neto)}."
+    if redondeo:
+        msg += (f" Redondeo {'+' if redondeo > 0 else ''}{fmt_money(redondeo)}: el último paga "
+                f"{fmt_money(validos[-1][1] + redondeo)} · Total {fmt_money(neto + redondeo)}")
+    return pagos, msg, redondeo
+
+
 def charge_summary(sale_id, method, change, warnings):
     """Aviso final: 'Venta N cobrada. Vuelto: $800. Stock negativo: P1'."""
     parts = [f"Venta {sale_id} fiada." if method == "fiado" else f"Venta {sale_id} cobrada."]
@@ -734,7 +783,7 @@ def main(page: ft.Page, restore=None):
         conn_text.value = reason or "Sin conexión con la Caja 1. No se puede vender hasta que vuelva."
         conn_bar.visible = True
         conn_badge.visible = True
-        cobrar_btn.disabled = True
+        cobrar_btn.disabled = dividir_btn.disabled = True
 
     def set_online():
         conn["online"] = True
@@ -1078,6 +1127,7 @@ def main(page: ft.Page, restore=None):
         current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
         ticket_title.value = f'Ticket actual · {(current or {}).get("name") or ""}'.rstrip(" ·")
         cobrar_btn.disabled = not items or not conn["online"] or read_only()
+        dividir_btn.disabled = cobrar_btn.disabled
         product_ids = []
         for item in items:
             if item["product_id"] not in product_ids:
@@ -1673,7 +1723,41 @@ def main(page: ft.Page, restore=None):
         dlg.actions = actions
         open_dialog(dlg)
 
-    def open_charge_dialog(e):
+    def descuento_controls():
+        """Fase AH: descuento al total. Un cajero necesita el PIN de un admin.
+        Devuelve (caja, tipo, valor, motivo, pin, resumen); lo usan el cobro y dividir por monto."""
+        desc_tipo = ft.Dropdown(
+            label="Descuento", value="", width=180, color=TEXT, label_style=ft.TextStyle(color=MUTED),
+            options=[ft.DropdownOption(key="", text="Sin descuento"),
+                     ft.DropdownOption(key="porcentaje", text="Porcentaje (%)"),
+                     ft.DropdownOption(key="monto", text="Monto ($)")],
+        )
+        desc_valor = ft.TextField(label="Valor", width=150, color=TEXT, bgcolor=WHITE, visible=False,
+                                  label_style=ft.TextStyle(color=MUTED), border=_outline(),
+                                  keyboard_type=ft.KeyboardType.NUMBER)
+        desc_motivo = ft.TextField(label="Motivo (opcional)", color=TEXT, bgcolor=WHITE, visible=False,
+                                   label_style=ft.TextStyle(color=MUTED), border=_outline())
+        desc_pin = ft.TextField(label="PIN de administrador", password=True, color=TEXT, bgcolor=WHITE,
+                                visible=False, label_style=ft.TextStyle(color=MUTED), border=_outline(),
+                                keyboard_type=ft.KeyboardType.NUMBER)
+        desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
+        desc_box = ft.Column([ft.Row([desc_tipo, desc_valor], spacing=10), desc_motivo, desc_pin, desc_resumen],
+                             tight=True)
+        return desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen
+
+    def descuento_kwargs(descuento, desc_tipo, desc_valor, desc_motivo, desc_pin):
+        if not descuento:
+            return {}
+        t = desc_tipo.value
+        return dict(
+            descuento_tipo=t,
+            descuento_valor=(int(desc_valor.value.strip().rstrip("%").strip()) if t == "porcentaje"
+                             else parse_price(desc_valor.value)),
+            descuento_motivo=(desc_motivo.value or "").strip() or None,
+            pin_admin=(desc_pin.value or "").strip() or None)
+
+    def open_charge_dialog(e, seleccion=None, sub_total=None):
+        """Cobro normal. Con `seleccion` (Fase AM) cobra solo esa subcuenta de `sub_total`."""
         if blocked():
             return
         if backend.is_remote and not conn["online"]:
@@ -1683,11 +1767,12 @@ def main(page: ft.Page, restore=None):
             tid = ensure_ticket()
             items = backend.list_items(tid)
             mesa = (backend.get_ticket(tid) or {}).get("table_name") if tid is not None else None
-            total = items_total(items)
+            total = items_total(items) if seleccion is None else sub_total
             if not items or total <= 0:
                 show_message("El ticket está vacío.")
                 return
-            warnings = backend.stock_warnings_for_ticket(tid)
+            # Los avisos de stock son del ticket entero; en una subcuenta llegan con la venta.
+            warnings = backend.stock_warnings_for_ticket(tid) if seleccion is None else []
             state = {"charging": False}
             legal = redondeo_legal()
 
@@ -1729,24 +1814,7 @@ def main(page: ft.Page, restore=None):
                 label_style=ft.TextStyle(color=MUTED), border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
             )
 
-            # Fase AH: descuento al total. Un cajero necesita el PIN de un admin.
-            desc_tipo = ft.Dropdown(
-                label="Descuento", value="", width=180, color=TEXT, label_style=ft.TextStyle(color=MUTED),
-                options=[ft.DropdownOption(key="", text="Sin descuento"),
-                         ft.DropdownOption(key="porcentaje", text="Porcentaje (%)"),
-                         ft.DropdownOption(key="monto", text="Monto ($)")],
-            )
-            desc_valor = ft.TextField(label="Valor", width=150, color=TEXT, bgcolor=WHITE, visible=False,
-                                      label_style=ft.TextStyle(color=MUTED), border=_outline(),
-                                      keyboard_type=ft.KeyboardType.NUMBER)
-            desc_motivo = ft.TextField(label="Motivo (opcional)", color=TEXT, bgcolor=WHITE, visible=False,
-                                       label_style=ft.TextStyle(color=MUTED), border=_outline())
-            desc_pin = ft.TextField(label="PIN de administrador", password=True, color=TEXT, bgcolor=WHITE,
-                                    visible=False, label_style=ft.TextStyle(color=MUTED), border=_outline(),
-                                    keyboard_type=ft.KeyboardType.NUMBER)
-            desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
-            desc_box = ft.Column([ft.Row([desc_tipo, desc_valor], spacing=10), desc_motivo, desc_pin, desc_resumen],
-                                 tight=True)
+            desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen = descuento_controls()
             total_lbl = ft.Text(fmt_money(total), color=TEXT, size=30, weight=ft.FontWeight.BOLD, font_family=MONO)
 
             def descuento_actual():
@@ -1844,7 +1912,7 @@ def main(page: ft.Page, restore=None):
                         pass
 
             dlg = ft.AlertDialog(
-                title=ft.Text("Cobrar", color=TEXT),
+                title=ft.Text("Cobrar" if seleccion is None else "Cobrar subcuenta", color=TEXT),
                 content=ft.Column(content, tight=True, width=380),
                 bgcolor=WHITE,
             )
@@ -1880,15 +1948,9 @@ def main(page: ft.Page, restore=None):
                             cliente_id = int(fiado_cliente.value)
                     # expected_total es el total mostrado al abrir el dialogo;
                     # si el ticket cambio, cobrar_ticket lanza ValueError.
-                    desc_kw = {}
-                    if descuento:
-                        t = desc_tipo.value
-                        desc_kw = dict(
-                            descuento_tipo=t,
-                            descuento_valor=(int(desc_valor.value.strip().rstrip("%").strip()) if t == "porcentaje"
-                                             else parse_price(desc_valor.value)),
-                            descuento_motivo=(desc_motivo.value or "").strip() or None,
-                            pin_admin=(desc_pin.value or "").strip() or None)
+                    desc_kw = descuento_kwargs(descuento, desc_tipo, desc_valor, desc_motivo, desc_pin)
+                    if seleccion is not None:
+                        desc_kw["seleccion"] = seleccion  # Fase AM: solo la subcuenta
                     sale_id, sale_warnings = backend.cobrar(
                         tid, method, expected_total=total, cliente_fiado_id=cliente_id,
                         monto_efectivo=parse_price(mixto_efectivo.value) if method == "mixto" else None, **desc_kw)
@@ -1917,7 +1979,10 @@ def main(page: ft.Page, restore=None):
                     refresh_ui()
                     return
                 close_dialog(dlg)
-                after_charge(mesa)
+                if seleccion is not None and backend.get_ticket(tid) is not None:
+                    refresh_ui()  # Fase AM: el resto sigue en la mesa con su total nuevo
+                else:
+                    after_charge(mesa)
                 show_sale_done(
                     sale_id,
                     charge_summary(sale_id, method, received - neto, sale_warnings),
@@ -1947,6 +2012,208 @@ def main(page: ft.Page, restore=None):
             page.update()
         except Exception as exc:
             show_message(f"Error al cobrar: {exc}")
+
+    # ---------- Fase AM: dividir la cuenta ----------
+    def open_split_dialog():
+        """Dos pestañas: por consumo (subcuenta con el cobro normal) y por monto (varios pagadores,
+        una sola venta). Cancelar no cambia nada."""
+        if blocked():
+            return
+        if backend.is_remote and not conn["online"]:
+            show_message("Sin conexión con la Caja 1. No se puede cobrar hasta que vuelva.")
+            return
+        try:
+            tid = ensure_ticket()
+            items = backend.list_items(tid)
+            mesa = (backend.get_ticket(tid) or {}).get("table_name")
+        except SinConexion:
+            set_offline()
+            show_message("Sin conexión con la Caja 1. No se puede cobrar hasta que vuelva.")
+            page.update()
+            return
+        total = items_total(items)
+        if not items or total <= 0:
+            show_message("El ticket está vacío.")
+            return
+        legal = redondeo_legal()
+        dlg = ft.AlertDialog(title=ft.Text("Dividir cuenta", color=TEXT), bgcolor=WHITE)
+
+        # --- Por consumo ---
+        cant_fields = []
+        filas_consumo = []
+        for it in items:
+            peso = es_por_peso(it)
+            campo = ft.TextField(
+                label="Peso (en gramos)" if peso else "Cantidad", width=150, color=TEXT, bgcolor=WHITE,
+                label_style=ft.TextStyle(color=MUTED), border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
+                helper="Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350." if peso else None,
+                helper_style=ft.TextStyle(color=MUTED),
+            )
+            cant_fields.append(campo)
+            filas_consumo.append(ft.Row([
+                ft.Column([ft.Text(it["product_name"], color=TEXT, weight=ft.FontWeight.BOLD),
+                           ft.Text(f"En la cuenta: {fmt_qty(it['qty'], it.get('sale_mode') or UNIDAD)}",
+                                   color=MUTED, size=12)], tight=True, expand=True),
+                campo,
+            ]))
+        consumo_lbl = ft.Text("", size=16, weight=ft.FontWeight.BOLD, color=PRIMARY)
+        consumo_btn = ft.FilledButton("Cobrar subcuenta", height=48, style=_state_style(PRIMARY, PRIMARY_TEXT))
+
+        def update_consumo(e=None):
+            sel, _sub, msg = consumo_preview(items, [c.value for c in cant_fields])
+            consumo_lbl.value = msg
+            consumo_lbl.color = PRIMARY if sel else ERROR
+            consumo_btn.disabled = sel is None
+            page.update()
+
+        def cobrar_consumo(e):
+            sel, sub, _msg = consumo_preview(items, [c.value for c in cant_fields])
+            if sel is None:
+                return
+            close_dialog(dlg)
+            open_charge_dialog(None, seleccion=sel, sub_total=sub)
+
+        for c in cant_fields:
+            c.on_change = update_consumo
+        consumo_btn.on_click = cobrar_consumo
+        tab_consumo = ft.Column(
+            [ft.Text("Marca lo que paga esta persona. El resto queda en la cuenta.", color=MUTED),
+             *filas_consumo, consumo_lbl, consumo_btn],
+            scroll=ft.ScrollMode.AUTO, spacing=10)
+
+        # --- Por monto ---
+        state = {"charging": False}
+        desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen = descuento_controls()
+        neto_lbl = ft.Text(fmt_money(total), color=TEXT, size=24, weight=ft.FontWeight.BOLD, font_family=MONO)
+        pagadores = []  # [(dropdown medio, campo monto, fila)]
+        pagadores_col = ft.Column(spacing=8, tight=True)
+        monto_lbl = ft.Text("", size=16, weight=ft.FontWeight.BOLD, color=ERROR)
+        monto_btn = ft.FilledButton("Cobrar", height=48, style=_state_style(PRIMARY, PRIMARY_TEXT))
+
+        def neto_actual():
+            descuento, msg = descuento_preview(total, desc_tipo.value or "", desc_valor.value)
+            return (None if descuento is None else total - descuento), descuento, msg
+
+        def update_monto(e=None):
+            con_desc = bool(desc_tipo.value)
+            desc_valor.visible = desc_motivo.visible = con_desc
+            desc_pin.visible = con_desc and not core_session.es_admin()
+            neto, descuento, desc_msg = neto_actual()
+            desc_resumen.value = (f"Subtotal {fmt_money(total)} · Descuento -{fmt_money(descuento)}"
+                                  if descuento else desc_msg)
+            desc_resumen.color = TEXT if descuento else ERROR
+            for i, (_m, _c, fila) in enumerate(pagadores):
+                fila.controls[0].value = f"{i + 1}."
+                fila.controls[3].visible = len(pagadores) > 2
+            if neto is None:
+                monto_lbl.value, ok = "", False
+            else:
+                neto_lbl.value = fmt_money(neto)
+                pagos, msg, _r = monto_preview(neto, [(m.value, c.value) for m, c, _f in pagadores], legal)
+                monto_lbl.value, ok = msg, pagos is not None
+            monto_lbl.color = PRIMARY if ok else ERROR
+            pin_ok = not desc_pin.visible or bool((desc_pin.value or "").strip())
+            monto_btn.disabled = state["charging"] or not ok or not pin_ok
+            page.update()
+
+        def quitar(fila):
+            if len(pagadores) <= 2:
+                return
+            pagadores[:] = [p for p in pagadores if p[2] is not fila]
+            pagadores_col.controls.remove(fila)
+            update_monto()
+
+        def agregar(e=None, refrescar=True):
+            medio = ft.Dropdown(value="efectivo", width=180, color=TEXT, label="Medio",
+                                label_style=ft.TextStyle(color=MUTED),
+                                options=[ft.DropdownOption(key=v, text=l) for v, l in PAY_METHODS
+                                         if v in core_sales.MEDIOS_POR_MONTO])
+            monto = ft.TextField(label="Monto", width=130, color=TEXT, bgcolor=WHITE, border=_outline(),
+                                 label_style=ft.TextStyle(color=MUTED), keyboard_type=ft.KeyboardType.NUMBER)
+            fila = ft.Row([ft.Text("", color=MUTED, width=24), medio, monto, None], spacing=8)
+            fila.controls[3] = ft.IconButton(ft.Icons.REMOVE_CIRCLE_OUTLINE, icon_color=ERROR,
+                                             tooltip="Quitar pagador", width=48, height=48,
+                                             on_click=lambda e: quitar(fila))
+            medio.on_select = update_monto
+            monto.on_change = update_monto
+            pagadores.append((medio, monto, fila))
+            pagadores_col.controls.append(fila)
+            if refrescar:
+                update_monto()
+
+        def iguales(e):
+            neto, _d, _m = neto_actual()
+            if neto is None:
+                return
+            for (_m, campo, _f), parte in zip(pagadores, core_sales.partes_iguales(neto, len(pagadores))):
+                campo.value = fmt_money(parte)
+            update_monto()
+
+        async def cobrar_monto(e):
+            if state["charging"] or monto_btn.disabled:
+                return
+            neto, descuento, _msg = neto_actual()
+            pagos, _m, _r = monto_preview(neto, [(m.value, c.value) for m, c, _f in pagadores], legal)
+            if pagos is None:
+                return
+            state["charging"] = True
+            monto_btn.disabled = True
+            page.update()
+            try:
+                sale_id, sale_warnings = backend.cobrar_por_monto(
+                    tid, pagos, expected_total=total,
+                    **descuento_kwargs(descuento, desc_tipo, desc_valor, desc_motivo, desc_pin))
+            except SinConexion:
+                close_dialog(dlg)
+                set_offline()
+                show_message("Se perdió la conexión con la Caja 1 mientras se cobraba. "
+                             "Revisa en la Caja 1 si la venta quedó registrada antes de cobrar de nuevo.")
+                page.update()
+                return
+            except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
+                state["charging"] = False
+                desc_pin.value = ""
+                update_monto()
+                if isinstance(exc, PermissionError):
+                    show_message(getattr(exc, "mensaje", None) or str(exc))
+                else:
+                    show_message(read_only_message(exc) if _is_read_only_error(exc) else str(exc))
+                refresh_ui()
+                return
+            close_dialog(dlg)
+            after_charge(mesa)
+            show_sale_done(sale_id, charge_summary(sale_id, "dividido", 0, sale_warnings), None)
+
+        agregar(refrescar=False)
+        agregar(refrescar=False)
+        for c in (desc_valor, desc_pin):
+            c.on_change = update_monto
+        desc_tipo.on_select = update_monto
+        monto_btn.on_click = cobrar_monto
+        tab_monto = ft.Column(
+            [_caps("Total a repartir"), neto_lbl, desc_box,
+             ft.Text("Cada pagador: efectivo, crédito, débito o transferencia.", color=MUTED),
+             pagadores_col,
+             ft.Row([ft.TextButton("Agregar pagador", icon=ft.Icons.PERSON_ADD, height=48, on_click=agregar,
+                                   style=ft.ButtonStyle(color=PRIMARY)),
+                     ft.TextButton("Partes iguales", icon=ft.Icons.DRAG_HANDLE, height=48, on_click=iguales,
+                                   style=ft.ButtonStyle(color=PRIMARY))], wrap=True),
+             monto_lbl, monto_btn],
+            scroll=ft.ScrollMode.AUTO, spacing=10)
+
+        dlg.content = ft.Container(
+            width=520, height=520,
+            content=ft.Tabs(length=2, content=ft.Column([
+                ft.TabBar(tabs=[ft.Tab(label="Por consumo"), ft.Tab(label="Por monto")],
+                          label_color=PRIMARY, unselected_label_color=MUTED, indicator_color=PRIMARY),
+                ft.TabBarView(controls=[tab_consumo, tab_monto], expand=True),
+            ], expand=True)),
+        )
+        dlg.actions = [ft.TextButton("Cancelar", height=48, on_click=lambda e: close_dialog(dlg),
+                                     style=ft.ButtonStyle(color=PRIMARY))]
+        update_consumo()
+        update_monto()
+        open_dialog(dlg)
 
     # ---------- Layout (maqueta moderna) ----------
     # Pestanas arriba (POS / Productos), tickets abiertos en la columna
@@ -2008,6 +2275,13 @@ def main(page: ft.Page, restore=None):
         on_click=lambda e: open_common_dialog(),
         style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
     )
+    dividir_btn = ft.TextButton(
+        "Dividir cuenta",
+        icon=ft.Icons.CALL_SPLIT,
+        on_click=lambda e: open_split_dialog(),
+        height=48,
+        style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
+    )
     clear_btn = ft.TextButton(
         "Limpiar ticket",
         on_click=lambda e: ask_clear_ticket(),
@@ -2025,6 +2299,7 @@ def main(page: ft.Page, restore=None):
                         ticket_title,
                         hoy_lbl,
                         common_btn,
+                        dividir_btn,
                         clear_btn,
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,

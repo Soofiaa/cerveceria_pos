@@ -5,7 +5,7 @@
 
 Generado el 2026-12-15.
 
-**Total de tests: 1045** en 55 archivos.
+**Total de tests: 1081** en 56 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -341,6 +341,45 @@ Generado el 2026-12-15.
 - test_venta_mixta_reembolso_sale_del_medio_elegido
 - test_turno_cerrado_la_devolucion_va_al_turno_nuevo
 - test_el_turno_se_lee_dentro_de_la_transaccion
+
+## tests/test_dividir_am.py (36)
+
+- test_consumo_con_resto_deja_la_mesa_con_su_total_nuevo
+- test_consumo_sin_resto_cierra_el_ticket_y_libera_la_mesa
+- test_consumo_gramos_parciales
+- test_consumo_nunca_divide_mas_de_lo_que_hay[sel0-quedan]
+- test_consumo_nunca_divide_mas_de_lo_que_hay[sel1-ya no est\xe1]
+- test_consumo_nunca_divide_mas_de_lo_que_hay[sel2-al menos]
+- test_consumo_nunca_divide_mas_de_lo_que_hay[sel3-mayor que 0]
+- test_consumo_nunca_divide_mas_de_lo_que_hay[sel4-dos veces]
+- test_consumo_nunca_divide_mas_de_lo_que_hay[sel5-enteros]
+- test_dos_cajas_no_cobran_lo_mismo
+- test_subcuenta_fiada_mixta_con_descuento_y_redondeo
+- test_cajero_subcuenta_con_descuento_pide_pin
+- test_expected_total_de_la_subcuenta
+- test_partes_iguales_reparte_el_resto_en_las_primeras
+- test_por_monto_bloqueado_si_no_cuadra[pagos0-Faltan \\$500]
+- test_por_monto_bloqueado_si_no_cuadra[pagos1-Sobran \\$500]
+- test_por_monto_bloqueado_si_no_cuadra[pagos2-al menos 2]
+- test_por_monto_bloqueado_si_no_cuadra[pagos3-efectivo, cr\xe9dito]
+- test_por_monto_bloqueado_si_no_cuadra[pagos4-efectivo, cr\xe9dito]
+- test_por_monto_bloqueado_si_no_cuadra[pagos5-mayor que]
+- test_por_monto_bloqueado_si_no_cuadra[pagos6-mayor que]
+- test_por_monto_suma_exacta_una_venta_con_sus_pagos
+- test_por_monto_con_descuento_suma_al_neto
+- test_redondeo_solo_si_todos_pagan_en_efectivo
+- test_por_monto_ticket_cambiado_o_solo_lectura
+- test_por_monto_sin_turno_no_cobra
+- test_cierre_e_historial_sin_doble_conteo
+- test_anular_venta_dividida_revierte_todos_los_pagos
+- test_devolucion_de_venta_dividida_como_hoy
+- test_migracion_idempotente
+- test_api_paridad_con_local
+- test_api_valida_igual_que_el_servidor
+- test_consumo_preview_y_monto_preview
+- test_ui_por_monto_bloquea_hasta_cuadrar_y_cobra_en_caja_cliente
+- test_ui_cancelar_no_cambia_nada
+- test_ui_por_consumo_abre_el_cobro_de_la_subcuenta
 
 ## tests/test_dte_preparacion_s.py (21)
 
@@ -680,7 +719,7 @@ Generado el 2026-12-15.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "AdwckgayKvi4Jtblo3eaiELIyEsegISrOaEdipjRdE_jXRfzrww-RZSksUH4wrOXEdvE06nNBAlwIof9CkD_DA"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "lpUumie3pboj6_wMgtOWGyv0qRjeM4GiTP6r3G9IvjG9-bL-C5n400piHrd1Xh-sOxyp0i49-Ec6DhRzCGTeBA"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
