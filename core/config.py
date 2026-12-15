@@ -21,6 +21,8 @@ DEFAULT_CONFIG = {
     "tables": [f"Mesa {i}" for i in range(1, 7)],
     # Fiados: activado por defecto.
     "fiados_enabled": True,
+    # Fase AJ: redondeo del efectivo (Ley 20.956): "legal" por defecto o "ninguno".
+    "redondeo_efectivo": "legal",
     # Boletas electronicas (Fase S): preparacion interna, sin proveedor real.
     # dte_enabled=False por defecto: la app se comporta exactamente como hoy.
     "dte_enabled": False,
@@ -41,6 +43,12 @@ def fiados_enabled(cfg=None):
     """Fiados activados por defecto; solo un False explícito los apaga."""
     cfg = load_config() if cfg is None else cfg
     return cfg.get("fiados_enabled", True) is not False
+
+
+def redondeo_legal(cfg=None):
+    """Redondeo legal del efectivo activado por defecto; solo "ninguno" lo apaga."""
+    cfg = load_config() if cfg is None else cfg
+    return cfg.get("redondeo_efectivo", "legal") != "ninguno"
 
 
 def clean_table_names(names):

@@ -192,6 +192,8 @@ def create_app():
             "ticket_prefix": cfg.get("ticket_prefix") if cfg.get("ticket_prefix") in ("Ticket", "Mesa") else "Ticket",
             "tables_enabled": bool(cfg.get("tables_enabled")),
             "fiados_enabled": core_config.fiados_enabled(cfg),
+            # Fase AJ: la caja cliente muestra el mismo redondeo que aplicara la Caja 1.
+            "redondeo_efectivo": "legal" if core_config.redondeo_legal(cfg) else "ninguno",
             "tables": core_config.get_tables(cfg),
             # La Caja 1 manda: la caja cliente muestra este aviso (Fase U).
             "licencia_modo": licencia.get_modo(),

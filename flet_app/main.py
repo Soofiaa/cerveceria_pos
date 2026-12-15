@@ -321,6 +321,13 @@ def descuento_preview(subtotal, tipo, texto):
         return None, str(exc)
 
 
+def cobro_preview(neto, method, legal):
+    """Fase AJ: (redondeo, a_pagar) que vera la cajera. Solo el efectivo puro se redondea;
+    el servicio lo vuelve a calcular dentro del cobro."""
+    redondeo = core_sales.redondeo_efectivo(neto) if method == "efectivo" and legal else 0
+    return redondeo, neto + redondeo
+
+
 def charge_summary(sale_id, method, change, warnings):
     """Aviso final: 'Venta N cobrada. Vuelto: $800. Stock negativo: P1'."""
     parts = [f"Venta {sale_id} fiada." if method == "fiado" else f"Venta {sale_id} cobrada."]
@@ -758,6 +765,14 @@ def main(page: ft.Page, restore=None):
         except (SinConexion, ApiError):
             return True
         return bool(cfg_now.get("fiados_enabled", True))
+
+    def redondeo_legal():
+        """Fase AJ: redondeo del efectivo segun la Caja 1; legal por defecto."""
+        try:
+            cfg_now = backend.config() if backend.is_remote else core_config.load_config()
+        except (SinConexion, ApiError):
+            return True
+        return core_config.redondeo_legal(cfg_now)
 
     # ---------- Modo mesas ----------
     def tables_mode_on():
@@ -1647,6 +1662,7 @@ def main(page: ft.Page, restore=None):
                 return
             warnings = backend.stock_warnings_for_ticket(tid)
             state = {"charging": False}
+            legal = redondeo_legal()
 
             metodo = ft.RadioGroup(
                 value="efectivo",
@@ -1740,10 +1756,15 @@ def main(page: ft.Page, restore=None):
                 desc_pin.visible = con_desc and not core_session.es_admin()
                 descuento, desc_msg = descuento_actual()
                 neto = total - (descuento or 0)
-                total_lbl.value = fmt_money(neto)
-                if descuento:
-                    desc_resumen.value = (f"Subtotal {fmt_money(total)} · Descuento -{fmt_money(descuento)} · "
-                                          f"Total {fmt_money(neto)}")
+                redondeo, a_pagar = cobro_preview(neto, metodo.value, legal)
+                total_lbl.value = fmt_money(a_pagar)
+                if descuento or redondeo:
+                    partes = [f"Subtotal {fmt_money(total)}"]
+                    if descuento:
+                        partes.append(f"Descuento -{fmt_money(descuento)}")
+                    if redondeo:
+                        partes.append(f"Redondeo {'+' if redondeo > 0 else ''}{fmt_money(redondeo)}")
+                    desc_resumen.value = " · ".join(partes + [f"Total {fmt_money(a_pagar)}"])
                     desc_resumen.color = TEXT
                 else:
                     desc_resumen.value = desc_msg
@@ -1775,7 +1796,7 @@ def main(page: ft.Page, restore=None):
                     confirmar_btn.disabled = state["charging"]
                 else:
                     recibido.visible = True
-                    ok, msg = cash_status(neto, recibido.value)
+                    ok, msg = cash_status(a_pagar, recibido.value)
                     status_lbl.value = msg
                     status_lbl.color = PRIMARY if ok else ERROR
                     confirmar_btn.disabled = state["charging"] or not ok
@@ -1809,7 +1830,7 @@ def main(page: ft.Page, restore=None):
                 method = metodo.value
                 received = parse_price(recibido.value)
                 descuento, _msg = descuento_actual()
-                neto = total - (descuento or 0)
+                _redondeo, neto = cobro_preview(total - (descuento or 0), method, legal)
                 if confirmar_btn.disabled or descuento is None or (method == "efectivo" and received < neto):
                     # Enter con monto insuficiente: Flutter saca el foco del
                     # campo al enviar; se devuelve para que siga escribiendo.

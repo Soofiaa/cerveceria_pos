@@ -216,7 +216,8 @@ def test_vender_350_g_a_9990_el_kilo_cobra_3497(temp_db):
 
     sale_id, _ = ss.cobrar_ticket(tid, "efectivo", expected_total=3497)
     with db_manager.get_conn() as con:
-        assert con.execute("SELECT subtotal, total FROM sales WHERE id=?", (sale_id,)).fetchone() == (3497, 3497)
+        # Fase AJ: en efectivo se cobra redondeado a la decena; la linea sigue en 3.497.
+        assert con.execute("SELECT subtotal, total FROM sales WHERE id=?", (sale_id,)).fetchone() == (3497, 3500)
     linea = ss.items_de_venta(sale_id)[0]
     assert (linea["qty"], linea["unit_price"], linea["line_total"], linea["sale_mode"]) == (350, 9990, 3497, "peso")
     assert ps.get_product(pid)["stock"] == 4650
@@ -303,10 +304,11 @@ def test_ganancia_por_peso_usa_costo_por_kilo_y_queda_congelada(temp_db):
     pid = _peso(price=9990, cost=6000, stock=1000)
     _vender(pid, 350)
     # Ingreso 3.497; costo round(6.000 * 0,350) = 2.100; ganancia 1.397.
+    # Fase AJ: en efectivo se cobran 3.500; los +3 del redondeo suman al ingreso y a la ganancia.
     s = rs.summary(_hoy(), _hoy())
-    assert (s["total"], s["profit"]) == (3497, 1397)
+    assert (s["total"], s["profit"]) == (3500, 1400)
     ps.update_product(pid, purchase_price=9000)  # el costo sube despues
-    assert rs.summary(_hoy(), _hoy())["profit"] == 1397
+    assert rs.summary(_hoy(), _hoy())["profit"] == 1400
 
 
 def test_top_productos_separa_unidades_de_kilos(temp_db):
@@ -342,7 +344,7 @@ def test_cierre_de_turno_cuenta_la_venta_por_peso_en_efectivo(temp_db):
     pid = _peso(stock=1000)
     _vender(pid, 350)
     turno = turno_service.get_open_turn(1, "Caja 1")
-    assert turno_service.get_expected_cash(turno["id"]) == 3497
+    assert turno_service.get_expected_cash(turno["id"]) == 3500  # Fase AJ: efectivo redondeado
 
 
 def test_aviso_de_stock_negativo_por_peso(temp_db):

@@ -26,6 +26,13 @@ def validar_mixto(total: int, monto_efectivo, monto_tarjeta=None) -> Tuple[int, 
     return efectivo, tarjeta
 
 
+def redondeo_efectivo(total: int) -> int:
+    """Fase AJ: ajuste (con signo) del redondeo legal del efectivo a la decena:
+    termina en 1..5 baja, 6..9 sube, 0 no cambia. $1.915 -> -5, $1.937 -> +3."""
+    resto = int(total) % 10
+    return -resto if resto <= 5 else 10 - resto
+
+
 TIPOS_DESCUENTO = ("porcentaje", "monto")
 
 
@@ -240,15 +247,22 @@ def cobrar_ticket(
         else:
             monto_efectivo = None
 
+        # Fase AJ: solo el efectivo puro se redondea, despues del descuento y segun la Caja 1.
+        # Las lineas no cambian: el ajuste vive en la cabecera (total = subtotal - descuento + redondeo).
+        redondeo = 0
+        if final_pay_method == "efectivo" and core_config.redondeo_legal():
+            redondeo = redondeo_efectivo(total)
+        total += redondeo
+
         # Insertar venta
         created_at = now_local_str()
         cur.execute("""
             INSERT INTO sales (subtotal, total, pay_method, status, created_at, table_name, user_id, turno_id,
                                cliente_fiado_id, monto_efectivo, monto_tarjeta,
-                               descuento, descuento_motivo, descuento_autorizado_por)
-            VALUES (?, ?, ?, 'pagada', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               descuento, descuento_motivo, descuento_autorizado_por, redondeo)
+            VALUES (?, ?, ?, 'pagada', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (subtotal, total, final_pay_method, created_at, table_name, user_id, turno_id, cliente_fiado_id,
-              monto_efectivo, monto_tarjeta, descuento, motivo, autorizado_por))
+              monto_efectivo, monto_tarjeta, descuento, motivo, autorizado_por, redondeo))
         sale_id = cur.lastrowid
 
         # Producto común
@@ -531,11 +545,11 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
                             (user_id, caja)).fetchone()
         if not turno:
             raise ValueError("No se puede registrar una devolución sin un turno abierto.")
-        s = cur.execute("SELECT status, cliente_fiado_id, pay_method FROM sales WHERE id=?",
-                        (int(sale_id),)).fetchone()
+        s = cur.execute("SELECT status, cliente_fiado_id, pay_method, COALESCE(redondeo, 0), "
+                        "subtotal - COALESCE(descuento, 0) FROM sales WHERE id=?", (int(sale_id),)).fetchone()
         if not s:
             raise ValueError("La venta no existe.")
-        status, cliente_id, pay_method = s
+        status, cliente_id, pay_method, redondeo_venta, neto_lineas = s
         if status == "anulada":
             raise ValueError("La venta está anulada: no se puede devolver.")
         por_id = {ln["id"]: ln for ln in _lineas_devolvibles(cur, int(sale_id))}
@@ -560,6 +574,16 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
             filas.append((sid, p["qty"], monto, ganancia, int(vuelve), ln["product_id"]))
             monto_total += monto
 
+        # Fase AJ: el redondeo de la venta se devuelve en proporcion a lo devuelto de las lineas,
+        # acumulado: cuando ya se devolvio todo, la suma de los redondeos devueltos es exacta.
+        redondeo = 0
+        if redondeo_venta:
+            ya = cur.execute("SELECT COALESCE(SUM(di.monto), 0), (SELECT COALESCE(SUM(redondeo), 0) FROM devoluciones "
+                             "WHERE sale_id=?) FROM devolucion_items di JOIN devoluciones d ON d.id = di.devolucion_id "
+                             "WHERE d.sale_id=?", (int(sale_id), int(sale_id))).fetchone()
+            redondeo = _proporcional(redondeo_venta, int(ya[0]) + monto_total, neto_lineas) - int(ya[1])
+        monto_total += redondeo
+
         monto_deuda = 0
         if pay_method == "fiado" and cliente_id is not None:
             from core.fiado_service import _SALDO_SQL
@@ -567,9 +591,10 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
             monto_deuda = max(0, min(monto_total, int(row[4] or 0) if row else 0))
 
         cur.execute("""
-            INSERT INTO devoluciones (sale_id, user_id, turno_id, creado_en, medio, monto_total, monto_deuda, motivo)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (int(sale_id), user_id, turno[0], now_local_str(), medio, monto_total, monto_deuda, motivo))
+            INSERT INTO devoluciones (sale_id, user_id, turno_id, creado_en, medio, monto_total, monto_deuda, motivo,
+                                      redondeo)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (int(sale_id), user_id, turno[0], now_local_str(), medio, monto_total, monto_deuda, motivo, redondeo))
         dev_id = cur.lastrowid
         for sid, qty, monto, ganancia, vuelve, product_id in filas:
             cur.execute("INSERT INTO devolucion_items (devolucion_id, sale_item_id, qty, monto, ganancia, vuelve_stock) "
