@@ -3,9 +3,9 @@
 > Archivo generado automaticamente. No lo edites a mano.
 > Para regenerarlo tras cambiar la suite, corre: `python scripts/gen_tests_doc.py`
 
-Generado el 2026-12-14.
+Generado el 2026-12-15.
 
-**Total de tests: 961** en 53 archivos.
+**Total de tests: 997** en 54 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -629,7 +629,7 @@ Generado el 2026-12-14.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "syFDYyVXcUzd6hc61qXbK_1mvCYka27BH49Ze00SQmuM3XadhIU7xg-ALHnL5xap2MUzM5d3NEZOz_Df19ABDw"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "e8teX_Ez4YrImh9eiK6WqO10FrAhvcRdfn7qJqFeuYG8FBbGCG2X9n_ZlJccpBc8RLewF09vNPid6xCW4M-YCg"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
@@ -654,6 +654,45 @@ Generado el 2026-12-14.
 - test_reportes_view_lista_compras
 - test_reportes_view_vacio
 - test_reportes_view_remote
+
+## tests/test_mesas_ak.py (36)
+
+- test_sin_posiciones_guardadas_va_la_grilla_por_defecto
+- test_posiciones_guardadas_se_respetan
+- test_mesa_nueva_va_al_primer_lugar_libre_y_la_borrada_se_descarta
+- test_guardar_valida_rango_forma_y_tamano[pos0-inv\xe1lido]
+- test_guardar_valida_rango_forma_y_tamano[pos1-inv\xe1lido]
+- test_guardar_valida_rango_forma_y_tamano[pos2-inv\xe1lido]
+- test_guardar_valida_rango_forma_y_tamano[pos3-inv\xe1lido]
+- test_guardar_valida_rango_forma_y_tamano[pos4-inv\xe1lido]
+- test_guardar_valida_rango_forma_y_tamano[pos5-inv\xe1lido]
+- test_guardar_rechaza_mesas_que_no_existen_y_no_toca_nada
+- test_guardar_exige_admin_y_escritura
+- test_layout_roto_en_config_vuelve_a_la_grilla
+- test_arrastre_se_ajusta_a_la_grilla_y_al_rango
+- test_pagina_inicial_cuatro_combinaciones[mesas-True-mesas]
+- test_pagina_inicial_cuatro_combinaciones[mesas-False-productos]
+- test_pagina_inicial_cuatro_combinaciones[productos-True-productos]
+- test_pagina_inicial_cuatro_combinaciones[productos-False-productos]
+- test_la_app_abre_segun_la_pagina_inicial[mesas-True-True]
+- test_la_app_abre_segun_la_pagina_inicial[mesas-False-False]
+- test_la_app_abre_segun_la_pagina_inicial[productos-True-False]
+- test_la_app_abre_segun_la_pagina_inicial[productos-False-False]
+- test_tras_cobrar_vuelve_a_mesas_solo_si_corresponde[mesas-Mesa 1-True]
+- test_tras_cobrar_vuelve_a_mesas_solo_si_corresponde[mesas-Mostrador-False]
+- test_tras_cobrar_vuelve_a_mesas_solo_si_corresponde[productos-Mesa 1-False]
+- test_listado_y_diagrama_abren_la_misma_cuenta_con_el_mismo_total
+- test_listado_y_diagrama_salen_de_una_sola_lectura
+- test_mesas_apagadas_no_hay_pagina
+- test_editor_arrastra_cambia_forma_y_guarda
+- test_salir_sin_guardar_descarta
+- test_cajero_no_ve_el_editor
+- test_solo_lectura_ve_y_elige_pero_no_guarda
+- test_api_config_expone_pagina_inicial_y_diagrama
+- test_paridad_local_y_remote
+- test_caja_cliente_ve_el_diagrama_de_la_caja_1_sin_editarlo
+- test_caja_cliente_abre_en_mesas_y_elige_por_la_api
+- test_config_view_guarda_la_pagina_inicial_y_cliente_no_la_edita
 
 ## tests/test_mesas_r.py (29)
 

@@ -135,9 +135,17 @@ class ConfigView(ft.Column):
             "«Mostrador» siempre existe: no hace falta escribirlo.",
             size=12, color=colors["secondary"],
         )
+        # Fase AK: pagina al abrir la app. "Mesas" se ignora si el modo mesas esta apagado.
+        self.dd_pagina = ft.Dropdown(
+            label="Página inicial", tooltip="Página inicial", width=320, color=colors["text"],
+            value="mesas" if cfg.get("pagina_inicial") == "mesas" else "productos",
+            options=[ft.DropdownOption(key="productos", text="Productos (venta)"),
+                     ft.DropdownOption(key="mesas", text="Mesas (salón)")],
+            disabled=self.is_remote,
+        )
         self.tables_box = ft.Column(
             [_caps("Mesas", colors), self.tables_note]
-            + ([] if self.is_remote else [self.sw_tables, self.in_tables]),
+            + ([] if self.is_remote else [self.sw_tables, self.in_tables, self.dd_pagina]),
             tight=True,
         )
 
@@ -664,6 +672,7 @@ class ConfigView(ft.Column):
                 "phone": (self.in_phone.value or "").strip(),
                 "logo_path": (self.in_logo.value or "").strip(),
                 "tables_enabled": bool(self.sw_tables.value),
+                "pagina_inicial": "mesas" if self.dd_pagina.value == "mesas" else "productos",
                 "dte_enabled": bool(self.sw_dte.value),
                 "fiados_enabled": bool(self.sw_fiados.value),
                 "redondeo_efectivo": "ninguno" if self.dd_redondeo.value == "ninguno" else "legal",
@@ -711,7 +720,7 @@ class ConfigView(ft.Column):
                "in_smtp_host", "in_smtp_port", "in_smtp_user", "in_smtp_pass", "in_tables",
                "in_of_apikey", "in_dte_giro", "in_dte_comuna", "in_dte_sucur", "in_dte_acteco")
     _DROPS = ("dd_prefix", "dd_mode", "dd_printer", "dd_paper", "dd_smtp_sec", "dd_caja_mode",
-              "dd_dte_proveedor", "dd_dte_ambiente", "dd_redondeo")
+              "dd_dte_proveedor", "dd_dte_ambiente", "dd_redondeo", "dd_pagina")
 
     def snapshot(self):
         """Lo escrito (aun sin guardar), para no perderlo al cambiar de tema."""

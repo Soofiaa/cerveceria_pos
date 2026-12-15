@@ -19,6 +19,9 @@ DEFAULT_CONFIG = {
     # Modo mesas (restaurantes): apagado por defecto; "Mostrador" es fijo y no se lista.
     "tables_enabled": False,
     "tables": [f"Mesa {i}" for i in range(1, 7)],
+    # Fase AK: pagina al abrir ("productos" = venta, "mesas" = salon) y diagrama del local.
+    "pagina_inicial": "productos",
+    "mesas_layout": {},
     # Fiados: activado por defecto.
     "fiados_enabled": True,
     # Fase AJ: redondeo del efectivo (Ley 20.956): "legal" por defecto o "ninguno".
@@ -68,6 +71,79 @@ def get_tables(cfg):
     if not isinstance(tables, list):
         tables = DEFAULT_CONFIG["tables"]
     return clean_table_names(tables)
+
+
+def pagina_inicial(cfg):
+    """"mesas" solo si esta elegida y el modo mesas esta activo; si no, "productos" (la venta)."""
+    return "mesas" if cfg.get("pagina_inicial") == "mesas" and cfg.get("tables_enabled") else "productos"
+
+
+# Diagrama de mesas (Fase AK): posicion relativa 0..1000 por eje (no pixeles).
+FORMAS = ("cuadrada", "redonda")
+TAMANOS = ("chico", "grande")
+PASO_GRILLA = 50     # el arrastre se ajusta a esta grilla
+_PASO_DEFECTO = 200  # grilla por defecto: 6 x 6 lugares
+
+
+def _libre(x, y, ocupados):
+    return all(abs(x - ox) >= _PASO_DEFECTO or abs(y - oy) >= _PASO_DEFECTO for ox, oy in ocupados)
+
+
+def _primer_lugar_libre(ocupados):
+    lugares = [(x, y) for y in range(0, 1001, _PASO_DEFECTO) for x in range(0, 1001, _PASO_DEFECTO)]
+    for x, y in lugares:
+        if _libre(x, y, ocupados):
+            return x, y
+    # shortcut: con mas de 36 mesas se apilan en la grilla fina; pedir un salon mas grande si pasa.
+    fina = [(x, y) for y in range(0, 1001, PASO_GRILLA) for x in range(0, 1001, PASO_GRILLA)]
+    return next((p for p in fina if p not in ocupados), (0, 0))
+
+
+def _posicion_valida(p):
+    return (isinstance(p, dict)
+            and all(isinstance(p.get(k), int) and not isinstance(p.get(k), bool) and 0 <= p[k] <= 1000
+                    for k in ("x", "y"))
+            and p.get("forma") in FORMAS and p.get("tam") in TAMANOS)
+
+
+def get_mesas_layout(cfg):
+    """Posicion de cada mesa configurada (en su orden). Sin posicion guardada (o rota),
+    la mesa va al primer lugar libre de la grilla por defecto; las mesas borradas no salen."""
+    guardado = cfg.get("mesas_layout")
+    guardado = guardado if isinstance(guardado, dict) else {}
+    out, ocupados = {}, []
+    for n in get_tables(cfg):
+        p = guardado.get(n)
+        if _posicion_valida(p):
+            out[n] = {k: p[k] for k in ("x", "y", "forma", "tam")}
+            ocupados.append((p["x"], p["y"]))
+    for n in get_tables(cfg):
+        if n not in out:
+            x, y = _primer_lugar_libre(ocupados)
+            out[n] = {"x": x, "y": y, "forma": "cuadrada", "tam": "chico"}
+            ocupados.append((x, y))
+    return {n: out[n] for n in get_tables(cfg)}
+
+
+def guardar_mesas_layout(layout):
+    """Guarda el diagrama (solo admin, nunca en solo lectura). Valida rango 0..1000,
+    forma y tamano de la lista cerrada y que cada mesa exista; las borradas se descartan."""
+    from core.licencia import exigir_escritura
+    from core import session
+    exigir_escritura()
+    session.exigir_admin()
+    if not isinstance(layout, dict):
+        raise TypeError("El diagrama debe ser un diccionario.")
+    cfg = load_config()
+    mesas = get_tables(cfg)
+    for n, p in layout.items():
+        if n not in mesas:
+            raise ValueError(f"La mesa «{n}» no existe.")
+        if not _posicion_valida(p):
+            raise ValueError(f"Posición, forma o tamaño inválido para «{n}».")
+    cfg["mesas_layout"] = {n: {k: layout[n][k] for k in ("x", "y", "forma", "tam")}
+                           for n in mesas if n in layout}
+    save_config(cfg)
 
 
 def load_config(config_path=None):
