@@ -114,11 +114,21 @@ class LocalBackend:
         return fs.registrar_abono(cliente_id, monto, medio)
 
     def cobrar(self, ticket_id, method, expected_total=None, cliente_fiado_id=None, monto_efectivo=None,
-               descuento_tipo=None, descuento_valor=None, descuento_motivo=None, pin_admin=None):
+               descuento_tipo=None, descuento_valor=None, descuento_motivo=None, pin_admin=None, seleccion=None):
         sale_id, warnings = ss.cobrar_ticket(ticket_id, pay_method=method, expected_total=expected_total,
                                              cliente_fiado_id=cliente_fiado_id, monto_efectivo=monto_efectivo,
                                              descuento_tipo=descuento_tipo, descuento_valor=descuento_valor,
-                                             descuento_motivo=descuento_motivo, pin_admin=pin_admin)
+                                             descuento_motivo=descuento_motivo, pin_admin=pin_admin,
+                                             seleccion=seleccion)
+        db_manager.backup_diario_if_needed()
+        dte.tras_cobro(sale_id)
+        return sale_id, warnings
+
+    def cobrar_por_monto(self, ticket_id, pagos, expected_total=None, descuento_tipo=None, descuento_valor=None,
+                         descuento_motivo=None, pin_admin=None):
+        sale_id, warnings = ss.cobrar_por_monto(ticket_id, pagos, expected_total=expected_total,
+                                                descuento_tipo=descuento_tipo, descuento_valor=descuento_valor,
+                                                descuento_motivo=descuento_motivo, pin_admin=pin_admin)
         db_manager.backup_diario_if_needed()
         dte.tras_cobro(sale_id)
         return sale_id, warnings

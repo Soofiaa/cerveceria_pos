@@ -445,6 +445,10 @@ def create_app():
                 cliente_id = _int(cliente_id, "cliente_fiado_id", 1)
             if monto_efectivo is not None:
                 monto_efectivo = _int(monto_efectivo, "monto_efectivo")
+            # Fase AM: subcuenta por consumo; el servicio valida forma y cantidades.
+            seleccion = body.get("seleccion")
+            if seleccion is not None and not isinstance(seleccion, list):
+                raise ValueError("seleccion debe ser una lista de lineas.")
         except ValueError as exc:
             return _err(str(exc), 400)
         
@@ -460,10 +464,50 @@ def create_app():
                 ticket_id, pay_method=method, expected_total=expected_total, user_id=user_id, turno_id=turno_id,
                 cliente_fiado_id=cliente_id, monto_efectivo=monto_efectivo,
                 descuento_tipo=desc_tipo, descuento_valor=desc_valor, descuento_motivo=desc_motivo,
-                pin_admin=pin_admin)
+                pin_admin=pin_admin, seleccion=seleccion)
         except (ValueError,) as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
         dte.tras_cobro(sale_id)  # emite la Caja 1, nunca la caja cliente
+        return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
+
+    @app.post("/api/tickets/<int:ticket_id>/charge_por_monto")
+    def charge_por_monto(ticket_id):
+        """Fase AM: una venta pagada por varios; misma validacion que en la Caja 1 (servicio)."""
+        body = _json_body()
+        user_id = _user_id()
+        session.exigir_sesion_de(user_id if user_id is not None else 0)
+        if ts.get_ticket(ticket_id) is None:
+            return _err("Ticket no existe (puede haberlo cobrado otra caja).", 404)
+        pagos = body.get("pagos")
+        expected_total = body.get("expected_total")
+        desc_tipo, desc_valor = body.get("descuento_tipo"), body.get("descuento_valor")
+        desc_motivo, pin_admin = body.get("descuento_motivo"), body.get("pin_admin")
+        try:
+            if not isinstance(pagos, list):
+                raise ValueError("pagos debe ser una lista de {medio, monto}.")
+            if desc_tipo is not None:
+                if desc_tipo not in ss.TIPOS_DESCUENTO:
+                    raise ValueError("descuento_tipo debe ser porcentaje o monto.")
+                desc_valor = _int(desc_valor, "descuento_valor", 1)
+                if desc_motivo is not None and not isinstance(desc_motivo, str):
+                    raise ValueError("descuento_motivo debe ser texto.")
+                if pin_admin is not None and not isinstance(pin_admin, str):
+                    raise ValueError("pin_admin debe ser texto.")
+            if expected_total is not None:
+                expected_total = _int(expected_total, "expected_total", 0)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        turno = turno_service.get_open_turn(user_id, request.headers.get("X-Caja-Nombre", "Caja 1"))
+        if not turno:
+            return _err("No se puede cobrar sin un turno abierto.", 403)
+        try:
+            sale_id, warnings = ss.cobrar_por_monto(
+                ticket_id, pagos, expected_total=expected_total, user_id=user_id, turno_id=turno["id"],
+                descuento_tipo=desc_tipo, descuento_valor=desc_valor, descuento_motivo=desc_motivo,
+                pin_admin=pin_admin)
+        except ValueError as exc:  # faltan o sobran pesos, ticket cambio, sin items
+            return _err(str(exc), 409)
+        dte.tras_cobro(sale_id)
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
 
     @app.post("/api/sales/<int:sale_id>/annul")

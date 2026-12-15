@@ -7,10 +7,16 @@ from core import session
 from core import caja_service
 
 # Parte en efectivo y en tarjeta de cada venta (Fase AC: la mixta aporta a las dos).
+# Fase AM: la dividida por monto suma solo desde venta_pagos (sus campos de medio unico quedan NULL).
+# Se usan en consultas "FROM sales" sin alias.
 SQL_EFECTIVO = ("CASE pay_method WHEN 'efectivo' THEN total "
-                "WHEN 'mixto' THEN COALESCE(monto_efectivo, 0) ELSE 0 END")
+                "WHEN 'mixto' THEN COALESCE(monto_efectivo, 0) "
+                "WHEN 'dividido' THEN (SELECT COALESCE(SUM(vp.monto), 0) FROM venta_pagos vp "
+                "WHERE vp.sale_id = sales.id AND vp.medio = 'efectivo') ELSE 0 END")
 SQL_TARJETA = ("CASE WHEN pay_method IN ('credito', 'debito') THEN total "
-               "WHEN pay_method = 'mixto' THEN COALESCE(monto_tarjeta, 0) ELSE 0 END")
+               "WHEN pay_method = 'mixto' THEN COALESCE(monto_tarjeta, 0) "
+               "WHEN pay_method = 'dividido' THEN (SELECT COALESCE(SUM(vp.monto), 0) FROM venta_pagos vp "
+               "WHERE vp.sale_id = sales.id AND vp.medio IN ('credito', 'debito')) ELSE 0 END")
 
 
 def get_card_total(turno_id: int) -> int:

@@ -178,16 +178,16 @@ def test_si_el_cobro_falla_a_mitad_no_queda_venta_a_medias(temp_db, monkeypatch)
     """Atomicidad: un error despues de insertar la venta no deja ni venta ni stock cambiado."""
     pid = ps.create_product("Rubia", 1500, stock=10, barcode="R1")
     tid = _ticket_con(pid, qty=2)
-    real = ss._stock_warnings_for_ticket
+    real = ss.mover_stock
 
-    def con_falla(cur, ticket_id):
-        real(cur, ticket_id)
+    def con_falla(cur, *a, **kw):
+        real(cur, *a, **kw)  # ya insertadas la venta, su linea y el movimiento de stock
         raise RuntimeError("falla simulada")
 
     # Solo se deshace ESTE parche: monkeypatch.undo() tambien revertiria el DB_PATH
     # temporal de la fixture temp_db y el resto del test tocaria la base real.
     with monkeypatch.context() as parche:
-        parche.setattr(ss, "_stock_warnings_for_ticket", con_falla)
+        parche.setattr(ss, "mover_stock", con_falla)
         with pytest.raises(RuntimeError):
             ss.cobrar_ticket(tid)
     assert db_manager.DB_PATH == temp_db

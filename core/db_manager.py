@@ -773,6 +773,22 @@ def migrate_fotos_al():
         con.commit()
 
 
+def migrate_dividir_am():
+    """Fase AM: pagos de una venta dividida por monto (un pagador por fila). Idempotente; las
+    ventas sin filas aqui se suman desde sus campos de siempre (pay_method, monto_efectivo...)."""
+    with get_conn() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS venta_pagos (
+              id INTEGER PRIMARY KEY,
+              sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+              orden INTEGER NOT NULL,
+              medio TEXT NOT NULL,
+              monto INTEGER NOT NULL
+            )""")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_venta_pagos_sale ON venta_pagos(sale_id)")
+        con.commit()
+
+
 def _backup_fotos(db_path):
     """Fase AL: copia las fotos nuevas a respaldos/fotos/<hash>.jpg. El nombre es el hash del
     contenido: una foto ya respaldada no se vuelve a copiar, y no se podan (pesan poco)."""
@@ -873,6 +889,7 @@ def bootstrap():
     migrate_devoluciones_af()
     migrate_compras_ad()
     migrate_fotos_al()
+    migrate_dividir_am()
     
     # Migración sales.user_id y tabla users
     with get_conn() as con:

@@ -214,9 +214,12 @@ class ApiClient:
         return self._request("GET", f"/api/tickets/{int(ticket_id)}/stock_warnings")
 
     def cobrar(self, ticket_id, method, expected_total=None, cliente_fiado_id=None, monto_efectivo=None,
-               descuento_tipo=None, descuento_valor=None, descuento_motivo=None, pin_admin=None):
-        """Cobra en la Caja 1. Devuelve (sale_id, warnings). Lanza ApiError si la rechaza."""
+               descuento_tipo=None, descuento_valor=None, descuento_motivo=None, pin_admin=None, seleccion=None):
+        """Cobra en la Caja 1. Devuelve (sale_id, warnings). Lanza ApiError si la rechaza.
+        seleccion (Fase AM): cobra solo esas lineas como subcuenta."""
         payload = {"pay_method": method}
+        if seleccion is not None:
+            payload["seleccion"] = seleccion
         if descuento_tipo is not None:
             payload.update(descuento_tipo=descuento_tipo, descuento_valor=descuento_valor,
                            descuento_motivo=descuento_motivo, pin_admin=pin_admin)
@@ -227,6 +230,18 @@ class ApiClient:
         if monto_efectivo is not None:
             payload["monto_efectivo"] = int(monto_efectivo)
         body = self._request("POST", f"/api/tickets/{int(ticket_id)}/charge", json=payload)
+        return body["sale_id"], body["warnings"]
+
+    def cobrar_por_monto(self, ticket_id, pagos, expected_total=None, descuento_tipo=None, descuento_valor=None,
+                         descuento_motivo=None, pin_admin=None):
+        """Fase AM: una venta pagada por varios. Devuelve (sale_id, warnings)."""
+        payload = {"pagos": pagos}
+        if descuento_tipo is not None:
+            payload.update(descuento_tipo=descuento_tipo, descuento_valor=descuento_valor,
+                           descuento_motivo=descuento_motivo, pin_admin=pin_admin)
+        if expected_total is not None:
+            payload["expected_total"] = expected_total
+        body = self._request("POST", f"/api/tickets/{int(ticket_id)}/charge_por_monto", json=payload)
         return body["sale_id"], body["warnings"]
 
     def annul_sale(self, sale_id):
