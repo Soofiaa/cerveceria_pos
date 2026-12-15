@@ -54,7 +54,7 @@ from flet_app.api_client import ApiError, SinConexion  # noqa: E402
 from flet_app.backend import LocalBackend, make_backend  # noqa: E402
 from flet_app.multicaja import ensure_api_token, get_caja_settings  # noqa: E402
 from flet_app import productos_view as productos_view_module  # noqa: E402
-from flet_app.productos_view import ProductosView  # noqa: E402
+from flet_app.productos_view import ProductosView, foto_img  # noqa: E402
 from flet_app.reportes_view import ReportesView  # noqa: E402
 from flet_app.config_view import ConfigView  # noqa: E402
 from flet_app.fiados_view import FiadosView  # noqa: E402
@@ -123,6 +123,7 @@ apply_palette("lila")
 
 COMMON_PRODUCT_NAME = "Producto común"
 GRID_LIMIT = 12
+FOTO_ALTO = 96  # Fase AL: alto de la foto en la tarjeta del POS
 
 # Acceso a datos del POS. Por defecto es la base local (standalone / Caja 1) y
 # main() lo cambia a la API de la Caja 1 en modo cliente. Las funciones de
@@ -1135,6 +1136,12 @@ def main(page: ft.Page, restore=None):
 
         return handler
 
+    def make_foto_handler(product):
+        async def handler(e):
+            await productos_view.open_foto_dialog(product, backend)  # al cambiar refresca la grilla
+
+        return handler
+
     def refresh_grid():
         # Solo muestra coincidencias del texto escrito; vacio = sin grilla.
         q = (search_input.value or "").strip()
@@ -1177,6 +1184,10 @@ def main(page: ft.Page, restore=None):
                 ft.Container(expand=True),
                 ft.Row(price_row, alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
             ]
+            data = fotos_de.get(p["id"])
+            if data is not None:
+                # Fase AL: la foto va arriba y no tapa nombre ni precio.
+                parts.insert(0, foto_img(data, None, FOTO_ALTO))
             return ft.Container(
                 content=ft.Column(parts, spacing=2),
                 bgcolor=WHITE,
@@ -1184,13 +1195,24 @@ def main(page: ft.Page, restore=None):
                 border_radius=12,
                 padding=10,
                 on_click=make_grid_handler(p),
+                # Fase AL: el admin pone o cambia la foto manteniendo apretada la tarjeta.
+                on_long_press=make_foto_handler(p) if core_session.es_admin() and not is_common_product(p) else None,
                 ink=True,
             )
 
+        fotos_de = {}
+        if not (backend.is_remote and not conn["online"]):
+            for p in shown:
+                if p.get("foto"):
+                    data = backend.foto(p["foto"])
+                    if data is not None:
+                        fotos_de[p["id"]] = data
         grid.controls = [card(p) for p in shown]
         grid_box.visible = bool(shown)
-        # Con pocos resultados basta una fila; si no, dos filas con scroll.
-        grid_box.height = 82 if len(shown) <= 3 else 170
+        # Con pocos resultados basta una fila; si no, dos filas con scroll. Con fotos, tarjetas altas.
+        grid.child_aspect_ratio = 1.1 if fotos_de else 2.1
+        fila = 180 if fotos_de else 82
+        grid_box.height = fila if len(shown) <= 3 else fila * 2 + 6
         grid_empty.visible = bool(q) and total_matches == 0
         # Sin red la busqueda falla y no hay coincidencias: no decir "sin resultados".
         if backend.is_remote and not conn["online"]:

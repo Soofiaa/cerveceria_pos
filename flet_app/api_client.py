@@ -9,6 +9,8 @@ ventas offline en esta fase: quien llama debe avisar y no seguir (en
 particular, nunca cobrar).
 """
 
+import base64
+
 import requests
 
 from core import session
@@ -99,6 +101,17 @@ class ApiClient:
             if exc.status == 404:
                 return None
             raise
+
+    # ---------- fotos (Fase AL): viajan en base64 dentro del JSON ----------
+    def set_foto(self, product_id, data):
+        body = {"data": base64.b64encode(data).decode("ascii")}
+        return self._request("POST", f"/api/products/{int(product_id)}/foto", json=body)["foto"]
+
+    def quitar_foto(self, product_id):
+        self._request("DELETE", f"/api/products/{int(product_id)}/foto")
+
+    def descargar_foto(self, h):
+        return base64.b64decode(self._request("GET", f"/api/fotos/{h}")["data"])
 
     # ---------- tickets ----------
     def list_open_tickets(self):

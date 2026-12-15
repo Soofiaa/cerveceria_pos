@@ -765,6 +765,32 @@ def migrate_redondeo_aj():
         con.commit()
 
 
+def migrate_fotos_al():
+    """Fase AL: products.foto guarda solo el hash de la foto (NULL = sin foto). Idempotente."""
+    with get_conn() as con:
+        if not _column_exists(con, "products", "foto"):
+            con.execute("ALTER TABLE products ADD COLUMN foto TEXT")
+        con.commit()
+
+
+def _backup_fotos(db_path):
+    """Fase AL: copia las fotos nuevas a respaldos/fotos/<hash>.jpg. El nombre es el hash del
+    contenido: una foto ya respaldada no se vuelve a copiar, y no se podan (pesan poco)."""
+    try:
+        src = os.path.join(os.path.dirname(db_path), "fotos")
+        if not os.path.isdir(src):
+            return
+        dst = os.path.join(os.path.dirname(db_path), "respaldos", "fotos")
+        os.makedirs(dst, exist_ok=True)
+        ya = set(os.listdir(dst))
+        for f in os.listdir(src):
+            if f.endswith(".jpg") and f not in ya:
+                shutil.copyfile(os.path.join(src, f), os.path.join(dst, f + ".tmp"))
+                os.replace(os.path.join(dst, f + ".tmp"), os.path.join(dst, f))
+    except Exception as e:
+        print(f"Warning: no se pudieron respaldar las fotos ({e}).")
+
+
 def _backup_db_if_exists(db_path):
     """Crea un respaldo diario de la base existente antes de tocarla.
 
@@ -776,6 +802,7 @@ def _backup_db_if_exists(db_path):
     """
     if not os.path.exists(db_path):
         return
+    _backup_fotos(db_path)
     backup_path = None
     try:
         backup_dir = os.path.join(os.path.dirname(db_path), "respaldos")
@@ -845,6 +872,7 @@ def bootstrap():
     migrate_dte_documentos_af_una_nota_por_venta()
     migrate_devoluciones_af()
     migrate_compras_ad()
+    migrate_fotos_al()
     
     # Migración sales.user_id y tabla users
     with get_conn() as con:

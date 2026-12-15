@@ -18,6 +18,7 @@ Punto de venta (POS) genérico de escritorio para locales en Chile, desarrollado
 - **Reportes:** resumen de ingresos, ganancia, margen, ventas por rango y productos más vendidos, desglosados por medio de pago.
 - **Inventario en el teléfono:** visualización del inventario desde el celular mediante un código QR servido por la Caja 1.
 - **Respaldo automático:** respaldo diario de la base de datos en `~/MiPOS/respaldos/` con retención de los 14 más recientes.
+- **Fotos de productos (opcional):** solo el admin las pone o quita. Se guardan en `~/MiPOS/fotos/<hash>.jpg` (máx. 800 px), y la base guarda solo el hash en `products.foto`. El respaldo automático las copia a `~/MiPOS/respaldos/fotos/<hash>.jpg` sin repetir las ya copiadas y sin podarlas. Para restaurar, se copia esa carpeta a `~/MiPOS/fotos/`. Las cajas cliente guardan una copia en `~/MiPOS/fotos_cache/`. El CSV de productos no lleva fotos.
 
 Los datos del usuario viven en `~/MiPOS/` (`cerveceria.db`, `config.json`, `licencia.json`).
 
