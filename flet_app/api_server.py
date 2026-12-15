@@ -600,6 +600,21 @@ def create_app():
         except ValueError as exc:
             return _err_valor(exc)
 
+    # ---------- Historial de turnos (Fase AI): solo admin y conteo ciego, lo valida el servicio ----------
+    @app.get("/api/turnos")
+    def turnos_list():
+        d1, d2, err = _validate_range_args()
+        if err:
+            return _err(err, 400)
+        return jsonify(turno_service.list_turns(d1, d2, user_id=_uid()))
+
+    @app.get("/api/turnos/<int:turno_id>")
+    def turnos_detalle(turno_id):
+        try:
+            return jsonify(turno_service.detalle_turno(turno_id, user_id=_uid()))
+        except ValueError as exc:
+            return _err_valor(exc)
+
     # ---------- Fiados (Fase Z) ----------
     def _exigir_usuario():
         uid = _user_id()

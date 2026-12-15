@@ -290,6 +290,13 @@ class ApiClient:
     def registrar_merma(self, product_id, qty, motivo):
         return self._request("POST", f"/api/products/{int(product_id)}/merma", json={"qty": qty, "motivo": motivo})
 
+    # ---------- historial de turnos (Fase AI) ----------
+    def list_turns(self, date_from, date_to):
+        return self._request("GET", "/api/turnos", params={"from": date_from, "to": date_to})
+
+    def detalle_turno(self, turno_id):
+        return self._request("GET", f"/api/turnos/{int(turno_id)}")
+
     # ---------- reportes ----------
     def report_summary(self, date_from, date_to):
         return self._request("GET", "/api/reports/summary", params={"from": date_from, "to": date_to})

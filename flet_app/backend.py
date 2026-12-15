@@ -19,6 +19,7 @@ from core import product_service as ps
 from core import report_service as rs
 from core import sales_service as ss
 from core import ticket_service as ts
+from core import turno_service
 from core import user_service as us
 from flet_app import boletas as bol
 from flet_app.api_client import ApiClient, ApiError, SinConexion  # noqa: F401  (re-export)
@@ -72,6 +73,10 @@ class LocalBackend:
     list_movimientos_caja = staticmethod(caja.list_movimientos)
     registrar_movimiento_caja = staticmethod(caja.registrar_movimiento)
     anular_movimiento_caja = staticmethod(caja.anular_movimiento)
+
+    # historial de turnos (Fase AI)
+    list_turns = staticmethod(turno_service.list_turns)
+    detalle_turno = staticmethod(turno_service.detalle_turno)
 
     # compras y kardex (Fase AD)
     list_proveedores = staticmethod(cs.list_proveedores)
