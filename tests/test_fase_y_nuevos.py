@@ -79,6 +79,6 @@ def test_caja_cliente_nombre_distinto(temp_db, tmp_path, monkeypatch):
     
     r = client.post(f"/api/tickets/{tid}/charge", 
                     json={"pay_method": "efectivo"},
-                    headers={"X-Caja-Nombre": "Caja 2", "X-User-Id": "1", "X-Caja-Token": token})
+                    headers={"X-Caja-Id": "1" * 32, "X-User-Id": "1", "X-Caja-Token": token})  # caja sin turno
     
     assert r.status_code == 403

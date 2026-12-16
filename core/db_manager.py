@@ -191,7 +191,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 2  # 2: Fase AQ (cajas_cliente)
+SCHEMA_VERSION = 3  # 2: Fase AQ (cajas_cliente); 3: Fase AR (turnos.caja_id)
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -747,6 +747,17 @@ def migrate_cajas_cliente_aq():
         con.commit()
 
 
+def migrate_turnos_caja_id_ar():
+    """Fase AR: identidad estable de la caja cliente del turno (su caja_id de la Fase AQ).
+    NULL = Caja 1 local; los turnos historicos quedan NULL (no se reescriben ni se adivinan)."""
+    with get_conn() as con:
+        if not _column_exists(con, "turnos", "caja_id"):
+            con.execute("ALTER TABLE turnos ADD COLUMN caja_id TEXT")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_turnos_abiertos ON turnos (user_id, caja_id) "
+                    "WHERE cerrado_en IS NULL")
+        con.commit()
+
+
 def migrate_movimientos_caja_ag():
     """Fase AG: entradas y salidas de efectivo del turno. Idempotente."""
     with get_conn() as con:
@@ -992,6 +1003,7 @@ def migrar():
     migrate_historial_ai()
     migrate_redondeo_aj()
     migrate_cajas_cliente_aq()
+    migrate_turnos_caja_id_ar()
 
     ensure_common_product_exists()
     with get_conn() as con:

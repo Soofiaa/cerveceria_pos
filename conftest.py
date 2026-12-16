@@ -162,6 +162,8 @@ def temp_db(monkeypatch):
     
     session.iniciar({"id": 1, "nombre": "AdminTest", "rol": "admin", "activo": 1})
     turno_service.open_turn(1, "Caja 1", 0)
+    # Fase AR: la caja cliente de los tests (X-Caja-Id por defecto) tiene su propio turno.
+    turno_service.open_turn(1, "Caja cliente", 0, caja_id=CAJA_ID_TESTS)
 
     yield db_path
 

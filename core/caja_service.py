@@ -31,9 +31,15 @@ def _dict(r) -> Dict[str, Any]:
             "estado": r[6], "usuario": r[7], "anulado_por": r[8], "anulado_en": r[9]}
 
 
-def _turno_abierto(cur, user_id: int, caja: str):
-    row = cur.execute("SELECT id FROM turnos WHERE user_id=? AND caja=? AND cerrado_en IS NULL",
-                      (user_id, caja)).fetchone()
+def _turno_abierto(cur, user_id: int, caja: str = "Caja 1", caja_id: Optional[str] = None):
+    """Fase AR: una caja cliente se identifica por su caja_id (Fase AQ), no por un nombre;
+    la Caja 1 local (caja_id NULL) por su nombre."""
+    if caja_id is not None:
+        row = cur.execute("SELECT id FROM turnos WHERE user_id=? AND caja_id=? AND cerrado_en IS NULL",
+                          (user_id, caja_id)).fetchone()
+    else:
+        row = cur.execute("SELECT id FROM turnos WHERE user_id=? AND caja_id IS NULL AND caja=? "
+                          "AND cerrado_en IS NULL", (user_id, caja)).fetchone()
     return row[0] if row else None
 
 
@@ -44,7 +50,8 @@ def neto_turno(cur, turno_id: int) -> int:
     return int(row[0] or 0)
 
 
-def registrar_movimiento(tipo, monto, motivo, user_id: Optional[int] = None, caja: str = "Caja 1") -> Dict[str, Any]:
+def registrar_movimiento(tipo, monto, motivo, user_id: Optional[int] = None, caja: str = "Caja 1",
+                         caja_id: Optional[str] = None) -> Dict[str, Any]:
     """Entrada o salida de efectivo en el turno abierto de quien la registra."""
     exigir_escritura()
     uid = session.exigir_sesion_de(user_id)["id"]
@@ -58,7 +65,7 @@ def registrar_movimiento(tipo, monto, motivo, user_id: Optional[int] = None, caj
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")  # un cierre concurrente no deja el movimiento en un turno cerrado
-        turno_id = _turno_abierto(cur, uid, caja)
+        turno_id = _turno_abierto(cur, uid, caja, caja_id)
         if turno_id is None:
             raise ValueError("No se puede registrar un movimiento de caja sin un turno abierto.")
         cur.execute("INSERT INTO movimientos_caja (turno_id, user_id, creado_en, tipo, monto, motivo) "
@@ -97,9 +104,10 @@ def list_turno(turno_id: int) -> List[Dict[str, Any]]:
     return [_dict(r) for r in rows]
 
 
-def list_movimientos(user_id: Optional[int] = None, caja: str = "Caja 1") -> List[Dict[str, Any]]:
+def list_movimientos(user_id: Optional[int] = None, caja: str = "Caja 1",
+                     caja_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """Movimientos del turno abierto de quien consulta ([] sin turno)."""
     uid = session.exigir_sesion_de(user_id)["id"]
     with get_conn() as con:
-        turno_id = _turno_abierto(con.cursor(), uid, caja)
+        turno_id = _turno_abierto(con.cursor(), uid, caja, caja_id)
     return list_turno(turno_id) if turno_id is not None else []

@@ -120,7 +120,7 @@ def test_cierre_e_historial_usan_lo_cobrado(temp_db):
     assert (cierre["efectivo_esperado"], cierre["diferencia"], cierre["tarjeta"]) == (3850, 0, 1937)
     det = turno_service.detalle_turno(turno, 1)
     assert (det["esperado"], det["tarjeta"]) == (3850, 1937)
-    assert turno_service.list_turns(HOY, HOY, 1)[0]["esperado"] == 3850
+    assert next(t for t in turno_service.list_turns(HOY, HOY, 1) if t["id"] == turno)["esperado"] == 3850
 
 
 def test_reportes_y_csv_sin_doble_conteo(temp_db, tmp_path):

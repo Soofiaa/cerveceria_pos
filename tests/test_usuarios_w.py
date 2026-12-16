@@ -210,7 +210,8 @@ def test_cobro_remoto_guarda_usuario(api):
     tid = _ticket()
     # Abrir turno para la caja cliente en el servidor
     # El usuario debe estar autenticado o pasar el id. Para el test, usar turno_service directamente.
-    turno_id = turno_service.open_turn(uid, 'Caja 1', 10000)
+    from conftest import CAJA_ID_TESTS  # Fase AR: el turno es de la caja cliente, no de la Caja 1
+    turno_id = turno_service.open_turn(uid, 'Caja 2', 10000, caja_id=CAJA_ID_TESTS)
     
     cliente = ApiClient('http://caja1:8780', _FlaskSession(api), token=TOKEN)
     session.cerrar()  # la sesion de la caja cliente parte vacia
@@ -320,7 +321,9 @@ def test_login_de_caja_cliente_permite_corregir_la_conexion(api, tmp_path, monke
     assert sorted([o.key for o in elegido.options]) == ["AdminTest", "Remota"]  # ya conecta con la Caja 1 nueva
     elegido.value, pin.value = "Remota", "2468"
     _boton(login2, "Entrar").on_click(None)
-    assert session.actual()["nombre"] == "Remota" and _abiertos(page) == []
+    # Fase AR: la cajera no tiene turno en esta caja cliente: se le pide abrirlo (en la Caja 1)
+    assert session.actual()["nombre"] == "Remota"
+    assert [d.title.value for d in _abiertos(page)] == ["Abrir Turno"]
 
 
 def test_conexion_invalida_no_se_guarda(api, tmp_path, monkeypatch):

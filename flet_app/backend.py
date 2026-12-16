@@ -24,7 +24,7 @@ from core import product_service as ps
 from core import report_service as rs
 from core import sales_service as ss
 from core import ticket_service as ts
-from core import turno_service
+from core import session, turno_service
 from core import user_service as us
 from flet_app import boletas as bol
 from flet_app.api_client import ApiClient, ApiError, SinConexion  # noqa: F401  (re-export)
@@ -93,6 +93,17 @@ class LocalBackend:
     list_movimientos_caja = staticmethod(caja.list_movimientos)
     registrar_movimiento_caja = staticmethod(caja.registrar_movimiento)
     anular_movimiento_caja = staticmethod(caja.anular_movimiento)
+
+    # turno propio de la Caja 1 local (Fase AR: misma forma que la API)
+    def turno_actual(self):
+        t = turno_service.get_open_turn(session.user_id(), "Caja 1")
+        return {k: t[k] for k in ("id", "caja", "fondo_inicial", "abierto_en")} if t else None
+
+    def abrir_turno(self, fondo):
+        return turno_service.open_turn(session.exigir_sesion_de(None)["id"], "Caja 1", fondo)
+
+    def cerrar_turno(self, contado):
+        return turno_service.cerrar_turno_propio(session.exigir_sesion_de(None)["id"], contado, "Caja 1")
 
     # historial de turnos (Fase AI)
     list_turns = staticmethod(turno_service.list_turns)

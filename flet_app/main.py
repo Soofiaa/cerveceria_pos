@@ -2358,7 +2358,7 @@ def main(page: ft.Page, restore=None):
 
     # Cierre de turno
     def _close_turn(e=None):
-        turnos_view.close_turn_dialog(page, refresh_hoy)
+        turnos_view.close_turn_dialog(page, refresh_hoy, backend)
 
     close_turn_btn = ft.TextButton(
         "Cerrar turno",
@@ -2615,10 +2615,14 @@ def main(page: ft.Page, restore=None):
         paint_session()
         refresh_hoy()
         page.update()
-        # Fase Y: tras login, si no hay turno abierto, pedir fondo inicial
-        from core import turno_service
-        if not backend.is_remote and not turno_service.get_open_turn(core_session.user_id(), "Caja 1"):
-            turnos_view.open_turn_dialog(page, lambda: page.update())
+        # Fase Y: tras login, si no hay turno abierto, pedir fondo inicial.
+        # Fase AR: la caja cliente tambien, pero su turno vive en la Caja 1 (API).
+        try:
+            sin_turno = backend.turno_actual() is None
+        except (SinConexion, ApiError):
+            sin_turno = False  # sin conexion o caja rechazada: no se abre turno (ya se ve el motivo)
+        if sin_turno:
+            turnos_view.open_turn_dialog(page, lambda: page.update(), backend)
 
     def change_user(e=None):
         core_session.cerrar()

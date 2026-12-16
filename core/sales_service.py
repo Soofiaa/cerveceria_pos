@@ -666,7 +666,8 @@ def detalle_devolucion(sale_id: int) -> Dict[str, Any]:
 
 
 def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motivo: Optional[str] = None,
-                   user_id: Optional[int] = None, caja: str = "Caja 1") -> Dict[str, Any]:
+                   user_id: Optional[int] = None, caja: str = "Caja 1",
+                   caja_id: Optional[str] = None) -> Dict[str, Any]:
     """Devolucion parcial (o total) de una venta pagada. Solo admin.
 
     lineas: [{"sale_item_id", "qty", "vuelve_stock" (opcional, True)}]; qty en unidades o gramos.
@@ -704,9 +705,9 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
         # Lo devolvible y el turno se leen y se escriben sin otra caja entremedio:
         # un cierre de turno concurrente no puede dejar la devolucion en un turno ya cerrado.
         cur.execute("BEGIN IMMEDIATE")
-        turno = cur.execute("SELECT id FROM turnos WHERE user_id=? AND caja=? AND cerrado_en IS NULL",
-                            (user_id, caja)).fetchone()
-        if not turno:
+        from core.caja_service import _turno_abierto
+        turno_id = _turno_abierto(cur, user_id, caja, caja_id)
+        if turno_id is None:
             raise ValueError("No se puede registrar una devolución sin un turno abierto.")
         s = cur.execute("SELECT status, cliente_fiado_id, pay_method, COALESCE(redondeo, 0), "
                         "subtotal - COALESCE(descuento, 0) FROM sales WHERE id=?", (int(sale_id),)).fetchone()
@@ -758,7 +759,7 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
             INSERT INTO devoluciones (sale_id, user_id, turno_id, creado_en, medio, monto_total, monto_deuda, motivo,
                                       redondeo)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (int(sale_id), user_id, turno[0], now_local_str(), medio, monto_total, monto_deuda, motivo, redondeo))
+        """, (int(sale_id), user_id, turno_id, now_local_str(), medio, monto_total, monto_deuda, motivo, redondeo))
         dev_id = cur.lastrowid
         for sid, qty, monto, ganancia, vuelve, product_id in filas:
             cur.execute("INSERT INTO devolucion_items (devolucion_id, sale_item_id, qty, monto, ganancia, vuelve_stock) "

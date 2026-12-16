@@ -24,6 +24,17 @@ HOY = datetime.date.today().isoformat()
 DINERO = {"contado", "esperado", "diferencia", "cerrado_por", "tarjeta", "movimientos", "devoluciones"}
 
 
+@pytest.fixture(autouse=True)
+def _solo_turnos_de_la_caja_1(request):
+    """Fase AR: temp_db abre tambien el turno de la caja cliente de los tests; aqui se cuentan
+    turnos de la Caja 1, asi que se quita (los turnos remotos se prueban en test_turnos_ar.py)."""
+    if "temp_db" in request.fixturenames:
+        request.getfixturevalue("temp_db")
+        with db_manager.get_conn() as con:
+            con.execute("DELETE FROM turnos WHERE caja_id IS NOT NULL")
+            con.commit()
+
+
 def _turno(uid=1, caja="Caja 1"):
     return turno_service.get_open_turn(uid, caja)["id"]
 

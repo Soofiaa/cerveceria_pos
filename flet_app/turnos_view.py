@@ -1,6 +1,6 @@
 
 import flet as ft
-from core import turno_service, session
+from core import session
 from core.utils_format import fmt_fecha, fmt_money, parse_money
 
 
@@ -11,19 +11,32 @@ def _monto(txt):
         raise ValueError('Escribe el monto solo con números, por ejemplo 10.000.')
     return n
 
-def open_turn_dialog(page, on_done):
+def _backend(backend):
+    if backend is None:
+        from flet_app.backend import LocalBackend
+        return LocalBackend()
+    return backend
+
+
+def _err_txt(exc):
+    return getattr(exc, 'mensaje', None) or str(exc)
+
+
+def open_turn_dialog(page, on_done, backend=None):
+    """Fase AR: la caja cliente abre su turno en la Caja 1 por la API (nunca en su base local)."""
+    backend = _backend(backend)
     fondo = ft.TextField(label='Fondo Inicial', value='0', width=200, keyboard_type=ft.KeyboardType.NUMBER)
     error = ft.Text('', color=ft.Colors.RED)
     
     def abrir(e):
         try:
             val = _monto(fondo.value)
-            turno_service.open_turn(session.user_id(), 'Caja 1', val)
+            backend.abrir_turno(val)
             dlg.open = False
             page.update()
             on_done()
         except Exception as exc:
-            error.value = str(exc)
+            error.value = _err_txt(exc)
             page.update()
             
     dlg = ft.AlertDialog(modal=True, title=ft.Text('Abrir Turno'),
@@ -116,12 +129,17 @@ def movimientos_caja_dialog(page, backend, read_only=False):
     page.update()
 
 
-def close_turn_dialog(page, on_done):
-    """Cierre de turno con conteo ciego (no ve el esperado hasta despues)."""
-    uid = session.user_id()
-    turn = turno_service.get_open_turn(uid, 'Caja 1')
+def close_turn_dialog(page, on_done, backend=None):
+    """Cierre de turno con conteo ciego (no ve el esperado hasta despues).
+    Fase AR: en una caja cliente el turno y su cierre viven en la Caja 1 (API)."""
+    backend = _backend(backend)
+    try:
+        turn = backend.turno_actual()
+        aviso = 'No hay ningún turno abierto en esta caja.'
+    except Exception as exc:
+        turn, aviso = None, _err_txt(exc)
     if not turn:
-        dlg_err = ft.AlertDialog(title=ft.Text('Aviso'), content=ft.Text('No hay ningún turno abierto en esta caja.'))
+        dlg_err = ft.AlertDialog(title=ft.Text('Aviso'), content=ft.Text(aviso))
         page.overlay.append(dlg_err)
         dlg_err.open = True
         page.update()
@@ -133,7 +151,7 @@ def close_turn_dialog(page, on_done):
     def cerrar(e):
         try:
             val = _monto(contado.value)
-            res = turno_service.close_turn(turn['id'], val, uid)
+            res = backend.cerrar_turno(val)
             # Mostrar resultado con esperado, contado y diferencia
             dlg.open = False
             page.update()
@@ -155,7 +173,7 @@ def close_turn_dialog(page, on_done):
             res_dlg.open = True
             page.update()
         except Exception as exc:
-            error.value = str(exc)
+            error.value = _err_txt(exc)
             page.update()
 
     dlg = ft.AlertDialog(

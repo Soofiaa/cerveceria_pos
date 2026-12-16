@@ -283,6 +283,16 @@ class ApiClient:
         return self._request("POST", f"/api/fiados/clientes/{int(cliente_id)}/abonos",
                              json={"monto": int(monto), "medio": medio})["abono_id"]
 
+    # ---------- turno propio de esta caja (Fase AR: vive en la Caja 1, ligado al id de esta caja) ----------
+    def turno_actual(self):
+        return self._request("GET", "/api/turno")["turno"]
+
+    def abrir_turno(self, fondo):
+        return self._request("POST", "/api/turno/abrir", json={"fondo": fondo})["id"]
+
+    def cerrar_turno(self, contado):
+        return self._request("POST", "/api/turno/cerrar", json={"contado": contado})
+
     # ---------- movimientos de caja (Fase AG: turno de quien opera en esta caja) ----------
     def list_movimientos_caja(self):
         return self._request("GET", "/api/caja/movimientos")
