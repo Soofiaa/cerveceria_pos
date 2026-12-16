@@ -9,6 +9,7 @@ from core import config as core_config
 from core import caja_service as cj
 from core import db_manager, envase_service as es, licencia, report_service, session
 from core import product_service as ps
+from core import product_backup_service as pbs
 from core import sales_service as ss
 from core import ticket_service as ts
 from core import turno_service, user_service as us
@@ -470,3 +471,49 @@ def test_multi_caja_turno_correcto(temp_db, caja1):
     backend.add_item(ticket_id, p, 1, 1000)
     sale_id = backend.cobrar(ticket_id, "efectivo")[0]
     assert _venta("turno_id", sale_id) == tid
+
+
+# ---------- CSV: importar antiguo sin columnas de envase conserva lo asignado ----------
+def test_csv_import_sin_columnas_envase_conserva_asignacion(temp_db):
+    """Importar un CSV antiguo (sin columnas envase) conserva tipo y cantidad de envase."""
+    _licencia(1)
+    botella = es.crear_tipo("Botella", 150)
+    p = ps.create_product("Cerveza", 1000, stock=100)
+    es.asignar_envase_a_producto(p, botella["id"], 2)  # 2 envases por unidad
+
+    # CSV antiguo: 8 columnas (sin ModoVenta ni envase)
+    import tempfile, os, csv
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, "productos.csv")
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarras",
+                    "Stock", "StockMinimo", "Categoria", "Activo"])
+        w.writerow(["Cerveza", 1200, 500, "BAR1", 10, 5, "Bebidas", 1])
+
+    res = pbs.import_products_csv(path)
+    assert res["updated"] == 1
+
+    # El envase asignado debe seguir intacto
+    prod = ps.product_por_id(p) if hasattr(ps, "product_por_id") else ps.list_products()[0]
+    # list_products devuelve lista de dicts; buscar por id
+    prods = ps.list_products()
+    encontrada = [x for x in prods if x["id"] == p][0]
+    assert encontrada["envase_tipo_id"] == botella["id"], encontrada
+    assert encontrada["envase_cantidad"] == 2, encontrada
+
+
+def test_export_csv_no_inventa_columnas_envase(temp_db):
+    """Exportar productos no agrega columnas de envase (8 columnas fijas)."""
+    _licencia(1)
+    import tempfile, os
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, "export.csv")
+    es.crear_tipo("Botella", 150)
+    p = ps.create_product("Cerveza", 1000, stock=100)
+    es.asignar_envase_a_producto(p, 1)
+    pbs.export_products_csv(path)
+    with open(path, "r", newline="", encoding="utf-8-sig") as f:
+        header = f.readline().strip().split(";")
+    assert header == ["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarras",
+                      "Stock", "StockMinimo", "Categoria", "Activo", "ModoVenta"], header

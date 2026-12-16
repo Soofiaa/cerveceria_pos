@@ -174,9 +174,10 @@ def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str
 
         cur.execute(f"""
             SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
-                   p.sale_mode, p.foto
+                   p.sale_mode, p.foto, p.envase_tipo_id, COALESCE(p.envase_cantidad, 1), t.nombre
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
+            LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
             {where_sql}
             ORDER BY p.name
         """, params)
@@ -195,6 +196,9 @@ def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str
                 "category_name": r[9],
                 "sale_mode": r[10],
                 "foto": r[11],
+                "envase_tipo_id": r[12],
+                "envase_cantidad": r[13],
+                "envase_nombre": r[14],
             }
             for r in rows
         ]

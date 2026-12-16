@@ -19,6 +19,7 @@ from core import config as core_config
 from core import db_manager
 from core import foto_service as fotos
 from core import dte_service as dte
+from core import envase_service as es
 from core import fiado_service as fs
 from core import product_service as ps
 from core import report_service as rs
@@ -80,6 +81,19 @@ class LocalBackend:
     report_sales = staticmethod(rs.list_sales)
     report_top_products = staticmethod(rs.top_products)
     report_devoluciones = staticmethod(rs.list_devoluciones)
+
+    # envases retornables (Fase AS): mismos nombres que RemoteBackend
+    envases_de_ticket = staticmethod(ts.envases_de_ticket)
+    set_envases_traidos = staticmethod(es.set_envases_traidos)
+    devolucion_envase_a_ticket = staticmethod(es.devolucion_a_ticket)
+    quitar_devolucion_envase = staticmethod(es.quitar_devolucion_de_ticket)
+    devolucion_envase_sola = staticmethod(es.devolucion_sola)  # Caja 1 local: caja "Caja 1", caja_id NULL
+
+    def listar_envase_tipos(self, solo_activos=False):
+        return es.listar_tipos(solo_activos)
+
+    def report_envases(self, date_from, date_to):
+        return es.resumen_por_tipo(date_from, date_to)
 
     # devoluciones (Fase AF)
     detalle_devolucion = staticmethod(ss.detalle_devolucion)

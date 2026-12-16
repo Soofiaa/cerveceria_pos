@@ -29,6 +29,7 @@ from core import compras_service as compras
 from core import config as core_config
 from core import db_manager
 from core import dte_service as dte
+from core import envase_service as envases
 from core import fiado_service as fs
 from core import foto_service as fotos
 from core import licencia
@@ -757,6 +758,73 @@ def create_app():
             return jsonify(turno_service.detalle_turno(turno_id, user_id=_uid()))
         except ValueError as exc:
             return _err_valor(exc)
+
+    # ---------- Envases retornables (Fase AS): vender y devolver; los tipos se configuran en la Caja 1 ----------
+    @app.get("/api/envases/tipos")
+    def envases_tipos():
+        _exigir_usuario()
+        return jsonify(envases.listar_tipos(solo_activos=request.args.get("activos") == "1"))
+
+    @app.get("/api/tickets/<int:ticket_id>/envases")
+    def ticket_envases(ticket_id):
+        if ts.get_ticket(ticket_id) is None:
+            return _err("Ticket no existe.", 404)
+        return jsonify(ts.envases_de_ticket(ticket_id))
+
+    @app.put("/api/items/<int:item_id>/envases")
+    def item_envases(item_id):
+        _exigir_usuario()
+        try:
+            traidos = _int(_json_body().get("traidos"), "traidos", 0)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        try:
+            envases.set_envases_traidos(item_id, traidos)
+        except ValueError as exc:
+            return _err(str(exc), 409)
+        return jsonify({"ok": True})
+
+    @app.post("/api/tickets/<int:ticket_id>/devoluciones_envase")
+    def ticket_devolver_envases(ticket_id):
+        uid = _exigir_usuario()
+        body = _json_body()
+        try:
+            tipo_id = _int(body.get("tipo_id"), "tipo_id", 1)
+            cantidad = _int(body.get("cantidad"), "cantidad", 1)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        try:
+            return jsonify(envases.devolucion_a_ticket(ticket_id, tipo_id, cantidad, user_id=uid)), 201
+        except ValueError as exc:
+            return _err_valor(exc)
+
+    @app.delete("/api/devoluciones_envase/<int:dev_id>")
+    def quitar_devolucion_envase(dev_id):
+        envases.quitar_devolucion_de_ticket(dev_id, user_id=_exigir_usuario())
+        return jsonify({"ok": True})
+
+    @app.post("/api/envases/devolucion_sola")
+    def devolver_envases_solo():
+        """Efectivo que sale del turno de quien llama, en SU caja (Fase AR)."""
+        uid = _exigir_usuario()
+        body = _json_body()
+        try:
+            tipo_id = _int(body.get("tipo_id"), "tipo_id", 1)
+            cantidad = _int(body.get("cantidad"), "cantidad", 1)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        try:
+            return jsonify(envases.devolucion_sola(tipo_id, cantidad, user_id=uid, caja_id=_caja_id())), 201
+        except ValueError as exc:
+            return _err_valor(exc)
+
+    @app.get("/api/reports/envases")
+    def reports_envases():
+        session.exigir_admin_de(_uid())
+        d1, d2, err = _validate_range_args()
+        if err:
+            return _err(err, 400)
+        return jsonify(envases.resumen_por_tipo(d1, d2))
 
     # ---------- Fiados (Fase Z) ----------
     def _exigir_usuario():

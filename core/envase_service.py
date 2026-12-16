@@ -59,14 +59,24 @@ def get_tipo(tipo_id: int) -> Optional[Dict[str, Any]]:
     return _dict_tipo(r) if r else None
 
 
-def actualizar_tipo(tipo_id: int, deposito: Optional[int] = None, activo: Optional[bool] = None) -> Dict[str, Any]:
+def actualizar_tipo(tipo_id: int, deposito: Optional[int] = None, activo: Optional[bool] = None,
+                    nombre: Optional[str] = None) -> Dict[str, Any]:
     exigir_escritura()
     session.exigir_admin()
     if deposito is not None and (isinstance(deposito, bool) or not isinstance(deposito, int) or deposito <= 0):
         raise ValueError("El depósito debe ser un número entero mayor que $0.")
+    if nombre is not None:
+        nombre = str(nombre).strip()
+        if not nombre:
+            raise ValueError("El nombre del envase es obligatorio.")
     with get_conn() as con:
         if not con.execute("SELECT 1 FROM envase_tipos WHERE id=?", (int(tipo_id),)).fetchone():
             raise ValueError("El tipo de envase no existe.")
+        if nombre is not None:
+            try:
+                con.execute("UPDATE envase_tipos SET nombre=? WHERE id=?", (nombre, int(tipo_id)))
+            except Exception:
+                raise ValueError("Ya existe un envase con ese nombre.")
         if deposito is not None:
             con.execute("UPDATE envase_tipos SET deposito=? WHERE id=?", (deposito, int(tipo_id)))
         if activo is not None:
@@ -125,10 +135,11 @@ def set_envases_traidos(item_id: int, traidos: int) -> None:
 
 
 # ---------- devolver envases (credito al ticket o sola en efectivo) ----------
-def devolucion_a_ticket(ticket_id: int, tipo_id: int, cantidad: int) -> Dict[str, Any]:
-    """Credito al ticket abierto: descuenta el total a pagar. Tipo activo e inactivo (envases antiguos)."""
+def devolucion_a_ticket(ticket_id: int, tipo_id: int, cantidad: int, user_id: Optional[int] = None) -> Dict[str, Any]:
+    """Credito al ticket abierto: descuenta el total a pagar. Tipo activo e inactivo (envases antiguos).
+    user_id: quien opera en una caja cliente (la API no usa la sesion de la Caja 1)."""
     exigir_escritura()
-    session.exigir_sesion()
+    session.exigir_sesion_de(user_id)
     if isinstance(cantidad, bool) or not isinstance(cantidad, int) or cantidad <= 0:
         raise ValueError("La cantidad de envases a devolver debe ser un entero mayor que 0.")
     with get_conn() as con:
@@ -156,9 +167,9 @@ def devoluciones_de_ticket(ticket_id: int) -> List[Dict[str, Any]]:
              "monto": r[3] * r[4]} for r in rows]
 
 
-def quitar_devolucion_de_ticket(dev_id: int) -> None:
+def quitar_devolucion_de_ticket(dev_id: int, user_id: Optional[int] = None) -> None:
     exigir_escritura()
-    session.exigir_sesion()
+    session.exigir_sesion_de(user_id)
     with get_conn() as con:
         r = con.execute("SELECT ticket_id FROM open_ticket_devoluciones_envase WHERE id=?", (int(dev_id),)).fetchone()
         con.execute("DELETE FROM open_ticket_devoluciones_envase WHERE id=?", (int(dev_id),))

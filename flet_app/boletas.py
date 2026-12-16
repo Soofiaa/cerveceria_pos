@@ -155,7 +155,8 @@ def get_sale(sale_id):
         cur = con.cursor()
         cur.execute(
             "SELECT id, created_at, subtotal, total, pay_method, status, COALESCE(descuento, 0), descuento_motivo, "
-            "COALESCE(redondeo, 0) FROM sales WHERE id=?",
+            "COALESCE(redondeo, 0), COALESCE(deposito_envases, 0), COALESCE(devolucion_envases, 0) "
+            "FROM sales WHERE id=?",
             (int(sale_id),),
         )
         r = cur.fetchone()
@@ -171,6 +172,8 @@ def get_sale(sale_id):
         "descuento": int(r[6]),
         "descuento_motivo": r[7],
         "redondeo": int(r[8]),
+        "deposito_envases": int(r[9]),
+        "devolucion_envases": int(r[10]),
     }
 
 
@@ -211,6 +214,9 @@ def build_receipt(sale_id, received=None, cfg=None):
         "descuento": sale["descuento"],
         "descuento_motivo": sale["descuento_motivo"],
         "redondeo": sale["redondeo"],
+        # Fase AS: depositos y devoluciones de envase, cada uno en su linea (fuera de los productos).
+        "deposito_envases": sale["deposito_envases"],
+        "devolucion_envases": sale["devolucion_envases"],
         "total": total,
         "pay_method": method,
         "pay_label": PAY_LABELS.get(method, method),
@@ -274,11 +280,15 @@ def receipt_blocks(data, cols=42):
         modo = it.get("sale_mode") or "unidad"
         pair(f"  {fmt_qty(it['qty'], modo)} x {fmt_precio(it['unit_price'], modo)}", fmt_money(it["line_total"]))
     out.append(rule)
-    if data.get("descuento") or data.get("redondeo"):
+    if any(data.get(k) for k in ("descuento", "redondeo", "deposito_envases", "devolucion_envases")):
         pair("Subtotal", fmt_money(data["subtotal"]))
     if data.get("descuento"):
         motivo = str(data.get("descuento_motivo") or "").strip()
         pair(f"Descuento ({motivo})" if motivo else "Descuento", "-" + fmt_money(data["descuento"]))
+    if data.get("deposito_envases"):
+        pair("Depósito envases", "+" + fmt_money(data["deposito_envases"]))
+    if data.get("devolucion_envases"):
+        pair("Devolución envases", "-" + fmt_money(data["devolucion_envases"]))
     if data.get("redondeo"):
         # Fase AJ: con signo; + delante si sube (fmt_money ya pone el - si baja).
         r = int(data["redondeo"])

@@ -27,6 +27,7 @@ from core import respaldo_service
 from flet_app import boletas as bol
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
+from flet_app.envases_view import EnvasesConfig
 from flet_app.theme import THEMES
 
 THEME_LABELS = {
@@ -424,6 +425,11 @@ class ConfigView(ft.Column):
         if not self.is_remote:
             self._listar_cajas()
 
+        # Fase AS: tipos de envase solo en la Caja 1 (Configuracion ya es solo admin).
+        self.envases_box = EnvasesConfig(page, colors) if not self.is_remote else ft.Column(
+            [_caps("Envases retornables", colors),
+             ft.Text("Los envases se configuran en la Caja 1.", size=12, color=colors["secondary"])], tight=True)
+
         self.msg = ft.Text("", color=colors["secondary"])
         self.btn_guardar = ft.FilledButton("Guardar", on_click=self._ask_save)
 
@@ -446,6 +452,8 @@ class ConfigView(ft.Column):
             self.fiados_box,
             self.inventario_box,
             self.redondeo_box,
+            ft.Divider(),
+            self.envases_box,
             ft.Divider(),
             self.dte_box,
             ft.Divider(),

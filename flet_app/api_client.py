@@ -262,6 +262,29 @@ class ApiClient:
         """Datos del comprobante tal como los arma el servidor (se imprime en esta caja)."""
         return self._request("GET", f"/api/sales/{int(sale_id)}/receipt")
 
+    # ---------- envases retornables (Fase AS: viven en la Caja 1) ----------
+    def listar_envase_tipos(self, solo_activos=False):
+        return self._request("GET", "/api/envases/tipos", params={"activos": "1" if solo_activos else "0"})
+
+    def envases_de_ticket(self, ticket_id):
+        return self._request("GET", f"/api/tickets/{int(ticket_id)}/envases")
+
+    def set_envases_traidos(self, item_id, traidos):
+        self._request("PUT", f"/api/items/{int(item_id)}/envases", json={"traidos": traidos})
+
+    def devolucion_envase_a_ticket(self, ticket_id, tipo_id, cantidad):
+        return self._request("POST", f"/api/tickets/{int(ticket_id)}/devoluciones_envase",
+                             json={"tipo_id": tipo_id, "cantidad": cantidad})
+
+    def quitar_devolucion_envase(self, dev_id):
+        self._request("DELETE", f"/api/devoluciones_envase/{int(dev_id)}")
+
+    def devolucion_envase_sola(self, tipo_id, cantidad):
+        return self._request("POST", "/api/envases/devolucion_sola", json={"tipo_id": tipo_id, "cantidad": cantidad})
+
+    def report_envases(self, date_from, date_to):
+        return self._request("GET", "/api/reports/envases", params={"from": date_from, "to": date_to})
+
     # ---------- fiados (Fase Z: viven en la Caja 1) ----------
     def list_clientes_fiado(self, q="", solo_con_deuda=False):
         return self._request("GET", "/api/fiados/clientes",

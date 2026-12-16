@@ -324,6 +324,24 @@ def descuento_preview(subtotal, tipo, texto):
         return None, str(exc)
 
 
+def deposito_seleccion(lineas, seleccion):
+    """Fase AS: depósito que se cobra en una subcuenta (dividir por consumo).
+
+    Mismo criterio que core.sales_service._envases_cobro: por línea, los envases que corresponden a
+    la cantidad cobrada menos los traídos que alcanzan a cubrirla. Las devoluciones del ticket
+    quedan en el resto, así que no entran aquí.
+    """
+    por_item = {l["item_id"]: l for l in lineas}
+    total = 0
+    for s in seleccion:
+        l = por_item.get(s["item_id"])
+        if not l:
+            continue
+        corresponden = int(s["qty"]) * int(l["por_unidad"])
+        total += max(0, corresponden - int(l["traidos"])) * int(l["deposito_unitario"])
+    return total
+
+
 def cobro_preview(neto, method, legal):
     """Fase AJ: (redondeo, a_pagar) que vera la cajera. Solo el efectivo puro se redondea;
     el servicio lo vuelve a calcular dentro del cobro."""
@@ -623,6 +641,12 @@ def main(page: ft.Page, restore=None):
     stock_bar = ft.Container(
         content=stock_text, bgcolor=WARN_BG, padding=10, border_radius=10, visible=False
     )
+    # Fase AS: envases retornables del ticket (depositos por linea y devoluciones del ticket).
+    envases_col = ft.Column(spacing=6, tight=True)
+    envases_box = ft.Container(content=envases_col, bgcolor=SURFACE2, padding=10, border_radius=10,
+                               visible=False)
+    # Estado del ticket: envases que corresponden por linea y neto (lo lee el cobro para bloquear medios).
+    env_state = {"neto": 0, "deposito": 0, "devoluciones": 0, "lineas": []}
     total_lbl = ft.Text(
         "$0", size=40, weight=ft.FontWeight.BOLD, color=TEXT, font_family=MONO
     )
@@ -825,6 +849,13 @@ def main(page: ft.Page, restore=None):
         except (SinConexion, ApiError):
             return True
         return core_config.redondeo_legal(cfg_now)
+
+    def envases_tipos(solo_activos=True):
+        """Fase AS: tipos de envase (de la Caja 1 por API en cliente). [] sin conexion o sin funcion."""
+        try:
+            return backend.listar_envase_tipos(solo_activos)
+        except (SinConexion, ApiError):
+            return []
 
     inv_state = {"on": None}
 
@@ -1045,6 +1076,82 @@ def main(page: ft.Page, restore=None):
 
         return handler
 
+    def refresh_envases(tid):
+        """Fase AS: pinta depositos por linea y devoluciones del ticket, y guarda el neto.
+        Sin envases en el ticket, la seccion no aparece."""
+        env_state.update(neto=0, deposito=0, devoluciones=0, lineas=[])
+        if tid is None:
+            envases_box.visible = False
+            return
+        try:
+            data = backend.envases_de_ticket(tid)
+        except (SinConexion, ApiError):
+            envases_box.visible = False
+            return
+        lineas, devs = data["lineas"], data["devoluciones"]
+        deposito = data["deposito"]
+        dev_total = sum(d["monto"] for d in devs)
+        env_state.update(neto=deposito - dev_total, deposito=deposito, devoluciones=dev_total, lineas=lineas)
+        filas = []
+        for l in lineas:
+            filas.append(envase_linea_row(l))
+        for d in devs:
+            filas.append(ft.Row([
+                ft.Text(f'Devolución envase · {d["nombre"]} × {d["cantidad"]}', color=TEXT, size=13, expand=True),
+                ft.Text("-" + fmt_money(d["monto"]), color=TEXT, font_family=MONO),
+                ft.IconButton(ft.Icons.CLOSE, icon_color=ERROR, icon_size=18, tooltip="Quitar devolución",
+                              disabled=read_only(),
+                              on_click=lambda e, did=d["id"]: quitar_devolucion(did)),
+            ]))
+        if deposito or dev_total:
+            filas.append(ft.Row([ft.Text("Depósitos netos", color=TEXT, weight=ft.FontWeight.W_700, expand=True),
+                                 ft.Text(fmt_money(deposito - dev_total), color=TEXT, font_family=MONO,
+                                         weight=ft.FontWeight.W_700)]))
+        envases_col.controls = filas
+        envases_box.visible = bool(lineas or devs)
+
+    def envase_linea_row(l):
+        """Una linea con envase: su monto, un toque para marcar que trajo todos y un campo parcial (0..corresponden)."""
+        corresponden = l["corresponden"]
+        campo = ft.TextField(value=str(l["traidos"]), width=70, height=44, color=TEXT, bgcolor=WHITE,
+                             border=_outline(BORDER), keyboard_type=ft.KeyboardType.NUMBER, disabled=read_only(),
+                             text_align=ft.TextAlign.CENTER, tooltip="Envases traídos (0 a los que corresponden)")
+
+        def set_traidos(valor):
+            try:
+                backend.set_envases_traidos(l["item_id"], int(valor))
+            except (ValueError, ApiError, core_licencia.SoloLecturaError) as exc:
+                if _is_read_only_error(exc):
+                    show_message(read_only_message(exc))
+                elif isinstance(exc, ApiError) and exc.status not in (400, 409):
+                    raise
+                else:
+                    show_message(str(exc))
+            refresh_ui()
+
+        campo.on_submit = lambda e: set_traidos(campo.value or "0")
+        campo.on_blur = lambda e: set_traidos(campo.value or "0")
+        return ft.Row([
+            ft.Text(f'Depósito · {l["nombre"]}', color=TEXT, size=13, expand=True),
+            ft.TextButton(f"Trajo {corresponden}", height=44, disabled=read_only() or l["traidos"] >= corresponden,
+                          on_click=lambda e, c=corresponden: set_traidos(c), style=ft.ButtonStyle(color=PRIMARY)),
+            campo,
+            ft.Text(fmt_money(l["monto"]), color=TEXT, font_family=MONO, width=70, text_align=ft.TextAlign.RIGHT),
+        ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    def quitar_devolucion(dev_id):
+        if blocked():
+            return
+        try:
+            backend.quitar_devolucion_envase(dev_id)
+        except (ApiError, core_licencia.SoloLecturaError) as exc:
+            if _is_read_only_error(exc):
+                show_message(read_only_message(exc))
+                return
+            if not (isinstance(exc, ApiError) and exc.status in (400, 404, 409)):
+                raise
+        refresh_ui()
+
     def refresh_ui():
         try:
             ensure_ticket()
@@ -1129,15 +1236,22 @@ def main(page: ft.Page, restore=None):
         table.rows = rows
         table.visible = bool(items)
         ticket_empty.visible = not items
-        total = items_total(items)
+        subtotal = items_total(items)
+        refresh_envases(current_ticket_id)
+        total = subtotal + env_state["neto"]
         total_lbl.value = fmt_money(total)
-        subtotal_lbl.value = fmt_money(total)
+        subtotal_lbl.value = fmt_money(subtotal)
         # Fase AE: unidades y kilos por separado ("3 + 0,500 kg"), nunca sumados.
         items_lbl.value = resumen_cantidades(items)
         current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
         ticket_title.value = f'Ticket actual · {(current or {}).get("name") or ""}'.rstrip(" ·")
         cobrar_btn.disabled = not items or not conn["online"] or read_only()
         dividir_btn.disabled = cobrar_btn.disabled
+        # Fase AS: dividir y fiado bloqueados si el neto final es negativo (solo efectivo).
+        if (subtotal + env_state["neto"]) < 0:
+            dividir_btn.disabled = True
+        # Fase AS: boton "Devolver envases" solo si hay tipos activos; sin tipos nada estorba.
+        devolver_env_btn.visible = bool(envases_tipos(solo_activos=True)) and not read_only()
         product_ids = []
         for item in items:
             if item["product_id"] not in product_ids:
@@ -1788,17 +1902,18 @@ def main(page: ft.Page, restore=None):
             warnings = backend.stock_warnings_for_ticket(tid) if seleccion is None else []
             state = {"charging": False}
             legal = redondeo_legal()
+            # Fase AS: con neto negativo (devoluciones > compra) solo se permite efectivo.
+            neto_negativo = total < 0
 
-            metodo = ft.RadioGroup(
-                value="efectivo",
-                content=ft.Column(
-                    [
-                        ft.Radio(value=v, label=label, label_style=ft.TextStyle(color=TEXT))
-                        for v, label in PAY_METHODS
-                        if v != "fiado" or fiados_enabled()
-                    ]
-                ),
-            )
+            radios = []
+            for v, label in PAY_METHODS:
+                if v == "fiado" and not fiados_enabled():
+                    continue
+                bloquea = neto_negativo and v != "efectivo"
+                etiqueta = label + (" (bloqueado: devolución supera la compra)" if bloquea else "")
+                radios.append(ft.Radio(value=v, label=etiqueta, label_style=ft.TextStyle(color=TEXT),
+                                       disabled=bloquea))
+            metodo = ft.RadioGroup(value="efectivo", content=ft.Column(radios))
             recibido = ft.TextField(
                 label="Monto recibido",
                 autofocus=True,
@@ -1901,6 +2016,12 @@ def main(page: ft.Page, restore=None):
                 elif metodo.value != "efectivo":
                     recibido.visible = False
                     status_lbl.value = ""
+                    confirmar_btn.disabled = state["charging"]
+                elif a_pagar < 0:
+                    # Fase AS: devolucion en efectivo al cliente: no se pide recibido.
+                    recibido.visible = False
+                    status_lbl.value = f"Se devuelven {fmt_money(-a_pagar)} en efectivo."
+                    status_lbl.color = PRIMARY
                     confirmar_btn.disabled = state["charging"]
                 else:
                     recibido.visible = True
@@ -2025,6 +2146,74 @@ def main(page: ft.Page, restore=None):
             page.update()
         except Exception as exc:
             show_message(f"Error al cobrar: {exc}")
+
+    # ---------- Fase AS: devolver envases ----------
+    def open_devolver_envases_dialog():
+        """Elegir tipo y cantidad y devolver como crédito del ticket abierto o solo en efectivo.
+        La devolución sola exige turno abierto; sin turno avisa y no registra nada."""
+        if blocked():
+            return
+        if backend.is_remote and not conn["online"]:
+            show_message("Sin conexión con la Caja 1. No se puede devolver envases hasta que vuelva.")
+            return
+        tipos = envases_tipos(solo_activos=True)
+        if not tipos:
+            show_message("No hay tipos de envase activos para devolver.")
+            return
+        tipo = ft.Dropdown(label="Tipo de envase", width=320, color=TEXT, label_style=ft.TextStyle(color=MUTED),
+                           value=str(tipos[0]["id"]),
+                           options=[ft.DropdownOption(key=str(t["id"]), text=f'{t["nombre"]} ({fmt_money(t["deposito"])})')
+                                    for t in tipos])
+        cantidad = ft.TextField(label="Cantidad", width=160, color=TEXT, bgcolor=WHITE, border=_outline(),
+                                label_style=ft.TextStyle(color=MUTED), keyboard_type=ft.KeyboardType.NUMBER, value="1")
+        destino = ft.RadioGroup(value="ticket", content=ft.Column([
+            ft.Radio(value="ticket", label="Crédito del ticket abierto", label_style=ft.TextStyle(color=TEXT)),
+            ft.Radio(value="efectivo", label="Devolución sola en efectivo (sale del turno)",
+                     label_style=ft.TextStyle(color=TEXT)),
+        ]))
+        error = ft.Text("", color=ERROR, size=13)
+        dlg = ft.AlertDialog(title=ft.Text("Devolver envases", color=TEXT), bgcolor=WHITE,
+                             content=ft.Column([tipo, cantidad, destino, error], tight=True, width=380))
+
+        def confirmar(e=None):
+            try:
+                n = int((cantidad.value or "").strip())
+            except ValueError:
+                n = 0
+            if n <= 0:
+                error.value = "La cantidad debe ser un número entero mayor que 0."
+                page.update()
+                return
+            tipo_id = int(tipo.value)
+            try:
+                if destino.value == "ticket":
+                    tid = ensure_ticket()
+                    backend.devolucion_envase_a_ticket(tid, tipo_id, n)
+                else:
+                    backend.devolucion_envase_sola(tipo_id, n)
+            except SinConexion:
+                close_dialog(dlg)
+                set_offline()
+                page.update()
+                return
+            except (ValueError, ApiError, core_licencia.SoloLecturaError) as exc:
+                if _is_read_only_error(exc):
+                    error.value = read_only_message(exc)
+                else:
+                    error.value = str(exc)  # "sin turno", tipo inexistente, etc.
+                page.update()
+                return
+            close_dialog(dlg)
+            refresh_hoy()
+            refresh_ui()
+            if destino.value == "efectivo":
+                show_message(f"Devolución registrada: {n} envase(s).")
+
+        cantidad.on_submit = confirmar
+        dlg.actions = [ft.FilledButton("Devolver", on_click=confirmar, style=_state_style(PRIMARY, PRIMARY_TEXT)),
+                       ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg),
+                                     style=ft.ButtonStyle(color=PRIMARY))]
+        open_dialog(dlg)
 
     # ---------- Fase AM: dividir la cuenta ----------
     def open_split_dialog():
@@ -2295,6 +2484,14 @@ def main(page: ft.Page, restore=None):
         height=48,
         style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
     )
+    devolver_env_btn = ft.TextButton(
+        "Devolver envases",
+        icon=ft.Icons.KEYBOARD_RETURN,
+        on_click=lambda e: open_devolver_envases_dialog(),
+        style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
+        height=48,
+        visible=False,  # Fase AS: visible solo si hay tipos activos
+    )
     clear_btn = ft.TextButton(
         "Limpiar ticket",
         on_click=lambda e: ask_clear_ticket(),
@@ -2312,6 +2509,7 @@ def main(page: ft.Page, restore=None):
                         ticket_title,
                         hoy_lbl,
                         common_btn,
+                        devolver_env_btn,
                         dividir_btn,
                         clear_btn,
                     ],
@@ -2319,6 +2517,7 @@ def main(page: ft.Page, restore=None):
                 ),
                 conn_bar,
                 stock_bar,
+                envases_box,
                 ft.Column(
                     [
                         # Scroll horizontal: las acciones nunca quedan cortadas.

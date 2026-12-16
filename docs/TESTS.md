@@ -5,7 +5,7 @@
 
 Generado el 2026-12-16.
 
-**Total de tests: 1201** en 62 archivos.
+**Total de tests: 1203** en 62 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -443,7 +443,7 @@ Generado el 2026-12-16.
 - test_bloque_dte_en_modo_servidor
 - test_bloque_dte_en_modo_cliente_solo_informa
 
-## tests/test_envases_as.py (27)
+## tests/test_envases_as.py (29)
 
 - test_admin_crea_tipos_y_activa_desactiva
 - test_solo_admin_configura_tipos
@@ -472,6 +472,8 @@ Generado el 2026-12-16.
 - test_resumen_por_tipo_envases
 - test_envases_funcionan_con_inventario_apagado
 - test_multi_caja_turno_correcto
+- test_csv_import_sin_columnas_envase_conserva_asignacion
+- test_export_csv_no_inventa_columnas_envase
 
 ## tests/test_fase_y_nuevos.py (4)
 
@@ -820,7 +822,7 @@ Generado el 2026-12-16.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "xsfjDG3uVK70XTmgBaPyTJX_vencust5GfH8JCpnHLG0rwOQUw4voLFuX1auMTnRfcDrRXd-cNh0pkJiST_WAw"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "ZXVTKVh1VhBswQopEjyyuZ23f2nb2nxF68YBxpDxtqw3LvbfURWV1zJMeQytqgpqU8yO4E3PjF7uqh8NH4jfBg"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
