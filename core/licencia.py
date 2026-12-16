@@ -70,7 +70,14 @@ def set_modo(modo, aviso=None):
     """Fija el modo de la app. Devuelve el modo efectivo (uno de MODOS)."""
     _estado["modo"] = modo if modo in MODOS else SOLO_LECTURA
     _estado["aviso"] = aviso
+    _estado["reiniciar"] = False
     return _estado["modo"]
+
+
+def bloquear_hasta_reiniciar(aviso):
+    """Fase AO: solo lectura hasta cerrar la app; cargar una licencia no lo quita."""
+    set_modo(SOLO_LECTURA, aviso)
+    _estado["reiniciar"] = True
 
 
 def get_modo():
@@ -108,6 +115,8 @@ def aplicar_licencia_cargada(resultado, hoy=None, reloj_path=None):
     licencia vencida cargada rige en el próximo arranque). Con el reloj
     atrasado sigue en solo lectura. Devuelve {"modo", "aviso"}.
     """
+    if _estado.get("reiniciar"):
+        return {"modo": get_modo(), "aviso": get_aviso()}  # Fase AO: se restauro un respaldo
     atrasado, hoy = verificar_reloj(hoy, reloj_path)
     if atrasado:
         set_modo(SOLO_LECTURA, MENSAJE_RELOJ_ATRASADO)

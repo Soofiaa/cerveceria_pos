@@ -2566,10 +2566,17 @@ def main(page: ft.Page, restore=None):
         refresh_ui()
         page.update()
 
+    def on_restaurado():
+        """Fase AO: se restauro un respaldo. core ya dejo la app en solo lectura hasta reiniciar."""
+        lic_mode.update({"modo": core_licencia.get_modo(), "aviso": core_licencia.get_aviso()})
+        paint_licencia_badge()
+        page.update()
+
     # Vistas de la barra: se muestran dentro del area central (un Column).
     reportes_view = ReportesView(page, _colors(), backend=backend)
     config_view = ConfigView(page, _colors(), on_theme_change=change_theme, on_saved=on_config_saved, backend=backend,
-                             licencia=licencia_state["r"], on_licencia_change=on_licencia_change)
+                             licencia=licencia_state["r"], on_licencia_change=on_licencia_change,
+                             on_restaurado=on_restaurado)
     reportes_card = _card(
         ft.Column([ft.Text("Reportes", size=22, weight=ft.FontWeight.BOLD, color=TEXT), reportes_view],
                   spacing=6, expand=True),
