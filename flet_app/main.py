@@ -310,6 +310,7 @@ def cash_status(total, text):
 
 def descuento_preview(subtotal, tipo, texto):
     """Fase AH: (descuento | None, mensaje) del dialogo de cobro. tipo '' = sin descuento (0).
+    `subtotal` SIEMPRE es productos (sin envases): el descuento ataca solo a los productos.
     El servicio vuelve a calcularlo sobre el subtotal real; esto es solo la vista previa."""
     if not tipo:
         return 0, ""
@@ -326,6 +327,29 @@ def descuento_preview(subtotal, tipo, texto):
         return core_sales.calcular_descuento(subtotal, tipo, valor), ""
     except ValueError as exc:
         return None, str(exc)
+
+
+def env_neto_cobro(items, envases, seleccion=None):
+    """Fase AS: neto de envases (depositos - devoluciones) de lo que se cobra.
+    Ticket entero: el neto del ticket. Subcuenta: el deposito de sus lineas; si se lleva todo
+    el ticket, tambien sus devoluciones (mismo criterio que core.sales_service.cobrar_ticket)."""
+    if seleccion is None:
+        return int(envases["neto"])
+    pedido = {s["item_id"]: int(s["qty"]) for s in seleccion}
+    todo = all(pedido.get(i["id"], 0) >= int(i["qty"]) for i in items)
+    dep = deposito_seleccion(envases["lineas"], seleccion)
+    return dep - int(envases["devoluciones"]) if todo else dep
+
+
+def totales_cobro(subtotal_productos, descuento, env_neto):
+    """Fase AS: una sola fuente para la pantalla de cobro.
+    Devuelve (neto_productos, neto_total) con la misma formula del nucleo:
+        neto_productos = productos - descuento
+        neto_total     = productos - descuento + depositos - devoluciones_envase
+    El descuento es solo sobre los productos; los envases nunca entran en la base del descuento."""
+    neto_productos = int(subtotal_productos) - int(descuento or 0)
+    neto_total = neto_productos + int(env_neto or 0)
+    return neto_productos, neto_total
 
 
 def deposito_seleccion(lineas, seleccion):
@@ -1901,16 +1925,18 @@ def main(page: ft.Page, restore=None):
             tid = ensure_ticket()
             items = backend.list_items(tid)
             mesa = (backend.get_ticket(tid) or {}).get("table_name") if tid is not None else None
-            total = items_total(items) if seleccion is None else sub_total
+            # Fase AS: separar productos y envases hasta el final. El descuento ataca a los
+            # productos; el neto final (lo que se cobra, el vuelto, el redondeo) suma los envases.
             if not items:
                 show_message("El ticket está vacío.")
                 return
-            if seleccion is None:
-                refresh_envases(tid)
-                total += env_state["neto"]  # Fase AS: depositos - devoluciones de envase
-            elif total <= 0:
+            subtotal_productos = items_total(items) if seleccion is None else sub_total
+            if subtotal_productos <= 0:
                 show_message("El ticket está vacío.")
                 return
+            refresh_envases(tid)
+            env_neto = env_neto_cobro(items, env_state, seleccion)
+            total = subtotal_productos + env_neto  # total mostrado al abrir
             # Los avisos de stock son del ticket entero; en una subcuenta llegan con la venta.
             warnings = backend.stock_warnings_for_ticket(tid) if seleccion is None else []
             state = {"charging": False}
@@ -1959,7 +1985,8 @@ def main(page: ft.Page, restore=None):
             total_lbl = ft.Text(fmt_money(total), color=TEXT, size=30, weight=ft.FontWeight.BOLD, font_family=MONO)
 
             def descuento_actual():
-                return descuento_preview(total, desc_tipo.value or "", desc_valor.value)
+                # Fase AS: el descuento solo mira los productos, nunca los envases.
+                return descuento_preview(subtotal_productos, desc_tipo.value or "", desc_valor.value)
 
             def load_fiado_clientes():
                 fiado_cliente.options = [
@@ -1991,13 +2018,16 @@ def main(page: ft.Page, restore=None):
                 desc_valor.visible = desc_motivo.visible = con_desc
                 desc_pin.visible = con_desc and not core_session.es_admin()
                 descuento, desc_msg = descuento_actual()
-                neto = total - (descuento or 0)
+                _neto_prod, neto = totales_cobro(subtotal_productos, descuento or 0, env_neto)
                 redondeo, a_pagar = cobro_preview(neto, metodo.value, legal)
                 total_lbl.value = fmt_money(a_pagar)
-                if descuento or redondeo:
-                    partes = [f"Subtotal {fmt_money(total)}"]
+                if descuento or redondeo or env_neto:
+                    partes = [f"Subtotal {fmt_money(subtotal_productos)}"]
                     if descuento:
                         partes.append(f"Descuento -{fmt_money(descuento)}")
+                    if env_neto:
+                        signo = "+" if env_neto > 0 else "-"
+                        partes.append(f"Envases {signo}{fmt_money(abs(env_neto))}")
                     if redondeo:
                         partes.append(f"Redondeo {'+' if redondeo > 0 else ''}{fmt_money(redondeo)}")
                     desc_resumen.value = " · ".join(partes + [f"Total {fmt_money(a_pagar)}"])
@@ -2011,7 +2041,7 @@ def main(page: ft.Page, restore=None):
                 if metodo.value == "mixto":
                     recibido.visible = False
                     try:
-                        efectivo, tarjeta = core_sales.validar_mixto(neto, parse_price(mixto_efectivo.value))
+                        efectivo, tarjeta = core_sales.validar_mixto(a_pagar, parse_price(mixto_efectivo.value))
                         status_lbl.value = f"Efectivo {fmt_money(efectivo)} + tarjeta {fmt_money(tarjeta)}"
                         status_lbl.color = PRIMARY
                         ok = True
@@ -2072,7 +2102,8 @@ def main(page: ft.Page, restore=None):
                 method = metodo.value
                 received = parse_price(recibido.value)
                 descuento, _msg = descuento_actual()
-                _redondeo, neto = cobro_preview(total - (descuento or 0), method, legal)
+                _neto_prod, neto = totales_cobro(subtotal_productos, descuento or 0, env_neto)
+                _redondeo, neto = cobro_preview(neto, method, legal)
                 if confirmar_btn.disabled or descuento is None or (method == "efectivo" and received < neto):
                     # Enter con monto insuficiente: Flutter saca el foco del
                     # campo al enviar; se devuelve para que siga escribiendo.
@@ -2099,7 +2130,7 @@ def main(page: ft.Page, restore=None):
                     if seleccion is not None:
                         desc_kw["seleccion"] = seleccion  # Fase AM: solo la subcuenta
                     sale_id, sale_warnings = backend.cobrar(
-                        tid, method, expected_total=total, cliente_fiado_id=cliente_id,
+                        tid, method, expected_total=subtotal_productos, cliente_fiado_id=cliente_id,
                         monto_efectivo=parse_price(mixto_efectivo.value) if method == "mixto" else None, **desc_kw)
                 except SinConexion:
                     # No se sabe si la Caja 1 llego a cobrar: se cierra el cobro,
@@ -2250,10 +2281,15 @@ def main(page: ft.Page, restore=None):
             show_message("Sin conexión con la Caja 1. No se puede cobrar hasta que vuelva.")
             page.update()
             return
-        total = items_total(items)
-        if not items or total <= 0:
+        subtotal_productos = items_total(items)
+        if not items or subtotal_productos <= 0:
             show_message("El ticket está vacío.")
             return
+        # Fase AS: por monto se reparte el total CON envases; el descuento sigue siendo solo
+        # de productos. refresh_envases ya dejo env_state al dia con este ticket.
+        refresh_envases(tid)
+        env_neto = env_state["neto"]
+        total = subtotal_productos + env_neto
         legal = redondeo_legal()
         dlg = ft.AlertDialog(title=ft.Text("Dividir cuenta", color=TEXT), bgcolor=WHITE)
 
@@ -2279,7 +2315,15 @@ def main(page: ft.Page, restore=None):
         consumo_btn = ft.FilledButton("Cobrar subcuenta", height=48, style=_state_style(PRIMARY, PRIMARY_TEXT))
 
         def update_consumo(e=None):
-            sel, _sub, msg = consumo_preview(items, [c.value for c in cant_fields])
+            sel, sub, msg = consumo_preview(items, [c.value for c in cant_fields])
+            if sel:
+                # Fase AS: la subcuenta lleva el deposito de SUS lineas (y las devoluciones del
+                # ticket solo si se lleva todo). Mismo calculo que usara el cobro.
+                env = env_neto_cobro(items, env_state, sel)
+                msg = f"Subcuenta: {fmt_money(sub + env)}"
+                if env:
+                    signo = "+" if env > 0 else "-"
+                    msg += f" (productos {fmt_money(sub)} · envases {signo}{fmt_money(abs(env))})"
             consumo_lbl.value = msg
             consumo_lbl.color = PRIMARY if sel else ERROR
             consumo_btn.disabled = sel is None
@@ -2310,17 +2354,29 @@ def main(page: ft.Page, restore=None):
         monto_btn = ft.FilledButton("Cobrar", height=48, style=_state_style(PRIMARY, PRIMARY_TEXT))
 
         def neto_actual():
-            descuento, msg = descuento_preview(total, desc_tipo.value or "", desc_valor.value)
-            return (None if descuento is None else total - descuento), descuento, msg
+            # Fase AS: descuento solo sobre productos; lo que se reparte es el neto con envases.
+            descuento, msg = descuento_preview(subtotal_productos, desc_tipo.value or "", desc_valor.value)
+            if descuento is None:
+                return None, None, msg
+            _neto_prod, neto = totales_cobro(subtotal_productos, descuento, env_neto)
+            return neto, descuento, msg
 
         def update_monto(e=None):
             con_desc = bool(desc_tipo.value)
             desc_valor.visible = desc_motivo.visible = con_desc
             desc_pin.visible = con_desc and not core_session.es_admin()
             neto, descuento, desc_msg = neto_actual()
-            desc_resumen.value = (f"Subtotal {fmt_money(total)} · Descuento -{fmt_money(descuento)}"
-                                  if descuento else desc_msg)
-            desc_resumen.color = TEXT if descuento else ERROR
+            if descuento or env_neto:
+                partes = [f"Subtotal {fmt_money(subtotal_productos)}"]
+                if descuento:
+                    partes.append(f"Descuento -{fmt_money(descuento)}")
+                if env_neto:
+                    partes.append(f"Envases {'+' if env_neto > 0 else '-'}{fmt_money(abs(env_neto))}")
+                desc_resumen.value = " · ".join(partes)
+                desc_resumen.color = TEXT
+            else:
+                desc_resumen.value = desc_msg
+                desc_resumen.color = ERROR
             for i, (_m, _c, fila) in enumerate(pagadores):
                 fila.controls[0].value = f"{i + 1}."
                 fila.controls[3].visible = len(pagadores) > 2
@@ -2380,7 +2436,7 @@ def main(page: ft.Page, restore=None):
             page.update()
             try:
                 sale_id, sale_warnings = backend.cobrar_por_monto(
-                    tid, pagos, expected_total=total,
+                    tid, pagos, expected_total=subtotal_productos,
                     **descuento_kwargs(descuento, desc_tipo, desc_valor, desc_motivo, desc_pin))
             except SinConexion:
                 close_dialog(dlg)

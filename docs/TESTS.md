@@ -5,7 +5,7 @@
 
 Generado el 2026-12-16.
 
-**Total de tests: 1228** en 63 archivos.
+**Total de tests: 1235** en 64 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -503,6 +503,16 @@ Generado el 2026-12-16.
 - test_ui_producto_remote_asigna_envase_por_api
 - test_ui_cajero_ve_el_envase_pero_no_lo_cambia
 
+## tests/test_envases_montos_as.py (7)
+
+- test_cobro_con_deposito_2000_mas_300_es_2300_en_pantalla_y_venta
+- test_descuento_10_por_ciento_solo_productos_200_total_2100
+- test_devolucion_en_ticket_y_mixto_las_partes_suman_el_neto
+- test_dividir_por_monto_reparte_el_total_con_envases
+- test_dividir_por_monto_sin_envases_no_suma_2000_bloquea
+- test_dividir_por_consumo_subcuenta_lleva_su_deposito_y_el_resto_el_suyo
+- test_neto_negativo_solo_efectivo_y_venta_guarda_el_negativo
+
 ## tests/test_fase_y_nuevos.py (4)
 
 - test_cierre_conteo_ciego_y_diferencia
@@ -850,7 +860,7 @@ Generado el 2026-12-16.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "8plDrrICya2a5c3AOz7LjZUlN6FV-AUhtX13wjh7KCEyAIfBd7RhE2oy1HYvg50LoasvLkBaI9A9pPSbdNACBQ"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "o6hDwDyyE2rFVxlDvICWpV6elWVUAyBcyCqlOxTgWbkRTUug1b4Rt4SZNpi5QkXp4kQjc6mm6myFIvvYUDX3AA"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
