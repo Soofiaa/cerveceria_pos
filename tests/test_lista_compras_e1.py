@@ -53,6 +53,7 @@ class MockBackend:
     def report_sales(self, d1, d2): return []
     def report_top_products(self, d1, d2): return []
     def list_turns(self, d1, d2): return []
+    def config(self): return {}  # Fase AN: sin "inventario_enabled" = activado
 
 def test_shopping_list_logic(temp_db):
     ps.create_product("Agotado", sale_price=100, stock=0, min_stock=5)

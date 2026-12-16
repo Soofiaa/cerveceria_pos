@@ -117,6 +117,8 @@ def stock_warnings_for_ticket(ticket_id: int) -> List[Dict[str, Any]]:
     el usuario confirme el pago, y así mostrar el aviso de antemano en vez
     de después de haber cobrado. No bloquea la venta en ningún caso.
     """
+    if not core_config.inventario_enabled():
+        return []  # Fase AN: sin inventario no se avisa stock
     with get_conn() as con:
         cur = con.cursor()
         return _stock_warnings_for_ticket(cur, ticket_id)
@@ -211,6 +213,7 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta):
     sale_id = cur.lastrowid
     common_row = cur.execute("SELECT id FROM products WHERE name='Producto común' LIMIT 1").fetchone()
     common_product_id = common_row[0] if common_row else None
+    inventario = core_config.inventario_enabled()  # Fase AN: apagado, la venta no toca el stock
 
     totales_linea = [_line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas]
     descuentos_linea = prorratear_descuento(totales_linea, descuento) if descuento else [0] * len(lineas)
@@ -218,7 +221,7 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta):
     # Avisos antes de mover el stock (no bloquean la venta).
     warnings = []
     for _iid, product_id, qty, _p, _g, _n, sale_mode, _q in lineas:
-        if product_id == common_product_id:
+        if product_id == common_product_id or not inventario:
             continue
         name, stock = cur.execute("SELECT name, stock FROM products WHERE id=?", (product_id,)).fetchone()
         if stock - int(qty) < 0:
@@ -244,7 +247,7 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta):
             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
         """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, sale_mode,
               desc_linea))
-        if product_id != common_product_id:
+        if product_id != common_product_id and inventario:
             mover_stock(cur, product_id, -qty, "venta", venta["user_id"], ref_tipo="venta", ref_id=sale_id)
     return sale_id, warnings
 
@@ -512,8 +515,9 @@ def annul_sale(sale_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
         """, (sale_id,))
         items = cur.fetchall()
 
+        inventario = core_config.inventario_enabled()  # Fase AN: apagado, anular no devuelve stock
         for product_id, qty in items:
-            if product_id != common_product_id:
+            if product_id != common_product_id and inventario:
                 mover_stock(cur, product_id, int(qty), "anulacion_venta", uid, ref_tipo="venta", ref_id=sale_id)
 
         con.commit()
@@ -714,6 +718,7 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
         por_id = {ln["id"]: ln for ln in _lineas_devolvibles(cur, int(sale_id))}
         common = cur.execute("SELECT id FROM products WHERE name='Producto común' LIMIT 1").fetchone()
         common_id = common[0] if common else None
+        inventario = core_config.inventario_enabled()  # Fase AN: apagado, nada vuelve al stock
 
         filas, monto_total = [], 0
         for sid, p in pedidas.items():
@@ -729,7 +734,7 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
                               - ln["descuento_linea"])
             monto = _proporcional(ln["line_total"], acumulado, ln["qty"]) - ln["monto_devuelto"]
             ganancia = _proporcional(ganancia_linea, acumulado, ln["qty"]) - ln["ganancia_devuelta"]
-            vuelve = p["vuelve_stock"] and ln["product_id"] != common_id
+            vuelve = p["vuelve_stock"] and ln["product_id"] != common_id and inventario
             filas.append((sid, p["qty"], monto, ganancia, int(vuelve), ln["product_id"]))
             monto_total += monto
 

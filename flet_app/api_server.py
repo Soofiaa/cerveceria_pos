@@ -42,6 +42,7 @@ from flet_app.multicaja import ensure_api_token, ensure_inventory_key
 API_VERSION = 1
 PAY_METHODS = ss.PAY_METHODS
 _STARTED = time.time()  # para uptime_s en /api/health
+MSG_INVENTARIO_TELEFONO_APAGADO = "El inventario está desactivado en este local."
 # Fase AL: la foto viaja en base64 (4/3 del archivo) dentro del JSON.
 MAX_BODY_FOTO = fotos.MAX_BYTES * 4 // 3 + 4096
 
@@ -130,6 +131,9 @@ def create_app():
            - /api/inventory exige X-Inventory-Key (clave de inventario).
            - Las demas rutas /api/ (salvo /api/health) exigen X-Caja-Token (token de caja).
         """
+        if request.path in ("/api/inventory", "/inventario") and not core_config.inventario_enabled():
+            # Fase AN: misma respuesta con o sin clave; la clave guardada no se borra.
+            return _err(MSG_INVENTARIO_TELEFONO_APAGADO, 403)
         if request.path == "/api/health" or request.path == "/inventario":
             return None
         
@@ -202,6 +206,8 @@ def create_app():
             "ticket_prefix": cfg.get("ticket_prefix") if cfg.get("ticket_prefix") in ("Ticket", "Mesa") else "Ticket",
             "tables_enabled": bool(cfg.get("tables_enabled")),
             "fiados_enabled": core_config.fiados_enabled(cfg),
+            # Fase AN: la caja cliente esconde compras, stock y avisos igual que la Caja 1.
+            "inventario_enabled": core_config.inventario_enabled(cfg),
             # Fase AJ: la caja cliente muestra el mismo redondeo que aplicara la Caja 1.
             "redondeo_efectivo": "legal" if core_config.redondeo_legal(cfg) else "ninguno",
             "tables": core_config.get_tables(cfg),

@@ -83,6 +83,7 @@ def test_config_devuelve_datos_del_negocio_para_el_comprobante(client, tmp_path)
     assert body == {"business_name": "Cervecería Ñandú", "rut": "76.1-7", "address": "Calle 1",
                     "phone": "56912345678", "ticket_prefix": "Mesa",
                     "tables_enabled": False, "fiados_enabled": True, "tables": [f"Mesa {i}" for i in range(1, 7)],
+                    "inventario_enabled": True,  # Fase AN
                     "redondeo_efectivo": "legal",  # Fase AJ
                     "pagina_inicial": "productos",  # Fase AK
                     "mesas_layout": core_config.get_mesas_layout(cfg),

@@ -14,6 +14,7 @@ Solo admin compra, anula, ajusta y registra mermas (y ve costos y kardex).
 from typing import Any, Dict, List, Optional
 
 from core import session
+from core.config import exigir_inventario
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
@@ -122,6 +123,7 @@ def registrar_compra(lineas, proveedor_id: Optional[int] = None, documento=None,
     (costo >= precio de venta)."""
     exigir_escritura()
     uid = session.exigir_admin_de(user_id)["id"]
+    exigir_inventario()
     if not isinstance(lineas, list) or not lineas:
         raise ValueError("Agrega al menos un producto a la compra.")
     pedidas = []
@@ -172,6 +174,7 @@ def anular_compra(compra_id: int, user_id: Optional[int] = None) -> Dict[str, An
     stock actual alcanza para todas las lineas; si no, pide un ajuste."""
     exigir_escritura()
     uid = session.exigir_admin_de(user_id)["id"]
+    exigir_inventario()
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
@@ -235,6 +238,7 @@ def detalle_compra(compra_id: int, user_id: Optional[int] = None) -> Dict[str, A
 def _ajustar(product_id, delta: int, tipo: str, motivo, user_id) -> Dict[str, Any]:
     exigir_escritura()
     uid = session.exigir_admin_de(user_id)["id"]
+    exigir_inventario()
     motivo = str(motivo or "").strip()
     if not motivo:
         raise ValueError("El motivo es obligatorio.")
@@ -267,6 +271,7 @@ def registrar_merma(product_id: int, qty, motivo, user_id: Optional[int] = None)
 def kardex(product_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
     """Producto y sus movimientos en orden (el ultimo saldo es el stock)."""
     session.exigir_admin_de(user_id)
+    exigir_inventario()  # Fase AN: apagado no se consulta, pero el historial queda guardado
     with get_conn() as con:
         p = con.execute("SELECT id, name, stock, sale_mode FROM products WHERE id=?", (int(product_id),)).fetchone()
         if not p:

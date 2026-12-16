@@ -4,6 +4,7 @@ from typing import List, Dict, Optional, Any
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
+from core import config as core_config
 from core.venta_peso import norm_sale_mode
 from core.compras_service import mover_stock
 
@@ -39,6 +40,8 @@ def create_product(
         raise ValueError("Los precios no pueden ser negativos.")
     if stock < 0 or min_stock < 0:
         raise ValueError("El stock y la alerta de stock no pueden ser negativos.")
+    if not core_config.inventario_enabled():
+        stock = min_stock = 0  # Fase AN: sin inventario el producto nuevo parte en 0
 
     with get_conn() as con:
         cur = con.cursor()
@@ -65,6 +68,8 @@ def update_product(product_id: int, **fields) -> int:
         return 0
 
     allowed = {"name", "sale_price", "purchase_price", "barcode", "stock", "min_stock", "category_id", "sale_mode"}
+    if not core_config.inventario_enabled():
+        allowed -= {"stock", "min_stock"}  # Fase AN: se ignoran y quedan los valores guardados
     sets, values = [], []
 
     for k, v in fields.items():
@@ -212,6 +217,7 @@ def adjust_stock(product_id: int, delta: int) -> None:
     """Suma 'delta' (puede ser negativo) al stock del producto."""
     exigir_escritura()
     session.exigir_admin()  # Fase W: cajero solo ve productos
+    core_config.exigir_inventario()
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")

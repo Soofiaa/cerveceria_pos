@@ -124,6 +124,11 @@ def import_products_csv(path: str):
         idx_activo = None
         idx_modo = None
 
+    from core import config as core_config
+    if not core_config.inventario_enabled():
+        # Fase AN: sin inventario se ignoran Stock y StockMinimo; lo guardado no cambia y lo nuevo parte en 0.
+        idx["stock"] = idx["min_stock"] = None
+
     def cell(row, key):
         i = idx[key]
         return (row[i] or "").strip() if i is not None and len(row) > i else None

@@ -159,6 +159,19 @@ class ConfigView(ft.Column):
             tight=True,
         )
 
+        # Inventario (Fase AN). Solo en la Caja 1; apagar o prender pide confirmacion y se guarda con Guardar.
+        self.sw_inventario = ft.Switch(label="Usar inventario", value=core_config.inventario_enabled(cfg),
+                                       disabled=self.is_remote, on_change=self._ask_inventario)
+        self.inventario_box = ft.Column(
+            [_caps("Inventario", colors)]
+            + ([ft.Text("El inventario se configura en la Caja 1.", size=12, color=colors["secondary"])]
+               if self.is_remote else [
+                   self.sw_inventario,
+                   ft.Text("Apagado: las ventas no descuentan stock y se esconden Compras, kardex, stock y la "
+                           "lista de compras. No se borra nada.", size=12, color=colors["secondary"])]),
+            tight=True,
+        )
+
         # Redondeo del efectivo (Fase AJ). En una caja adicional se configura en la Caja 1.
         self.dd_redondeo = ft.Dropdown(
             label="Redondeo del efectivo", tooltip="Redondeo del efectivo", width=320, color=colors["text"],
@@ -396,6 +409,7 @@ class ConfigView(ft.Column):
             self.tables_box,
             ft.Divider(),
             self.fiados_box,
+            self.inventario_box,
             self.redondeo_box,
             ft.Divider(),
             self.dte_box,
@@ -475,8 +489,8 @@ class ConfigView(ft.Column):
         self.caja_server_box.visible = self.dd_caja_mode.value == "client"
         # La clave generada solo se muestra en la Caja 1 (la que sirve la API).
         self.caja_token_box.visible = self.dd_caja_mode.value == "server"
-        # El bloque de inventario solo se muestra en la Caja 1 (servidor).
-        self.inv_box.visible = self.dd_caja_mode.value == "server"
+        # El bloque de inventario solo se muestra en la Caja 1 (servidor) y con inventario (Fase AN).
+        self.inv_box.visible = self.dd_caja_mode.value == "server" and core_config.inventario_enabled()
         if e is not None:
             self._page.update()
 
@@ -614,6 +628,47 @@ class ConfigView(ft.Column):
     def _on_prefix_select(self, e):
         pass  # se guarda al pulsar Guardar
 
+    # ---------- Inventario (Fase AN) ----------
+    AVISO_APAGAR = ("Al apagar el inventario, las ventas dejan de descontar stock y se esconden Compras, "
+                    "kardex, stock y la lista de compras. Los datos quedan guardados: stock, stock mínimo, "
+                    "kardex, compras e historial no se borran.")
+    AVISO_PRENDER = ("El stock vuelve tal como quedó al apagar. Las ventas del período apagado no lo "
+                     "descontaron: revisa y ajusta el stock antes de confiar en él. Nada se pone en cero "
+                     "ni se recalcula solo.")
+
+    def _ask_inventario(self, e=None):
+        nuevo = bool(self.sw_inventario.value)
+        if core_licencia.solo_lectura():
+            self.sw_inventario.value = not nuevo
+            self.msg.value = core_licencia.get_aviso() or core_licencia.MENSAJE_SOLO_LECTURA
+            self.msg.color = self.colors["danger"]
+            self._page.update()
+            return
+        dlg = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Reactivar inventario" if nuevo else "Apagar inventario", color=self.colors["text"]),
+            content=ft.Text(self.AVISO_PRENDER if nuevo else self.AVISO_APAGAR, color=self.colors["text"]),
+            bgcolor=self.colors["surface"],
+        )
+
+        def yes(e2):
+            dlg.open = False
+            self.msg.value = "Pulsa Guardar para aplicar el cambio del inventario."
+            self.msg.color = self.colors["primary"]
+            self._page.update()
+
+        def no(e2):
+            dlg.open = False
+            self.sw_inventario.value = not nuevo  # Cancelar deja el switch como estaba
+            self._page.update()
+
+        dlg.actions = [
+            ft.FilledButton("Reactivar" if nuevo else "Apagar", on_click=yes, height=48,
+                            style=ft.ButtonStyle(bgcolor=self.colors["primary"], color=self.colors["primary_text"])),
+            ft.TextButton("Cancelar", on_click=no, height=48, style=ft.ButtonStyle(color=self.colors["primary"])),
+        ]
+        self._open_message(dlg)
+
     # ---------- Guardar (con confirmacion) ----------
     def _ask_save(self, e=None):
         dlg = ft.AlertDialog(
@@ -675,6 +730,7 @@ class ConfigView(ft.Column):
                 "pagina_inicial": "mesas" if self.dd_pagina.value == "mesas" else "productos",
                 "dte_enabled": bool(self.sw_dte.value),
                 "fiados_enabled": bool(self.sw_fiados.value),
+                "inventario_enabled": bool(self.sw_inventario.value),
                 "redondeo_efectivo": "ninguno" if self.dd_redondeo.value == "ninguno" else "legal",
                 "tables": core_config.clean_table_names((self.in_tables.value or "").splitlines()),
                 "dte_proveedor": "openfactura" if self.dd_dte_proveedor.value == "openfactura" else "",
@@ -688,6 +744,7 @@ class ConfigView(ft.Column):
             })
         cfg.update(cfg_data)
         core_config.save_config(cfg)
+        self._sync_caja_visibility()
 
         new_boleta = {
             "print_mode": self.dd_mode.value or "windows",
@@ -729,6 +786,7 @@ class ConfigView(ft.Column):
         data["sw_tables"] = self.sw_tables.value
         data["sw_dte"] = self.sw_dte.value
         data["sw_fiados"] = self.sw_fiados.value
+        data["sw_inventario"] = self.sw_inventario.value
         return data
 
     def restore(self, data):
@@ -741,6 +799,7 @@ class ConfigView(ft.Column):
         self.sw_tables.value = data.get("sw_tables", self.sw_tables.value)
         self.sw_dte.value = data.get("sw_dte", self.sw_dte.value)
         self.sw_fiados.value = data.get("sw_fiados", self.sw_fiados.value)
+        self.sw_inventario.value = data.get("sw_inventario", self.sw_inventario.value)
         self._sync_dte_warning()
         self._sync_printer_visibility()
         self._sync_caja_visibility()

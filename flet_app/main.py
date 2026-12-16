@@ -52,6 +52,7 @@ from core.venta_peso import (  # noqa: E402
 from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, SinConexion  # noqa: E402
 from flet_app.backend import LocalBackend, make_backend  # noqa: E402
+from flet_app.backend import inventario_enabled as backend_inventario_enabled  # noqa: E402
 from flet_app.multicaja import ensure_api_token, get_caja_settings  # noqa: E402
 from flet_app import productos_view as productos_view_module  # noqa: E402
 from flet_app.productos_view import ProductosView, foto_img  # noqa: E402
@@ -825,6 +826,15 @@ def main(page: ft.Page, restore=None):
             return True
         return core_config.redondeo_legal(cfg_now)
 
+    inv_state = {"on": None}
+
+    def inventario_on(refrescar=False):
+        """Fase AN: inventario segun la Caja 1; activado por defecto. Se guarda para no
+        preguntarle a la Caja 1 en cada tecla; se relee al cambiar de vista o guardar Configuración."""
+        if refrescar or inv_state["on"] is None:
+            inv_state["on"] = backend_inventario_enabled(backend)
+        return inv_state["on"]
+
     # ---------- Modo mesas ----------
     def tables_mode_on():
         """Modo mesas segun la Caja 1 (en una caja cliente, de /api/config); apagado por defecto."""
@@ -1134,7 +1144,7 @@ def main(page: ft.Page, restore=None):
                 product_ids.append(item["product_id"])
         messages = low_stock_messages(
             [backend.get_product(product_id) for product_id in product_ids], items
-        )
+        ) if inventario_on() else []  # Fase AN: sin inventario no se avisa stock bajo
         stock_text.value = "\n".join(messages)
         stock_bar.visible = bool(messages)
         refresh_ticket_list()
@@ -1203,12 +1213,15 @@ def main(page: ft.Page, restore=None):
             set_offline(str(exc) if isinstance(exc, ApiError) else None)
             shown, total_matches = [], 0
 
+        inventario = inventario_on()
+
         def card(p):
             stock = int(p.get("stock") or 0)
-            low = stock <= int(p.get("min_stock") or 0)
+            low = inventario and stock <= int(p.get("min_stock") or 0)
             code = (p.get("barcode") or "").strip()
             modo = p.get("sale_mode") or UNIDAD
-            sub = (f"Cód. {code} · " if code else "") + f"Stock {fmt_qty(stock, modo)}"
+            partes = ([f"Cód. {code}"] if code else []) + ([f"Stock {fmt_qty(stock, modo)}"] if inventario else [])
+            sub = " · ".join(partes)
             price_row = [
                 ft.Text(
                     fmt_precio(p["sale_price"], modo), color=PRIMARY, weight=ft.FontWeight.BOLD,
@@ -2498,6 +2511,7 @@ def main(page: ft.Page, restore=None):
         brand_name.value = new_name
         brand_initial.value = (new_name[:1] or "M").upper()
         nav_mes_btn.visible = tables_mode_on()
+        nav_com_btn.visible = core_session.es_admin() and inventario_on(refrescar=True)
         page.update()
 
     # Licencia (Fase U): aviso visible en "aviso" y permanente en gracia y solo
@@ -2582,7 +2596,7 @@ def main(page: ft.Page, restore=None):
         user_lbl.value = f'{u["nombre"]} · {u["rol"]}' if u else "Sin sesión"
         nav_rep_btn.visible = admin  # Reportes trae ganancia y margen
         nav_cfg_btn.visible = admin
-        nav_com_btn.visible = admin  # Fase AD: compras y costos solo admin
+        nav_com_btn.visible = admin and inventario_on()  # Fase AD: compras solo admin; Fase AN: con inventario
         users_btn.visible = admin and not backend.is_remote  # los usuarios viven en la Caja 1
         productos_view.set_read_only(read_only() or not admin)  # cajero: ver productos y stock
         if not admin and current_view["name"] in ("reportes", "config", "compras"):
@@ -2613,6 +2627,9 @@ def main(page: ft.Page, restore=None):
             name = "pos"  # Fase W: solo admin (ganancia, configuracion, licencia); Fase AD: compras
         if name == "mesas" and not tables_mode_on():
             name = "pos"
+        nav_com_btn.visible = core_session.es_admin() and inventario_on(refrescar=True)
+        if name == "compras" and not nav_com_btn.visible:
+            name = "pos"  # Fase AN: sin inventario no hay pestaña Compras
         current_view["name"] = name
         paint_tabs(name)
         if name == "mesas":
