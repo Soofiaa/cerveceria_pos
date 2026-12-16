@@ -92,6 +92,9 @@ def get_expected_cash(turno_id: int) -> int:
         ventas -= _reembolsos(turno_id, "efectivo")
         # Fase AG: entradas y salidas de caja vigentes (no son ventas, pero mueven el efectivo).
         ventas += caja_service.neto_turno(cur, turno_id)
+        # Fase AS: devoluciones solas de envase en efectivo (el deposito de las ventas ya va en su total).
+        from core.envase_service import neto_devoluciones_solas_turno
+        ventas -= neto_devoluciones_solas_turno(cur, turno_id)
 
         # Anulaciones en efectivo? El diseño dice "anulaciones en efectivo del turno".
         # En este sistema, status cambia a 'anulada' y queda annulled_at.

@@ -6,6 +6,51 @@ from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
 from core.venta_peso import UNIDAD, line_total as _peso_line_total, sql_line_total
 
+_SQL_DEPOSITO_LINEA = """
+    SELECT IFNULL(SUM(
+        (CASE WHEN p.envase_tipo_id IS NULL THEN 0 ELSE i.qty * COALESCE(p.envase_cantidad,0) END
+         - CASE WHEN p.envase_tipo_id IS NULL THEN 0 ELSE COALESCE(i.envases_traidos,0) END)
+        * CASE WHEN p.envase_tipo_id IS NULL THEN 0 ELSE COALESCE(t.deposito,0) END), 0)
+    FROM open_ticket_items i
+    LEFT JOIN products p ON p.id = i.product_id
+    LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
+    WHERE i.ticket_id=?
+"""
+
+
+def deposito_ticket(ticket_id: int) -> int:
+    """Fase AS: deposito de envases del ticket (sin contar las devoluciones hechas)."""
+    with get_conn() as con:
+        r = con.execute(_SQL_DEPOSITO_LINEA, (int(ticket_id),)).fetchone()
+    return int(r[0] or 0)
+
+
+def envase_neto_ticket(cur, ticket_id: int) -> int:
+    """Fase AS: depositos cobrados - devoluciones de envase hechas, del ticket abierto."""
+    dep = cur.execute(_SQL_DEPOSITO_LINEA, (int(ticket_id),)).fetchone()[0]
+    dev = cur.execute("SELECT COALESCE(SUM(d.cantidad*d.deposito_unitario), 0) "
+                      "FROM open_ticket_devoluciones_envase d WHERE d.ticket_id=?",
+                      (int(ticket_id),)).fetchone()[0]
+    return int(dep or 0) - int(dev or 0)
+
+
+def envases_de_ticket(ticket_id: int) -> Dict[str, Any]:
+    """Para la UI del ticket: deposito por linea y devoluciones de envase del ticket."""
+    from core import envase_service as es
+    with get_conn() as con:
+        rows = con.execute("""
+            SELECT i.id, i.qty, COALESCE(i.envases_traidos,0), p.envase_tipo_id, t.nombre, t.deposito,
+                   COALESCE(p.envase_cantidad,0)
+            FROM open_ticket_items i JOIN products p ON p.id=i.product_id
+            JOIN envase_tipos t ON t.id=p.envase_tipo_id
+            WHERE i.ticket_id=? ORDER BY i.id
+        """, (int(ticket_id),)).fetchall()
+    lineas = [{"item_id": r[0], "qty": r[1], "traidos": r[2], "envase_tipo_id": r[3], "nombre": r[4],
+               "deposito_unitario": r[5], "por_unidad": r[6], "corresponden": int(r[1]) * int(r[6]),
+               "monto": es.deposito_de_linea(r[1], r[6], r[2], r[5])} for r in rows]
+    return {"lineas": lineas, "deposito": sum(l["monto"] for l in lineas),
+            "devoluciones": es.devoluciones_de_ticket(ticket_id)}
+
 # -------- Helpers internos --------
 def _line_total(qty: int, unit_price: int, sale_mode: str = UNIDAD) -> int:
     """Unidades * precio, o (Fase AE) gramos * precio_kilo / 1000 con redondeo comercial."""
@@ -14,6 +59,13 @@ def _line_total(qty: int, unit_price: int, sale_mode: str = UNIDAD) -> int:
 def _recalc_ticket_totals(con, ticket_id: int) -> Tuple[int, int]:
     """Recalcula subtotal y total (son iguales porque no hay descuentos) y actualiza pending_total/updated_at."""
     cur = con.cursor()
+    # Fase AS: si bajo la cantidad, los envases traidos no pueden pasar los que corresponden.
+    cur.execute("""
+        UPDATE open_ticket_items SET envases_traidos = MIN(envases_traidos,
+            qty * COALESCE((SELECT envase_cantidad FROM products p WHERE p.id = product_id
+                            AND p.envase_tipo_id IS NOT NULL), 0))
+        WHERE ticket_id=? AND envases_traidos > 0
+    """, (ticket_id,))
     cur.execute(f"""
         SELECT IFNULL(SUM({sql_line_total()}), 0)
         FROM open_ticket_items
@@ -21,6 +73,8 @@ def _recalc_ticket_totals(con, ticket_id: int) -> Tuple[int, int]:
     """, (ticket_id,))
     subtotal = cur.fetchone()[0] or 0
     total = subtotal
+    # Fase AS: el total del ticket se muestra CON depositos de envase netos.
+    total += envase_neto_ticket(cur, ticket_id)
     cur.execute("""
         UPDATE open_tickets
            SET pending_total=?,

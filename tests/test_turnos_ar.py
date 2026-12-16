@@ -289,7 +289,7 @@ def test_paridad_local_y_remota(red):
 
 
 def test_migracion_idempotente_desde_v2_sin_reescribir_historicos(tmp_path):
-    assert db_manager.SCHEMA_VERSION == 3
+    assert db_manager.SCHEMA_VERSION >= 3  # 3: turnos.caja_id (sube en cada fase que cambia el esquema)
     with db_manager.usar_base(str(tmp_path / "v2.db")):
         db_manager.migrar()
         with db_manager.get_conn() as con:
@@ -303,7 +303,7 @@ def test_migracion_idempotente_desde_v2_sin_reescribir_historicos(tmp_path):
         db_manager.migrar()
         db_manager.migrar()
         with db_manager.get_conn() as con:
-            assert con.execute("PRAGMA user_version").fetchone()[0] == 3
+            assert con.execute("PRAGMA user_version").fetchone()[0] == db_manager.SCHEMA_VERSION
             assert con.execute("SELECT caja, caja_id FROM turnos").fetchall() == [("Caja 2", None)]
         # un turno historico "Caja 2" sin id no se adivina como de ninguna caja cliente
         assert turno_service.get_open_turn(1, caja_id=A) is None

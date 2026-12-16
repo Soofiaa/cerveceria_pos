@@ -191,7 +191,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 3  # 2: Fase AQ (cajas_cliente); 3: Fase AR (turnos.caja_id)
+SCHEMA_VERSION = 4  # 2: AQ (cajas_cliente); 3: AR (turnos.caja_id); 4: AS (envases)
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -758,6 +758,67 @@ def migrate_turnos_caja_id_ar():
         con.commit()
 
 
+def migrate_envases_as():
+    """Fase AS: envases retornables (tipos, deposito en tickets/ventas y devoluciones). Idempotente."""
+    with get_conn() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS envase_tipos (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              nombre TEXT NOT NULL UNIQUE COLLATE NOCASE,
+              deposito INTEGER NOT NULL CHECK (deposito > 0),
+              activo INTEGER NOT NULL DEFAULT 1,
+              creado_en TEXT NOT NULL
+            )
+        """)
+        if not _column_exists(con, "products", "envase_tipo_id"):
+            con.execute("ALTER TABLE products ADD COLUMN envase_tipo_id INTEGER REFERENCES envase_tipos(id)")
+        if not _column_exists(con, "products", "envase_cantidad"):
+            con.execute("ALTER TABLE products ADD COLUMN envase_cantidad INTEGER NOT NULL DEFAULT 1")
+        if not _column_exists(con, "open_ticket_items", "envases_traidos"):
+            con.execute("ALTER TABLE open_ticket_items ADD COLUMN envases_traidos INTEGER NOT NULL DEFAULT 0")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS open_ticket_devoluciones_envase (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              ticket_id INTEGER NOT NULL REFERENCES open_tickets(id) ON DELETE CASCADE,
+              envase_tipo_id INTEGER NOT NULL REFERENCES envase_tipos(id),
+              cantidad INTEGER NOT NULL CHECK (cantidad > 0),
+              deposito_unitario INTEGER NOT NULL
+            )
+        """)
+        if not _column_exists(con, "sales", "deposito_envases"):
+            con.execute("ALTER TABLE sales ADD COLUMN deposito_envases INTEGER NOT NULL DEFAULT 0")
+        if not _column_exists(con, "sales", "devolucion_envases"):
+            con.execute("ALTER TABLE sales ADD COLUMN devolucion_envases INTEGER NOT NULL DEFAULT 0")
+        if not _column_exists(con, "sale_items", "envase_tipo_id"):
+            con.execute("ALTER TABLE sale_items ADD COLUMN envase_tipo_id INTEGER REFERENCES envase_tipos(id)")
+        if not _column_exists(con, "sale_items", "envase_cantidad"):
+            con.execute("ALTER TABLE sale_items ADD COLUMN envase_cantidad INTEGER NOT NULL DEFAULT 0")
+        if not _column_exists(con, "sale_items", "envases_cobrados"):
+            con.execute("ALTER TABLE sale_items ADD COLUMN envases_cobrados INTEGER NOT NULL DEFAULT 0")
+        if not _column_exists(con, "sale_items", "envase_deposito"):
+            con.execute("ALTER TABLE sale_items ADD COLUMN envase_deposito INTEGER NOT NULL DEFAULT 0")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS movimientos_envase (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              sale_id INTEGER REFERENCES sales(id),
+              turno_id INTEGER NOT NULL REFERENCES turnos(id),
+              user_id INTEGER NOT NULL REFERENCES users(id),
+              caja TEXT NOT NULL,
+              caja_id TEXT,
+              fecha TEXT NOT NULL,
+              envase_tipo_id INTEGER NOT NULL REFERENCES envase_tipos(id),
+              operacion TEXT NOT NULL CHECK (operacion IN ('cobro', 'devolucion_ticket', 'devolucion_sola', 'anulacion')),
+              cantidad INTEGER NOT NULL,
+              deposito_unitario INTEGER NOT NULL,
+              monto_total INTEGER NOT NULL
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_mov_envase_turno ON movimientos_envase(turno_id)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_mov_envase_sale ON movimientos_envase(sale_id)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_mov_envase_tipo ON movimientos_envase(envase_tipo_id)")
+        con.commit()
+
+
 def migrate_movimientos_caja_ag():
     """Fase AG: entradas y salidas de efectivo del turno. Idempotente."""
     with get_conn() as con:
@@ -1004,6 +1065,7 @@ def migrar():
     migrate_redondeo_aj()
     migrate_cajas_cliente_aq()
     migrate_turnos_caja_id_ar()
+    migrate_envases_as()
 
     ensure_common_product_exists()
     with get_conn() as con:
