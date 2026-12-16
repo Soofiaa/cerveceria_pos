@@ -98,13 +98,36 @@ def _api_manda_usuario_de_la_sesion(monkeypatch):
 
     def open_con_usuario(self, *a, **kw):
         uid = session.user_id()
+        headers = dict(kw.get("headers") or {})
         if uid is not None:
-            headers = dict(kw.get("headers") or {})
             headers.setdefault("X-User-Id", str(uid))
-            kw["headers"] = headers
+        # Fase AQ: toda caja cliente manda su id; para probar "sin id" se manda vacio.
+        headers.setdefault("X-Caja-Id", CAJA_ID_TESTS)
+        kw["headers"] = headers
         return original(self, *a, **kw)
 
     monkeypatch.setattr(FlaskClient, "open", open_con_usuario)
+
+
+CAJA_ID_TESTS = "0" * 32
+
+
+@pytest.fixture(autouse=True)
+def _licencia_con_cupos_por_defecto(monkeypatch):
+    """Fase AQ: sin licencia hay 1 caja (cero clientes) y los tests previos de la API
+    serian rechazados. Por defecto los tests tienen cupos de sobra; los de la Fase AQ
+    piden la fixture `cupos_reales` para usar la cuenta real de la licencia."""
+    from core import cajas_service
+
+    monkeypatch.setattr(cajas_service, "_cajas_reales", cajas_service.cajas_licencia, raising=False)
+    monkeypatch.setattr(cajas_service, "cajas_licencia", lambda resultado=None: 99)
+
+
+@pytest.fixture
+def cupos_reales(_licencia_con_cupos_por_defecto, monkeypatch):
+    from core import cajas_service
+
+    monkeypatch.setattr(cajas_service, "cajas_licencia", cajas_service._cajas_reales)
 
 
 @pytest.fixture

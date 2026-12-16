@@ -13,6 +13,7 @@ asi que aqui se aplican los defaults y se leen del archivo con load_config().
 """
 
 import secrets
+import uuid
 from urllib.parse import urlparse
 
 from core import config as core_config
@@ -87,6 +88,18 @@ def ensure_api_token():
     cfg["api_token"] = token
     core_config.save_config(cfg, interno=True)  # arranque: nunca bloquea en solo lectura
     return token
+
+
+def ensure_caja_id():
+    """Fase AQ: id unico de esta caja cliente, generado una sola vez y guardado en config.json.
+    No es una clave (la clave sigue siendo api_token): solo identifica la caja para los cupos."""
+    cfg = dict(core_config.load_config())  # copia: load_config puede devolver DEFAULT_CONFIG
+    caja_id = str(cfg.get("caja_id") or "").strip()
+    if caja_id:
+        return caja_id
+    cfg["caja_id"] = uuid.uuid4().hex
+    core_config.save_config(cfg, interno=True)  # arranque: nunca bloquea en solo lectura
+    return cfg["caja_id"]
 
 
 def ensure_inventory_key(regenerate=False):

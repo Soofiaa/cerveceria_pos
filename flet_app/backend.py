@@ -28,7 +28,7 @@ from core import turno_service
 from core import user_service as us
 from flet_app import boletas as bol
 from flet_app.api_client import ApiClient, ApiError, SinConexion  # noqa: F401  (re-export)
-from flet_app.multicaja import get_caja_settings
+from flet_app.multicaja import ensure_caja_id, get_caja_settings
 
 
 def carpeta_cache_fotos():
@@ -222,5 +222,6 @@ def make_backend(settings=None, session=None):
     """Backend segun el modo de config.json."""
     settings = settings or get_caja_settings()
     if settings["mode"] == "client":
-        return RemoteBackend(settings["server_url"], session, settings.get("api_token", ""))
+        return RemoteBackend(settings["server_url"], session, settings.get("api_token", ""),
+                             caja_id=ensure_caja_id(), caja_nombre=settings.get("caja_name", ""))
     return LocalBackend()

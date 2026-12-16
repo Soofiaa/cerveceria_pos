@@ -191,7 +191,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: Fase AQ (cajas_cliente)
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -733,6 +733,20 @@ def migrate_compras_ad():
         con.commit()
 
 
+def migrate_cajas_cliente_aq():
+    """Fase AQ: cajas cliente registradas (cupos de la licencia). El orden de id es el de registro."""
+    with get_conn() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS cajas_cliente (
+              id INTEGER PRIMARY KEY,
+              caja_id TEXT NOT NULL UNIQUE,
+              nombre TEXT NOT NULL DEFAULT '',
+              primera_vez TEXT NOT NULL,
+              ultima_vez TEXT NOT NULL
+            )""")
+        con.commit()
+
+
 def migrate_movimientos_caja_ag():
     """Fase AG: entradas y salidas de efectivo del turno. Idempotente."""
     with get_conn() as con:
@@ -977,6 +991,7 @@ def migrar():
     migrate_descuentos_ah()
     migrate_historial_ai()
     migrate_redondeo_aj()
+    migrate_cajas_cliente_aq()
 
     ensure_common_product_exists()
     with get_conn() as con:

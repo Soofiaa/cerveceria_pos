@@ -15,10 +15,12 @@ Flet 1.1.2: Dropdown usa on_select (no on_change).
 import base64
 import os
 import socket
+import sqlite3
 from datetime import datetime
 
 import flet as ft
 
+from core import cajas_service
 from core import config as core_config
 from core import licencia as core_licencia
 from core import respaldo_service
@@ -410,6 +412,18 @@ class ConfigView(ft.Column):
         if not self.is_remote:
             self._listar_respaldos()
 
+        # Cupos de cajas (Fase AQ): solo en la Caja 1; una caja cliente no ve ni libera cupos.
+        self.cajas_info = ft.Text("", size=13, color=colors["text"])
+        self.cajas_list = ft.Column(spacing=4, tight=True)
+        self.cajas_msg = ft.Text("", size=12, visible=False)
+        self.cajas_box = ft.Column(
+            [_caps("Cajas de la licencia", colors), self.cajas_info, self.cajas_list, self.cajas_msg,
+             ft.Divider()],
+            tight=True, visible=not self.is_remote,
+        )
+        if not self.is_remote:
+            self._listar_cajas()
+
         self.msg = ft.Text("", color=colors["secondary"])
         self.btn_guardar = ft.FilledButton("Guardar", on_click=self._ask_save)
 
@@ -460,6 +474,7 @@ class ConfigView(ft.Column):
             ft.Divider(),
             self.lic_box,
             ft.Divider(),
+            self.cajas_box,
             self.resp_box,
             self.btn_guardar,
             self.msg,
@@ -619,6 +634,8 @@ class ConfigView(ft.Column):
             self._licencia_msg(f"Licencia rechazada: {r['motivo']} No se guardó nada.", ok=False)
             return
         self._show_licencia(r)
+        if not self.is_remote:
+            self._listar_cajas()  # Fase AQ: los cupos siguen a la licencia nueva
         self._licencia_msg("Licencia cargada y guardada.", ok=True)
         if self._on_licencia_change:
             # main() decide si la licencia nueva desbloquea (Fase U).
@@ -628,6 +645,72 @@ class ConfigView(ft.Column):
         self.lic_msg.value = texto
         self.lic_msg.color = self.colors["primary"] if ok else self.colors["danger"]
         self.lic_msg.visible = True
+        self._page.update()
+
+    # ---------- Cupos de cajas (Fase AQ) ----------
+    def _listar_cajas(self):
+        try:
+            d = cajas_service.listar()
+        except sqlite3.Error as exc:
+            self.cajas_info.value = f"No se pudieron leer los cupos de cajas: {exc}"
+            self.cajas_list.controls = []
+            return
+        self.cajas_info.value = (f"La licencia permite {d['cajas']} caja(s): la Caja 1 y {d['cupos']} caja(s) "
+                                 f"adicional(es). Cupos en uso: {d['usados']} de {d['cupos']}.")
+        filas = []
+        for c in d["clientes"]:
+            estado = " · SIN CUPO (bloqueada)" if c["bloqueada"] else ""
+            filas.append(ft.Row([
+                ft.Text(f"{c['nombre']} · id {c['corto']} · desde {c['primera_vez']} · "
+                        f"última vez {c['ultima_vez']}{estado}",
+                        size=13, color=self.colors["danger"] if c["bloqueada"] else self.colors["text"],
+                        expand=True),
+                ft.TextButton("Liberar cupo", height=48, style=ft.ButtonStyle(color=self.colors["primary"]),
+                              on_click=lambda e, c=c: self.pedir_liberar(c)),
+            ]))
+        self.cajas_list.controls = filas or [
+            ft.Text("Ninguna caja adicional conectada.", size=13, color=self.colors["secondary"])]
+
+    def pedir_liberar(self, c):
+        dlg = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Liberar cupo", color=self.colors["text"]),
+            content=ft.Text(
+                f"«{c['nombre']}» (id {c['corto']}) deja de poder conectarse. Si vuelve a conectarse, "
+                "entra como caja nueva y solo si hay un cupo libre. No se borran ventas ni datos.",
+                color=self.colors["text"]),
+            bgcolor=self.colors["surface"],
+        )
+
+        def yes(e2):
+            dlg.open = False
+            self._page.update()
+            self.liberar(c["caja_id"])
+
+        def no(e2):
+            dlg.open = False
+            self._page.update()
+
+        dlg.actions = [
+            ft.FilledButton("Liberar", on_click=yes, height=48,
+                            style=ft.ButtonStyle(bgcolor=self.colors["danger"], color=self.colors["primary_text"])),
+            ft.TextButton("Cancelar", on_click=no, height=48, style=ft.ButtonStyle(color=self.colors["primary"])),
+        ]
+        self._open_message(dlg)
+
+    def liberar(self, caja_id):
+        try:
+            cajas_service.liberar(caja_id)
+        except PermissionError as exc:
+            self._cajas_msg(getattr(exc, "mensaje", None) or str(exc), ok=False)
+            return
+        self._listar_cajas()
+        self._cajas_msg("Cupo liberado.", ok=True)
+
+    def _cajas_msg(self, texto, ok):
+        self.cajas_msg.value = texto
+        self.cajas_msg.color = self.colors["primary"] if ok else self.colors["danger"]
+        self.cajas_msg.visible = True
         self._page.update()
 
     # ---------- Respaldos (Fase AO) ----------

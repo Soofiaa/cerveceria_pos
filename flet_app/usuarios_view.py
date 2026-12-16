@@ -71,14 +71,21 @@ def open_first_admin(page, on_done):
     _open(page, dlg)
 
 
+def _motivo_login(exc):
+    """401 de la Caja 1 (clave mala o caja sin cupo, Fase AQ): su mensaje; si no, sin conexion."""
+    if isinstance(exc, ApiError) and exc.status == 401 and str(exc):
+        return f"{exc} No se puede iniciar sesión."
+    return "Sin conexión con la Caja 1: no se puede iniciar sesión."
+
+
 def open_login(page, backend, on_done):
     """Elegir usuario e ingresar PIN. En una caja cliente valida contra la Caja 1."""
     error = ft.Text("", color=ft.Colors.RED_700, size=12)
     try:
         users = backend.list_users()
-    except (SinConexion, ApiError):
+    except (SinConexion, ApiError) as exc:
         users = []
-        error.value = "Sin conexión con la Caja 1: no se puede iniciar sesión."
+        error.value = _motivo_login(exc)
     elegido = ft.Dropdown(label="Usuario", width=300, tooltip="Usuario",
                           options=[ft.DropdownOption(key=u["nombre"], text=f'{u["nombre"]} ({u["rol"]})')
                                    for u in users],
@@ -88,8 +95,8 @@ def open_login(page, backend, on_done):
     def entrar(e=None):
         try:
             user = backend.login(elegido.value, pin.value)
-        except (SinConexion, ApiError):
-            error.value = "Sin conexión con la Caja 1: no se puede iniciar sesión."
+        except (SinConexion, ApiError) as exc:
+            error.value = _motivo_login(exc)
             page.update()
             return
         if not user:
@@ -136,7 +143,7 @@ def open_connection(page, backend, login_dlg, reabrir_login):
             return
         # Se aplica al momento: el login vuelve a intentar con la Caja 1 corregida.
         backend.base_url = nueva_url
-        backend._headers = {"X-Caja-Token": nueva_clave}
+        backend._headers["X-Caja-Token"] = nueva_clave  # conserva el id de la caja (Fase AQ)
         _close(page, sub)
         reabrir_login()
 
