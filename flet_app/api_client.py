@@ -10,6 +10,7 @@ particular, nunca cobrar).
 """
 
 import base64
+from urllib.parse import quote
 
 import requests
 
@@ -32,10 +33,13 @@ class ApiError(Exception):
 
 
 class ApiClient:
-    def __init__(self, base_url, session=None, token=""):
+    def __init__(self, base_url, session=None, token="", caja_id="", caja_nombre=""):
         self.base_url = base_url.rstrip("/")
         self._session = session or requests.Session()
         self._headers = {"X-Caja-Token": token} if token else {}
+        if caja_id:  # Fase AQ: la Caja 1 cuenta los cupos de la licencia por este id
+            self._headers["X-Caja-Id"] = caja_id
+            self._headers["X-Caja-Equipo"] = quote(caja_nombre or "")  # cabecera solo admite latin-1
 
     # ---------- transporte ----------
     def _request(self, method, path, **kwargs):

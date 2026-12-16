@@ -18,11 +18,13 @@ import os
 import time
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
+from urllib.parse import unquote
 
 from flask import Flask, jsonify, request
 from werkzeug.serving import run_simple
 
 from core import caja_service as caja
+from core import cajas_service
 from core import compras_service as compras
 from core import config as core_config
 from core import db_manager
@@ -151,6 +153,13 @@ def create_app():
         if not token or not hmac.compare_digest(sent.encode("utf-8"), token.encode("utf-8")):
             _registrar_intento_fallido(request)
             return _err("Clave de la Caja 1 incorrecta o ausente.", 401)
+        # Fase AQ: con la clave valida, la caja cliente necesita su id y un cupo de la licencia.
+        # 401 como la clave mala: la caja cliente muestra el motivo y deja de vender sin reintentar sola.
+        try:
+            cajas_service.admitir(request.headers.get("X-Caja-Id", ""),
+                                  unquote(request.headers.get("X-Caja-Equipo", "")))  # nombre, solo para mostrar
+        except cajas_service.CajaRechazada as exc:
+            return _err(exc.mensaje, 401)
         return None
 
     @app.errorhandler(404)

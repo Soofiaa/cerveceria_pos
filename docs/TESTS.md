@@ -3,9 +3,9 @@
 > Archivo generado automaticamente. No lo edites a mano.
 > Para regenerarlo tras cambiar la suite, corre: `python scripts/gen_tests_doc.py`
 
-Generado el 2026-12-15.
+Generado el 2026-12-16.
 
-**Total de tests: 1127** en 59 archivos.
+**Total de tests: 1162** en 60 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -160,6 +160,44 @@ Generado el 2026-12-15.
 - test_solo_lectura_no_emite
 - test_migracion_de_fase_s_conserva_datos_y_permite_nota
 - test_venta_existente_por_otro_metodo_no_cambia
+
+## tests/test_cajas_aq.py (35)
+
+- test_id_se_genera_una_vez_y_se_guarda
+- test_corregir_conexion_conserva_el_id
+- test_licencia_de_n_cajas_admite_n_menos_1[1-0]
+- test_licencia_de_n_cajas_admite_n_menos_1[2-1]
+- test_licencia_de_n_cajas_admite_n_menos_1[3-2]
+- test_mensaje_sin_cupo_claro
+- test_sin_licencia_es_1_caja
+- test_licencia_alterada_es_1_caja
+- test_vencida_o_solo_lectura_usa_sus_cajas_y_no_escribe
+- test_ultimo_cupo_con_concurrencia
+- test_caja_conocida_entra_con_otro_nombre_o_ip
+- test_ultima_vez_no_se_escribe_en_cada_llamada
+- test_telefono_health_e_inventario_publico_no_usan_cupo
+- test_clave_mala_no_registra
+- test_id_invalido_se_rechaza_y_no_registra[]
+- test_id_invalido_se_rechaza_y_no_registra[corto]
+- test_id_invalido_se_rechaza_y_no_registra[AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]
+- test_id_invalido_se_rechaza_y_no_registra[gggggggggggggggggggggggggggggggg]
+- test_id_invalido_se_rechaza_y_no_registra[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
+- test_id_invalido_en_el_servicio[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n]
+- test_id_invalido_en_el_servicio[None]
+- test_id_invalido_en_el_servicio[123]
+- test_bajar_licencia_no_borra_y_bloquea_las_ultimas
+- test_liberar_cupo_y_registrar_otra
+- test_liberar_solo_admin_y_solo_caja1
+- test_api_no_permite_liberar
+- test_migracion_idempotente_y_version
+- test_migracion_desde_base_v1
+- test_caja_rechazada_ve_el_motivo_en_el_login_y_no_pierde_config
+- test_motivo_login_sin_red_sigue_igual
+- test_paridad_local_y_remota
+- test_config_caja1_muestra_cupos_y_libera_con_confirmacion
+- test_config_cajero_no_libera
+- test_config_caja_cliente_no_ve_cupos
+- test_config_sin_tabla_no_se_cae
 
 ## tests/test_categorias_f.py (9)
 
@@ -752,7 +790,7 @@ Generado el 2026-12-15.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "UCUK4wD71JTT-W1_ap6iGjw8jO1lzam2j_gKNoyq-PsSFbj9HYoXDsuhIjAe2wAbqxFIpuCJJ8QU2DMA2ZXYBA"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "SfakOsGAOSua--FQeH0B9TEBECgFXHtxOih8xThCM3GdfUP6OpTjf1OOeLOGNdgUqzor1aeTQky0hmeQubQABQ"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
