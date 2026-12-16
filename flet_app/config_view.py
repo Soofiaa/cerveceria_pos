@@ -13,12 +13,15 @@ Flet 1.1.2: Dropdown usa on_select (no on_change).
 """
 
 import base64
+import os
 import socket
+from datetime import datetime
 
 import flet as ft
 
 from core import config as core_config
 from core import licencia as core_licencia
+from core import respaldo_service
 from flet_app import boletas as bol
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
@@ -70,8 +73,9 @@ def _caps(text, colors):
 
 class ConfigView(ft.Column):
     def __init__(self, page, colors, on_theme_change, on_saved, backend=None, licencia=None,
-                 on_licencia_change=None):
+                 on_licencia_change=None, on_restaurado=None):
         super().__init__(expand=True, spacing=12, scroll=ft.ScrollMode.AUTO)
+        self._on_restaurado = on_restaurado
         self._page = page
         self.colors = colors
         self._on_theme_change = on_theme_change
@@ -389,6 +393,23 @@ class ConfigView(ft.Column):
         )
         self._show_licencia(licencia if licencia is not None else core_licencia.leer_licencia_archivo())
 
+        # Respaldos (Fase AO): restaurar solo en la Caja 1; una caja cliente no tiene base propia.
+        self.resp_list = ft.Column(spacing=4, tight=True)
+        self.resp_msg = ft.Text("", size=12, visible=False)
+        self.resp_picker = ft.FilePicker()
+        self.resp_box = ft.Column(
+            [_caps("Respaldos", colors),
+             ft.Text("Mi POS guarda un respaldo automático cada día. Restaurar reemplaza los datos "
+                     "actuales por los del respaldo.", size=12, color=colors["secondary"]),
+             self.resp_list,
+             ft.OutlinedButton("Elegir otro archivo de respaldo", icon=ft.Icons.FOLDER_OPEN, height=48,
+                               on_click=self._pick_respaldo),
+             self.resp_msg, ft.Divider()],
+            tight=True, visible=not self.is_remote,
+        )
+        if not self.is_remote:
+            self._listar_respaldos()
+
         self.msg = ft.Text("", color=colors["secondary"])
         self.btn_guardar = ft.FilledButton("Guardar", on_click=self._ask_save)
 
@@ -439,6 +460,7 @@ class ConfigView(ft.Column):
             ft.Divider(),
             self.lic_box,
             ft.Divider(),
+            self.resp_box,
             self.btn_guardar,
             self.msg,
         ]
@@ -606,6 +628,94 @@ class ConfigView(ft.Column):
         self.lic_msg.value = texto
         self.lic_msg.color = self.colors["primary"] if ok else self.colors["danger"]
         self.lic_msg.visible = True
+        self._page.update()
+
+    # ---------- Respaldos (Fase AO) ----------
+    def _listar_respaldos(self):
+        filas = []
+        for r in respaldo_service.listar():
+            filas.append(ft.Row([
+                ft.Text(f"{r['fecha']} · {r['bytes'] / 1024 / 1024:.1f} MB · {r['origen']}",
+                        size=13, color=self.colors["text"], expand=True),
+                ft.TextButton("Restaurar", height=48, style=ft.ButtonStyle(color=self.colors["primary"]),
+                              on_click=lambda e, r=r: self.pedir_restaurar(r["path"], r["fecha"])),
+            ]))
+        self.resp_list.controls = filas or [
+            ft.Text("Aún no hay respaldos automáticos.", size=13, color=self.colors["secondary"])]
+
+    async def _pick_respaldo(self, e=None):
+        try:
+            files = await self.resp_picker.pick_files(
+                dialog_title="Elegir archivo de respaldo",
+                file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=["db"],
+            )
+        except Exception as exc:
+            self._resp_msg(f"No se pudo abrir el diálogo: {exc}", ok=False)
+            return
+        if not files or not files[0].path:
+            return
+        p = files[0].path
+        try:
+            fecha = datetime.fromtimestamp(os.path.getmtime(p)).strftime("%Y-%m-%d %H:%M")
+        except OSError:
+            fecha = "desconocida"
+        self.pedir_restaurar(p, fecha)
+
+    def pedir_restaurar(self, path, fecha):
+        """Revisa que se pueda (turno, rol, solo lectura) y pide confirmar con palabras simples."""
+        try:
+            respaldo_service.verificar_puede()
+        except (ValueError, PermissionError) as exc:
+            self._resp_msg(getattr(exc, "mensaje", None) or str(exc), ok=False)
+            return
+        dlg = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Restaurar respaldo", color=self.colors["text"]),
+            content=ft.Text(
+                f"Los datos actuales (ventas, caja, fiados, productos) se reemplazan por los del "
+                f"respaldo del {fecha}. Todo lo que se hizo después de esa fecha se pierde de la app.\n\n"
+                "Antes se guarda una copia de los datos actuales, por si necesitas volver.",
+                color=self.colors["text"]),
+            bgcolor=self.colors["surface"],
+        )
+
+        def yes(e2):
+            dlg.open = False
+            self._page.update()
+            self.restaurar(path)
+
+        def no(e2):
+            dlg.open = False
+            self._page.update()
+
+        dlg.actions = [
+            ft.FilledButton("Restaurar", on_click=yes, height=48,
+                            style=ft.ButtonStyle(bgcolor=self.colors["danger"], color=self.colors["primary_text"])),
+            ft.TextButton("Cancelar", on_click=no, height=48, style=ft.ButtonStyle(color=self.colors["primary"])),
+        ]
+        self._open_message(dlg)
+
+    def restaurar(self, path):
+        try:
+            r = respaldo_service.restaurar(path)
+        except (ValueError, PermissionError) as exc:
+            self._resp_msg(f"No se restauró: {getattr(exc, 'mensaje', None) or exc} Los datos no cambiaron.",
+                           ok=False)
+            return
+        except Exception as exc:
+            self._resp_msg(f"No se restauró ({exc}). Los datos no cambiaron.", ok=False)
+            return
+        self._resp_msg(f"{respaldo_service.MENSAJE_REINICIAR} Copia de los datos anteriores: {r['previo']}",
+                       ok=True)
+        self._listar_respaldos()
+        if self._on_restaurado:
+            self._on_restaurado()
+        self._page.update()
+
+    def _resp_msg(self, texto, ok):
+        self.resp_msg.value = texto
+        self.resp_msg.color = self.colors["primary"] if ok else self.colors["danger"]
+        self.resp_msg.visible = True
         self._page.update()
 
     # ---------- Impresora / correo ----------

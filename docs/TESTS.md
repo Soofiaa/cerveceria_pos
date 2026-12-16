@@ -5,7 +5,7 @@
 
 Generado el 2026-12-15.
 
-**Total de tests: 1103** en 57 archivos.
+**Total de tests: 1122** en 58 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -744,7 +744,7 @@ Generado el 2026-12-15.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "Eyz_N3rsaY5Pq77RRK1ChW5RMuNnwG6EBqFgQ8rcYhJ9pMc3qsewYGP6_mQN4XfhIA0g5bvue2r8-9mcAwjgCA"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "zfpfctj9_hxaVJrO61wpq5p6pmlVnxINdBnL0N5wRyjxx4s2fqXheKE9oWFOC2cVJABCmuJfl1Dcc1LvXOZGCA"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
@@ -1106,6 +1106,28 @@ Generado el 2026-12-15.
 - test_item_comun_legado_conserva_su_ganancia_guardada
 - test_migracion_de_congelado_corre_una_sola_vez
 - test_top_productos_no_funde_items_comunes_con_nombres_distintos
+
+## tests/test_restaurar_ao.py (19)
+
+- test_restaura_datos_y_fotos_y_bloquea_hasta_reiniciar
+- test_respaldo_previo_permite_volver
+- test_fotos_existentes_no_se_recopian_y_faltantes_no_fallan
+- test_archivo_ajeno_se_rechaza[hola, no soy una base-El archivo no es un respaldo de Mi POS.]
+- test_archivo_ajeno_se_rechaza[-El archivo no es un respaldo de Mi POS.]
+- test_sqlite_ajena_se_rechaza
+- test_truncado_y_corrupto_se_rechazan
+- test_version_mas_nueva_se_rechaza
+- test_base_vieja_se_migra_en_la_copia
+- test_corte_a_mitad_deja_la_base_anterior
+- test_si_falla_el_respaldo_previo_no_restaura
+- test_respaldo_previo_copia_tal_cual_aunque_este_danada
+- test_turno_abierto_bloquea
+- test_cajero_bloquea
+- test_solo_lectura_bloquea
+- test_caja_cliente_no_restaura
+- test_paridad_local_remota_cliente_no_puede
+- test_config_lista_confirma_y_restaura
+- test_config_turno_abierto_avisa_sin_dialogo
 
 ## tests/test_sales_service.py (5)
 

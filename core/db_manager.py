@@ -1,6 +1,8 @@
 # core/db_manager.py
 import sqlite3
 import os
+import threading
+from contextlib import contextmanager
 from datetime import datetime
 
 # === Carpeta del usuario donde se guardarán los datos ===
@@ -187,9 +189,30 @@ CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id);
 CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(ticket_id);
 """
 
+# Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
+# un respaldo con una version mayor viene de una app mas nueva y no se restaura.
+SCHEMA_VERSION = 1
+TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
+
+_hilo = threading.local()
+
+
+@contextmanager
+def usar_base(path):
+    """Fase AO: get_conn() de ESTE hilo abre `path` en vez de DB_PATH (migrar una copia).
+    Los demas hilos (la API de la Caja 1) siguen en la base activa."""
+    anterior = getattr(_hilo, "path", None)
+    _hilo.path = path
+    try:
+        yield
+    finally:
+        _hilo.path = anterior
+
+
 def get_conn():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    con = sqlite3.connect(DB_PATH)
+    path = getattr(_hilo, "path", None) or DB_PATH
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    con = sqlite3.connect(path)
     con.execute("PRAGMA journal_mode=WAL;")
     con.execute("PRAGMA synchronous=NORMAL;")
     con.execute("PRAGMA foreign_keys=ON;")
@@ -862,7 +885,12 @@ def backup_diario_if_needed():
 def bootstrap():
     # Respaldo automático de la base existente ANTES de crear tablas/migrar
     _backup_db_if_exists(DB_PATH)
+    migrar()
 
+
+def migrar():
+    """Crea tablas y corre las migraciones idempotentes sobre la base de get_conn().
+    Fase AO: separada de bootstrap para migrar la copia de un respaldo antes de usarla."""
     # Crear estructura base
     with get_conn() as con:
         con.executescript(DDL)
@@ -951,4 +979,6 @@ def bootstrap():
     migrate_redondeo_aj()
 
     ensure_common_product_exists()
+    with get_conn() as con:
+        con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
