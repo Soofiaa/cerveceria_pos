@@ -45,4 +45,10 @@ exclude = [
     "flet-spike",
     "Mi Pos Maqueta Interfaz Moderna",
     "dist",
+    # Fase AP: nada de desarrollo en el paquete (fail_list.txt trae rutas de otro PC).
+    "docs",
+    "scripts",
+    "installer",
+    "AGENTS.md",
+    "fail_list.txt",
 ]

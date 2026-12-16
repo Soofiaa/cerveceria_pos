@@ -5,7 +5,7 @@
 
 Generado el 2026-12-15.
 
-**Total de tests: 1122** en 58 archivos.
+**Total de tests: 1127** en 59 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -656,6 +656,14 @@ Generado el 2026-12-15.
 - test_api_permisos_rango_y_solo_lectura
 - test_ui_tabla_ciega_diferencia_roja_y_detalle
 
+## tests/test_instalador_ap.py (5)
+
+- test_instalador_por_usuario_sin_admin_ni_firewall
+- test_instalador_nunca_borra_los_datos_del_usuario
+- test_instalador_se_niega_si_mi_pos_esta_abierto
+- test_version_una_sola_fuente_y_paquete_sin_desarrollo
+- test_autochequeo_no_abre_la_base_fuera_de_la_carpeta_aislada
+
 ## tests/test_inventario_an.py (22)
 
 - test_config_antigua_sin_la_clave_queda_activado
@@ -744,7 +752,7 @@ Generado el 2026-12-15.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "zfpfctj9_hxaVJrO61wpq5p6pmlVnxINdBnL0N5wRyjxx4s2fqXheKE9oWFOC2cVJABCmuJfl1Dcc1LvXOZGCA"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "UCUK4wD71JTT-W1_ap6iGjw8jO1lzam2j_gKNoyq-PsSFbj9HYoXDsuhIjAe2wAbqxFIpuCJJ8QU2DMA2ZXYBA"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 

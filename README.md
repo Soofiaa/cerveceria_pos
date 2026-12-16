@@ -42,6 +42,22 @@ pip install -r requirements.txt
 python flet_entry.py
 ```
 
+## Instalador Windows
+
+Requisitos: el venv `%USERPROFILE%\flet-venv-pos` (Python 3.12 con `flet_app/requirements.txt` y `flet-cli`), Flutter para `flet build`, e [Inno Setup 6](https://jrsoftware.org/isdl.php).
+
+```powershell
+pwsh -File scripts\build_windows.ps1
+```
+
+El script borra `build\`, ejecuta `flet build windows` con `PYTHONUTF8=1` y `--no-rich-output`, revisa el paquete y compila `installer\MiPOS.iss`. La revisión confirma que están las dependencias nativas y que no hay bases, configuraciones, licencias, tokens, respaldos ni archivos de desarrollo. La versión se toma solo de `[project].version` en `pyproject.toml`. La salida queda en `dist\MiPOS-Setup-<versión>.exe` y `.sha256`.
+
+- Se instala para el usuario, sin pedir administrador, en `%LOCALAPPDATA%\Programs\Mi POS`. Crea un acceso en el menú Inicio; el del escritorio es opcional.
+- Instalar, actualizar y desinstalar **nunca** tocan `~/MiPOS`. Si Mi POS está abierto, el instalador y el desinstalador se detienen y piden cerrarlo.
+- **Sin firma digital:** Windows SmartScreen puede mostrar "Windows protegió su PC". Para seguir, haz clic en "Más información" y luego en "Ejecutar de todas formas". Revisa antes que el SHA256 coincida con el del archivo `.sha256`.
+- **Caja 1 en red:** el instalador no abre puertos ni crea reglas de firewall. La primera vez que la Caja 1 abre su API (puerto 8780), Windows pregunta si se permite el acceso. Marca solo **Redes privadas** y confirma que la red del local esté como "Privada" en Configuración > Red e Internet.
+- Prueba aislada (con otro perfil temporal, sin tocar `~/MiPOS`): `pwsh -File scripts\probar_instalador.ps1 -Setup dist\MiPOS-Setup-<versión>.exe [-SetupNuevo <otra versión>]`.
+
 ## Tests
 
 ```bash
