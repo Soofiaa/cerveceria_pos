@@ -285,6 +285,14 @@ class ApiClient:
     def report_envases(self, date_from, date_to):
         return self._request("GET", "/api/reports/envases", params={"from": date_from, "to": date_to})
 
+    def get_envase_tipo(self, tipo_id):
+        return next((t for t in self.listar_envase_tipos() if t["id"] == int(tipo_id)), None)
+
+    def asignar_envase_a_producto(self, product_id, tipo_id, cantidad=1):
+        """Fase AS: asigna (o quita con tipo_id=None) el envase de un producto en la Caja 1."""
+        return self._request("PUT", f"/api/products/{int(product_id)}/envase",
+                             json={"tipo_id": tipo_id, "cantidad": cantidad})
+
     # ---------- fiados (Fase Z: viven en la Caja 1) ----------
     def list_clientes_fiado(self, q="", solo_con_deuda=False):
         return self._request("GET", "/api/fiados/clientes",

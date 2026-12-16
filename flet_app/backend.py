@@ -92,6 +92,12 @@ class LocalBackend:
     def listar_envase_tipos(self, solo_activos=False):
         return es.listar_tipos(solo_activos)
 
+    def get_envase_tipo(self, tipo_id):
+        return es.get_tipo(tipo_id)
+
+    def asignar_envase_a_producto(self, product_id, tipo_id, cantidad=1):
+        return es.asignar_envase_a_producto(product_id, tipo_id, cantidad)
+
     def report_envases(self, date_from, date_to):
         return es.resumen_por_tipo(date_from, date_to)
 

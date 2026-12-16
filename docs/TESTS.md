@@ -5,7 +5,7 @@
 
 Generado el 2026-12-16.
 
-**Total de tests: 1203** en 62 archivos.
+**Total de tests: 1228** en 63 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -475,6 +475,34 @@ Generado el 2026-12-16.
 - test_csv_import_sin_columnas_envase_conserva_asignacion
 - test_export_csv_no_inventa_columnas_envase
 
+## tests/test_envases_as_ui.py (25)
+
+- test_ui_config_crear_editar_y_desactivar_tipo
+- test_ui_config_deposito_invalido_no_guarda
+- test_ui_config_cajero_no_configura
+- test_ui_config_caja_remota_no_configura
+- test_ui_config_solo_lectura_se_ve_y_no_cambia
+- test_ui_reportes_sin_tipos_no_hay_seccion
+- test_ui_reportes_saldo_negativo_se_ve_negativo
+- test_ui_ticket_deposito_separado_y_trajo_todos
+- test_ui_ticket_envase_parcial
+- test_ui_ticket_parcial_fuera_de_rango_no_se_guarda
+- test_ui_bajar_cantidad_tras_marcar_traidos_no_deja_imposibles
+- test_ui_devolver_envases_a_ticket
+- test_ui_devolver_envases_sola_en_efectivo
+- test_ui_devolver_sola_sin_turno_avisa_y_no_registra
+- test_ui_devolver_envase_inactivo_se_ofrece_marcado
+- test_ui_sin_tipos_no_hay_boton_devolver
+- test_ui_neto_negativo_bloquea_fiado_tarjeta_y_dividir
+- test_ui_comprobante_tiene_lineas_separadas_de_envase
+- test_ui_campo_envase_visible_solo_por_unidad_y_con_tipos
+- test_ui_campo_envase_no_aparece_sin_tipos
+- test_ui_campo_envase_no_aparece_en_producto_comun
+- test_ui_guardar_producto_asigna_tipo_y_cantidad
+- test_ui_producto_por_peso_guarda_sin_envase
+- test_ui_producto_remote_asigna_envase_por_api
+- test_ui_cajero_ve_el_envase_pero_no_lo_cambia
+
 ## tests/test_fase_y_nuevos.py (4)
 
 - test_cierre_conteo_ciego_y_diferencia
@@ -822,7 +850,7 @@ Generado el 2026-12-16.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "ZXVTKVh1VhBswQopEjyyuZ23f2nb2nxF68YBxpDxtqw3LvbfURWV1zJMeQytqgpqU8yO4E3PjF7uqh8NH4jfBg"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "8plDrrICya2a5c3AOz7LjZUlN6FV-AUhtX13wjh7KCEyAIfBd7RhE2oy1HYvg50LoasvLkBaI9A9pPSbdNACBQ"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 

@@ -266,6 +266,26 @@ def create_app():
             return _err("Producto no existe.", 404)
         return jsonify(product)
 
+    @app.put("/api/products/<int:product_id>/envase")
+    def product_set_envase(product_id):
+        """Fase AS: asigna (o quita) el tipo de envase y la cantidad por unidad."""
+        _exigir_usuario()
+        body = _json_body()
+        tipo_id = body.get("tipo_id")
+        try:
+            tipo_id = int(tipo_id) if tipo_id is not None else None
+        except (TypeError, ValueError):
+            return _err("tipo_id debe ser un número o null.", 400)
+        try:
+            cantidad = _int(body.get("cantidad", 1), "cantidad", 1)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        try:
+            envases.asignar_envase_a_producto(product_id, tipo_id, cantidad)
+        except ValueError as exc:
+            return _err(str(exc), 409)
+        return jsonify({"ok": True})
+
     # ---------- Tickets ----------
     @app.get("/api/tickets")
     def tickets_list():

@@ -216,6 +216,10 @@ def search_grid_products(query, limit=GRID_LIMIT):
     return matches[:limit], len(matches)
 
 
+NETO_NEGATIVO_MSG = ("La devolución de envases supera la compra: solo se paga en efectivo al cliente. "
+                     "Fiado, tarjeta y dividir quedan bloqueados.")
+
+
 def items_total(items):
     """Total del ticket calculado en memoria (no toca updated_at)."""
     return sum(int(i["line_total"]) for i in items)
@@ -643,6 +647,7 @@ def main(page: ft.Page, restore=None):
     )
     # Fase AS: envases retornables del ticket (depositos por linea y devoluciones del ticket).
     envases_col = ft.Column(spacing=6, tight=True)
+    neto_aviso = ft.Text(NETO_NEGATIVO_MSG, color=ERROR, size=13, visible=False)
     envases_box = ft.Container(content=envases_col, bgcolor=SURFACE2, padding=10, border_radius=10,
                                visible=False)
     # Estado del ticket: envases que corresponden por linea y neto (lo lee el cobro para bloquear medios).
@@ -1247,11 +1252,13 @@ def main(page: ft.Page, restore=None):
         ticket_title.value = f'Ticket actual · {(current or {}).get("name") or ""}'.rstrip(" ·")
         cobrar_btn.disabled = not items or not conn["online"] or read_only()
         dividir_btn.disabled = cobrar_btn.disabled
-        # Fase AS: dividir y fiado bloqueados si el neto final es negativo (solo efectivo).
-        if (subtotal + env_state["neto"]) < 0:
+        # Fase AS: dividir y fiado bloqueados si el neto final es negativo (solo efectivo), con porque visible.
+        neto_negativo = total < 0
+        if neto_negativo:
             dividir_btn.disabled = True
-        # Fase AS: boton "Devolver envases" solo si hay tipos activos; sin tipos nada estorba.
-        devolver_env_btn.visible = bool(envases_tipos(solo_activos=True)) and not read_only()
+        neto_aviso.visible = neto_negativo
+        # Fase AS: boton "Devolver envases" solo si hay tipos configurados; sin tipos nada estorba.
+        devolver_env_btn.visible = bool(envases_tipos(solo_activos=False)) and not read_only()
         product_ids = []
         for item in items:
             if item["product_id"] not in product_ids:
@@ -1500,7 +1507,7 @@ def main(page: ft.Page, restore=None):
 
     # ---------- Vista Productos (Fase 2) ----------
     # Al crear/editar/quitar un producto, la grilla del POS se actualiza.
-    productos_view = ProductosView(page, on_products_changed=refresh_grid)
+    productos_view = ProductosView(page, on_products_changed=refresh_grid, backend=backend)
 
     # ---------- Busqueda ----------
     @guarded
@@ -1895,7 +1902,13 @@ def main(page: ft.Page, restore=None):
             items = backend.list_items(tid)
             mesa = (backend.get_ticket(tid) or {}).get("table_name") if tid is not None else None
             total = items_total(items) if seleccion is None else sub_total
-            if not items or total <= 0:
+            if not items:
+                show_message("El ticket está vacío.")
+                return
+            if seleccion is None:
+                refresh_envases(tid)
+                total += env_state["neto"]  # Fase AS: depositos - devoluciones de envase
+            elif total <= 0:
                 show_message("El ticket está vacío.")
                 return
             # Los avisos de stock son del ticket entero; en una subcuenta llegan con la venta.
@@ -2156,13 +2169,17 @@ def main(page: ft.Page, restore=None):
         if backend.is_remote and not conn["online"]:
             show_message("Sin conexión con la Caja 1. No se puede devolver envases hasta que vuelva.")
             return
-        tipos = envases_tipos(solo_activos=True)
+        tipos = envases_tipos(solo_activos=False)
         if not tipos:
-            show_message("No hay tipos de envase activos para devolver.")
+            show_message("No hay tipos de envase configurados. Crea uno en Configuración.")
             return
+        # Mostrar activos primero, inactivos al final marcados como tales.
+        tipos = sorted(tipos, key=lambda t: (not t.get("activo", 1), t["nombre"]))
         tipo = ft.Dropdown(label="Tipo de envase", width=320, color=TEXT, label_style=ft.TextStyle(color=MUTED),
                            value=str(tipos[0]["id"]),
-                           options=[ft.DropdownOption(key=str(t["id"]), text=f'{t["nombre"]} ({fmt_money(t["deposito"])})')
+                           options=[ft.DropdownOption(key=str(t["id"]),
+                                                       text=(f'{t["nombre"]} ({fmt_money(t["deposito"])})'
+                                                             + ("" if t.get("activo") else " (inactivo)")))
                                     for t in tipos])
         cantidad = ft.TextField(label="Cantidad", width=160, color=TEXT, bgcolor=WHITE, border=_outline(),
                                 label_style=ft.TextStyle(color=MUTED), keyboard_type=ft.KeyboardType.NUMBER, value="1")
@@ -2518,6 +2535,7 @@ def main(page: ft.Page, restore=None):
                 conn_bar,
                 stock_bar,
                 envases_box,
+                neto_aviso,
                 ft.Column(
                     [
                         # Scroll horizontal: las acciones nunca quedan cortadas.

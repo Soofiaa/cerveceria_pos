@@ -52,6 +52,7 @@ class MockBackend:
     def report_summary(self, d1, d2): return {"total": 0, "tickets": 0, "avg_ticket": 0}
     def report_sales(self, d1, d2): return []
     def report_top_products(self, d1, d2): return []
+    def report_envases(self, d1, d2): return []
     def list_turns(self, d1, d2): return []
     def config(self): return {}  # Fase AN: sin "inventario_enabled" = activado
 
