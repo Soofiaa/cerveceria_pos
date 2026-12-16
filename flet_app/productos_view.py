@@ -88,6 +88,14 @@ def leer_stock_campo(txt, sale_mode):
     return 0 if v is None else v
 
 
+def texto_envase(p):
+    """Fase AS: 'Botella 1L × 2' o '' si el producto no lleva envase."""
+    if not p.get("envase_tipo_id"):
+        return ""
+    cant = int(p.get("envase_cantidad") or 1)
+    return f"{p.get('envase_nombre') or ''}" + (f" × {cant}" if cant != 1 else "")
+
+
 def foto_img(data, width, height=None):
     """Fase AL: imagen de una foto ya leida (bytes). Solo se llama con bytes reales; si aun asi
     no se puede dibujar, queda un cuadro vacio en vez del error rojo de Flet."""
@@ -108,10 +116,11 @@ def _state_style(bg, fg, radius=10):
 class ProductosView(ft.Column):
     """Vista Productos: tabla, busqueda, crear/editar, quitar, reactivar."""
 
-    def __init__(self, page, on_products_changed=None):
+    def __init__(self, page, on_products_changed=None, backend=None):
         super().__init__(expand=True, spacing=10)
         self._page = page
         self.on_products_changed = on_products_changed
+        self.backend = backend or LocalBackend()
         self.read_only = False  # Fase U: lo fija main() segun la licencia
 
         self.search = ft.TextField(
@@ -340,7 +349,11 @@ class ProductosView(ft.Column):
         # Fase AN: sin inventario no hay columnas de stock ni "Stock bajo"; el costo sigue.
         inventario = core_config.inventario_enabled()
         sin_stock = (lambda xs: xs) if inventario else (lambda xs: xs[:4] + xs[6:])
-        self.table.columns = sin_stock(list(self._columnas))
+        # Fase AS: columna Envase solo si hay envases activos o algun producto ya lleva uno (al final:
+        # no mueve los indices de las demas).
+        con_envase = bool(self.backend.listar_envase_tipos(solo_activos=True)) or any(p.get("envase_tipo_id") for p in prods)
+        self.table.columns = sin_stock(list(self._columnas)) + (
+            [ft.DataColumn(ft.Text("Envase", color=TEXT, weight=ft.FontWeight.BOLD))] if con_envase else [])
         self.btn_telefono.visible = inventario
         rows = []
         for p in prods:
@@ -396,7 +409,7 @@ class ProductosView(ft.Column):
                         ft.DataCell(ft.Text(estado, color=ERROR if low else TEXT)),
                         ft.DataCell(ft.Row(acciones, spacing=0)),
                         ft.DataCell(self._celda_foto(p)),
-                    ])
+                    ]) + ([ft.DataCell(ft.Text(texto_envase(p), color=TEXT))] if con_envase else [])
                 )
             )
         self.table.rows = rows
@@ -483,13 +496,39 @@ class ProductosView(ft.Column):
         # Fase AN: sin inventario no se muestran (el servicio ignora lo que llegue y deja lo guardado).
         in_stock.visible = in_min_stock.visible = core_config.inventario_enabled()
 
+        # Fase AS: envase retornable. Solo por unidad, solo si hay tipos activos y nunca en el
+        # producto comun. Por defecto 1 envase por unidad.
+        tipos_envase = self.backend.listar_envase_tipos(solo_activos=True)
+        envase_tipo_actual = (data or {}).get("envase_tipo_id")
+        if envase_tipo_actual and not any(t["id"] == envase_tipo_actual for t in tipos_envase):
+            tipos_envase = tipos_envase + [self.backend.get_envase_tipo(envase_tipo_actual)]  # tipo inactivo ya asignado
+        in_envase = ft.Dropdown(
+            label="Envase retornable", width=240, color=TEXT, bgcolor=WHITE,
+            label_style=ft.TextStyle(color=MUTED), value=str(envase_tipo_actual or ""),
+            options=[ft.DropdownOption(key="", text="Sin envase")]
+            + [ft.DropdownOption(key=str(t["id"]), text=f'{t["nombre"]} ({_fmt_money(t["deposito"])})')
+               for t in tipos_envase],
+        )
+        in_envase_cant = field("Envases por unidad", str((data or {}).get("envase_cantidad") or 1),
+                               keyboard_number=True)
+        envase_box = ft.Row([in_envase, in_envase_cant], spacing=10)
+
+        def sync_envase(e=None):
+            envase_box.visible = (bool(tipos_envase) and in_mode.value == UNIDAD
+                                  and not (data and is_common_product(data)))
+            in_envase_cant.visible = bool(in_envase.value)
+
+        in_envase.on_select = lambda e: (sync_envase(), self._page.update())
+
         def on_mode_change(e=None):
             lab = etiquetas_formulario(in_mode.value)
             in_sale.label, in_purchase.label = lab["sale"], lab["purchase"]
             in_stock.label, in_min_stock.label = lab["stock"], lab["min_stock"]
+            sync_envase()
             self._page.update()
 
         in_mode.on_change = on_mode_change
+        sync_envase()
         
         cats = cs.list_categories()
         cat_options = [ft.DropdownOption(key="", text="Sin categoría")]
@@ -547,9 +586,9 @@ class ProductosView(ft.Column):
                 "Editar producto" if is_edit else "Nuevo producto", color=TEXT
             ),
             content=ft.Column(
-                [in_name, in_mode, in_sale, in_purchase, in_barcode, in_stock, in_min_stock, 
+                [in_name, in_mode, in_sale, in_purchase, in_barcode, in_stock, in_min_stock,
                  ft.Row([in_category, btn_new_cat], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                 error_lbl],
+                 error_lbl, envase_box],
                 tight=True,
                 width=380,
                 scroll=ft.ScrollMode.AUTO,
@@ -585,6 +624,14 @@ class ProductosView(ft.Column):
             cat_val = in_category.value
             category_id = int(cat_val) if cat_val else None
 
+            # Fase AS: envase solo por unidad; en peso o sin tipo elegido se quita.
+            envase_tipo = int(in_envase.value) if (in_envase.value and sale_mode == UNIDAD) else None
+            try:
+                envase_cant = int((in_envase_cant.value or "1").strip() or 1) if envase_tipo else 1
+            except ValueError:
+                error_lbl.value = "Los envases por unidad deben ser un número entero mayor que 0."
+                self._page.update()
+                return
             try:
                 if is_edit:
                     ps.update_product(
@@ -598,8 +645,9 @@ class ProductosView(ft.Column):
                         category_id=category_id,
                         sale_mode=sale_mode,
                     )
+                    self.backend.asignar_envase_a_producto(product_id, envase_tipo, envase_cant)
                 else:
-                    ps.create_product(
+                    pid = ps.create_product(
                         name,
                         sale,
                         purchase_price=purchase,
@@ -609,7 +657,9 @@ class ProductosView(ft.Column):
                         category_id=category_id,
                         sale_mode=sale_mode,
                     )
-            except (ValueError, core_licencia.SoloLecturaError) as exc:
+                    if envase_tipo:
+                        self.backend.asignar_envase_a_producto(pid, envase_tipo, envase_cant)
+            except (ValueError, core_licencia.SoloLecturaError, SinConexion, ApiError) as exc:
                 error_lbl.value = str(exc)
                 self._page.update()
                 return

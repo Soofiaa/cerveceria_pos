@@ -75,7 +75,10 @@ def registrar_documento(sale_id: int) -> Optional[Dict[str, Any]]:
         cur = con.cursor()
         # Fase AJ: la boleta va por el monto de las lineas; el redondeo del efectivo es del pago,
         # no tiene campo propio en el detalle y no se inventa uno.
-        r = cur.execute("SELECT total - COALESCE(redondeo, 0) FROM sales WHERE id=?", (sale_id,)).fetchone()
+        # Fase AS: el deposito de envases tampoco va (queda fuera de las lineas de producto).
+        # shortcut: tratamiento tributario del deposito sin confirmar; confirmarlo con OpenFactura/SII antes de produccion.
+        r = cur.execute("SELECT total - COALESCE(redondeo, 0) - COALESCE(deposito_envases, 0) "
+                        "+ COALESCE(devolucion_envases, 0) FROM sales WHERE id=?", (sale_id,)).fetchone()
         if r is None:
             return None
         existe = cur.execute("SELECT id FROM dte_documentos WHERE sale_id=? AND tipo_dte=39",

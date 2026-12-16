@@ -129,6 +129,21 @@ class ReportesView(ft.Column):
                                "Diferencia", "")],
         )
 
+        self.envases_table = ft.DataTable(
+            column_spacing=18, horizontal_margin=8, heading_row_height=36,
+            columns=[ft.DataColumn(ft.Text("Tipo"), numeric=False),
+                     ft.DataColumn(ft.Text("Cobrados"), numeric=True),
+                     ft.DataColumn(ft.Text("Devueltos"), numeric=True),
+                     ft.DataColumn(ft.Text("Fuera"), numeric=True),
+                     ft.DataColumn(ft.Text("Depósitos vigentes"), numeric=True)],
+        )
+        # Fase AS: reporte de envases por tipo (cobrados, devueltos, fuera, monto de depósitos vigentes).
+        self.envases_box = ft.Column([
+            ft.Divider(),
+            ft.Text("Envases retornables", size=20, weight=ft.FontWeight.BOLD),
+            ft.Column([self.envases_table], scroll=ft.ScrollMode.AUTO),
+        ], visible=False)
+
         self.btn_ver = ft.FilledButton("Ver", on_click=lambda e: self.load_data())
         self.btn_hoy = ft.OutlinedButton("Hoy", on_click=lambda e: self.set_rango("hoy"))
         self.btn_7dias = ft.OutlinedButton("Últimos 7 días", on_click=lambda e: self.set_rango("7dias"))
@@ -187,6 +202,7 @@ class ReportesView(ft.Column):
             ft.Text("Turnos", size=20, weight=ft.FontWeight.BOLD),
             ft.Row([self.turnos_table], scroll=ft.ScrollMode.AUTO),
             self.lista_compras_box,
+            self.envases_box,
         ]
         self.apply_colors(colors)
 
@@ -315,6 +331,25 @@ class ReportesView(ft.Column):
                 ft.DataCell(ft.Text(_fmt_money(p["revenue"]))),
             ])
             for p in top
+        ]
+
+        # Fase AS: envases por tipo (no mezclados con ingresos ni ganancia). Sin tipos ni
+        # movimientos la seccion entera no aparece.
+        try:
+            envases = self.backend.report_envases(d1, d2)
+        except (SinConexion, ApiError):
+            envases = []
+            self.msg.value = (self.msg.value + " · Sin conexión: no se pudieron leer los envases.").strip(" ·")
+        self.envases_box.visible = bool(envases)
+        self.envases_table.rows = [
+            ft.DataRow(cells=[
+                ft.DataCell(ft.Text(e["nombre"])),
+                ft.DataCell(ft.Text(str(e["cobrados"]))),
+                ft.DataCell(ft.Text(str(e["devueltos"]))),
+                ft.DataCell(ft.Text(str(e["fuera"]), color=self.colors["danger"] if e["fuera"] < 0 else None)),
+                ft.DataCell(ft.Text(_fmt_money(e["monto_vigente"]),
+                                    color=self.colors["danger"] if e["monto_vigente"] < 0 else None)),
+            ]) for e in envases
         ]
 
         # Lista de compras

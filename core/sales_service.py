@@ -204,9 +204,11 @@ def _abrir_ticket(cur, ticket_id, seleccion):
     return t[0], t[1], lineas
 
 
-def _registrar_venta(cur, lineas, subtotal, descuento, venta):
+def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
     """Inserta la venta y sus lineas y mueve el stock. `venta`: columnas de cabecera de sales.
+    envases (Fase AS): {item_id: (tipo_id, por_unidad, cobrados, deposito_unitario)}.
     Devuelve (sale_id, avisos de stock negativo)."""
+    envases = envases or {}
     venta = dict(venta, subtotal=subtotal, descuento=descuento, status="pagada", created_at=now_local_str())
     cols = ", ".join(venta)
     cur.execute(f"INSERT INTO sales ({cols}) VALUES ({', '.join('?' * len(venta))})", tuple(venta.values()))
@@ -228,7 +230,7 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta):
             warnings.append({"product_name": name, "stock_actual": stock, "qty": int(qty),
                              "stock_resultante": stock - int(qty), "sale_mode": sale_mode})
 
-    for (_iid, product_id, qty, unit_price, gain_per_unit, display_name, sale_mode, _q), line_total, desc_linea in zip(
+    for (iid, product_id, qty, unit_price, gain_per_unit, display_name, sale_mode, _q), line_total, desc_linea in zip(
             lineas, totales_linea, descuentos_linea):
         qty = int(qty)
         unit_price = int(unit_price)
@@ -241,15 +243,69 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta):
             row = cur.execute("SELECT COALESCE(purchase_price, 0) FROM products WHERE id=?", (product_id,)).fetchone()
             gain_per_unit = unit_price - int(row[0] if row else 0)
 
+        env = envases.get(iid, (None, 0, 0, 0))
         cur.execute("""
             INSERT INTO sale_items (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name,
-                                    gain_frozen, sale_mode, descuento_linea)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                                    gain_frozen, sale_mode, descuento_linea, envase_tipo_id, envase_cantidad,
+                                    envases_cobrados, envase_deposito)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
         """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, sale_mode,
-              desc_linea))
+              desc_linea) + tuple(env))
         if product_id != common_product_id and inventario:
             mover_stock(cur, product_id, -qty, "venta", venta["user_id"], ref_tipo="venta", ref_id=sale_id)
     return sale_id, warnings
+
+
+def _envases_cobro(cur, ticket_id, lineas, parcial):
+    """Fase AS: envases de las lineas que se cobran y devoluciones de envase del ticket.
+    Dividir por consumo: el deposito sigue a su linea (proporcional a la cantidad cobrada, y los
+    traidos se reparten primero a lo cobrado); las devoluciones del ticket quedan en el resto.
+    Devuelve (envases_por_item, deposito, devolucion, devoluciones_ticket)."""
+    por_item, deposito = {}, 0
+    for iid, product_id, qty, _p, _g, _n, sale_mode, en_ticket in lineas:
+        r = cur.execute("""
+            SELECT p.envase_tipo_id, COALESCE(p.envase_cantidad, 0), t.deposito, COALESCE(i.envases_traidos, 0)
+            FROM open_ticket_items i JOIN products p ON p.id = i.product_id
+            JOIN envase_tipos t ON t.id = p.envase_tipo_id WHERE i.id=?
+        """, (iid,)).fetchone()
+        if not r or sale_mode != "unidad":
+            continue
+        tipo, por_unidad, dep_unit, traidos = r
+        corresponden = int(qty) * int(por_unidad)
+        usados = min(int(traidos), corresponden)
+        cobrados = corresponden - usados
+        if parcial and usados:  # los traidos usados en la subcuenta no quedan para el resto
+            cur.execute("UPDATE open_ticket_items SET envases_traidos = envases_traidos - ? WHERE id=?", (usados, iid))
+        por_item[iid] = (tipo, int(por_unidad), cobrados, int(dep_unit))
+        deposito += cobrados * int(dep_unit)
+    devs = [] if parcial else cur.execute(
+        "SELECT id, envase_tipo_id, cantidad, deposito_unitario FROM open_ticket_devoluciones_envase "
+        "WHERE ticket_id=? ORDER BY id", (ticket_id,)).fetchall()
+    devolucion = sum(int(c) * int(d) for _i, _t, c, d in devs)
+    return por_item, deposito, devolucion, devs
+
+
+def _queda_resto(cur, ticket_id, lineas):
+    """Fase AM/AS: tras una subcuenta, ¿queda algo en el ticket?"""
+    total = cur.execute("SELECT COUNT(*) FROM open_ticket_items WHERE ticket_id=?", (ticket_id,)).fetchone()[0]
+    return total > sum(1 for ln in lineas if int(ln[2]) >= int(ln[7]))
+
+
+def _redondeo_neto(total: int) -> int:
+    """Redondeo legal tambien para un neto negativo (devolucion en efectivo): simetrico."""
+    return redondeo_efectivo(total) if total >= 0 else -redondeo_efectivo(-total)
+
+
+def _registrar_movimientos_envase(cur, sale_id, venta, por_item, devs):
+    """Fase AS: cobro por linea y devoluciones del ticket, con snapshot del deposito."""
+    caja, caja_id = cur.execute("SELECT caja, caja_id FROM turnos WHERE id=?", (venta["turno_id"],)).fetchone()
+    ahora = now_local_str()
+    filas = [(tipo, "cobro", cobrados, dep) for tipo, _pu, cobrados, dep in por_item.values() if cobrados]
+    filas += [(tipo, "devolucion_ticket", int(c), int(d)) for _i, tipo, c, d in devs]
+    cur.executemany("INSERT INTO movimientos_envase (sale_id, turno_id, user_id, caja, caja_id, fecha, envase_tipo_id, "
+                    "operacion, cantidad, deposito_unitario, monto_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [(sale_id, venta["turno_id"], venta["user_id"], caja, caja_id, ahora, t, op, c, d, c * d)
+                     for t, op, c, d in filas])
 
 
 def _cerrar_lineas(con, cur, ticket_id, lineas, parcial):
@@ -323,12 +379,18 @@ def cobrar_ticket(
         if descuento_tipo is not None:
             descuento = calcular_descuento(subtotal, descuento_tipo, descuento_valor)
             motivo = str(descuento_motivo or "").strip()[:200] or None
-        total = subtotal - descuento
+        # Fase AS: total = productos - descuento + depositos - devoluciones de envase. Una subcuenta
+        # que se lleva todo el ticket se lleva tambien sus devoluciones de envase.
+        parcial = seleccion is not None and _queda_resto(cur, ticket_id, lineas)
+        env_items, deposito, dev_envases, devs = _envases_cobro(cur, ticket_id, lineas, parcial)
+        total = subtotal - descuento + deposito - dev_envases
 
         # Usar método de pago provisto o el del ticket
         final_pay_method = pay_method if pay_method is not None else ticket_pay_method
         if not final_pay_method:
              final_pay_method = "efectivo"
+        if total < 0 and final_pay_method != "efectivo":
+            raise ValueError("Con más envases devueltos que lo comprado, solo se puede devolver en efectivo.")
 
         # Fase Z: el fiado exige un cliente activo; los demas medios no guardan cliente.
         if final_pay_method == "fiado":
@@ -354,14 +416,17 @@ def cobrar_ticket(
         # Las lineas no cambian: el ajuste vive en la cabecera (total = subtotal - descuento + redondeo).
         redondeo = 0
         if final_pay_method == "efectivo" and core_config.redondeo_legal():
-            redondeo = redondeo_efectivo(total)
+            redondeo = _redondeo_neto(total)
         total += redondeo
 
-        sale_id, stock_warnings = _registrar_venta(cur, lineas, subtotal, descuento, dict(
+        venta = dict(
             total=total, pay_method=final_pay_method, table_name=table_name, user_id=user_id, turno_id=turno_id,
             cliente_fiado_id=cliente_fiado_id, monto_efectivo=monto_efectivo, monto_tarjeta=monto_tarjeta,
-            descuento_motivo=motivo, descuento_autorizado_por=autorizado_por, redondeo=redondeo))
-        _cerrar_lineas(con, cur, ticket_id, lineas, seleccion is not None)
+            descuento_motivo=motivo, descuento_autorizado_por=autorizado_por, redondeo=redondeo,
+            deposito_envases=deposito, devolucion_envases=dev_envases)
+        sale_id, stock_warnings = _registrar_venta(cur, lineas, subtotal, descuento, venta, env_items)
+        _registrar_movimientos_envase(cur, sale_id, venta, env_items, devs)
+        _cerrar_lineas(con, cur, ticket_id, lineas, parcial)
         con.commit()
         return sale_id, stock_warnings
 
@@ -438,7 +503,10 @@ def cobrar_por_monto(
         if descuento_tipo is not None:
             descuento = calcular_descuento(subtotal, descuento_tipo, descuento_valor)
             motivo = str(descuento_motivo or "").strip()[:200] or None
-        neto = subtotal - descuento
+        env_items, deposito, dev_envases, devs = _envases_cobro(cur, ticket_id, lineas, False)
+        neto = subtotal - descuento + deposito - dev_envases  # Fase AS
+        if neto <= 0:
+            raise ValueError("Con más envases devueltos que lo comprado, solo se puede devolver en efectivo.")
         validos = validar_pagos(neto, pagos)
         redondeo = redondeo_por_monto(validos, core_config.redondeo_legal())
         if redondeo:
@@ -446,10 +514,12 @@ def cobrar_por_monto(
             validos[-1] = (medio, monto + redondeo)
             if validos[-1][1] <= 0:
                 raise ValueError("Con el redondeo, el último pagador quedaría en $0: ajusta los montos.")
-        sale_id, warnings = _registrar_venta(cur, lineas, subtotal, descuento, dict(
+        venta = dict(
             total=neto + redondeo, pay_method="dividido", table_name=table_name, user_id=user_id,
             turno_id=turno_id, descuento_motivo=motivo, descuento_autorizado_por=autorizado_por,
-            redondeo=redondeo))
+            redondeo=redondeo, deposito_envases=deposito, devolucion_envases=dev_envases)
+        sale_id, warnings = _registrar_venta(cur, lineas, subtotal, descuento, venta, env_items)
+        _registrar_movimientos_envase(cur, sale_id, venta, env_items, devs)
         cur.executemany("INSERT INTO venta_pagos (sale_id, orden, medio, monto) VALUES (?, ?, ?, ?)",
                         [(sale_id, i, m, x) for i, (m, x) in enumerate(validos, 1)])
         _cerrar_lineas(con, cur, ticket_id, lineas, False)
@@ -519,6 +589,15 @@ def annul_sale(sale_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
         for product_id, qty in items:
             if product_id != common_product_id and inventario:
                 mover_stock(cur, product_id, int(qty), "anulacion_venta", uid, ref_tipo="venta", ref_id=sale_id)
+
+        # Fase AS: los envases de la venta se revierten con una fila de anulacion por movimiento (nada se borra).
+        cur.execute("""
+            INSERT INTO movimientos_envase (sale_id, turno_id, user_id, caja, caja_id, fecha, envase_tipo_id,
+                                            operacion, cantidad, deposito_unitario, monto_total)
+            SELECT sale_id, turno_id, ?, caja, caja_id, ?, envase_tipo_id, 'anulacion', cantidad,
+                   deposito_unitario, monto_total
+            FROM movimientos_envase WHERE sale_id=? AND operacion IN ('cobro', 'devolucion_ticket')
+        """, (uid, annulled_at, sale_id))
 
         con.commit()
 

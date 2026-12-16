@@ -205,6 +205,8 @@ def test_reportes_view_renders_data():
             return []
         def shopping_list(self):
             return []
+        def report_envases(self, d1, d2):
+            return []
 
     page = FakePage()
     view = ReportesView(page, get_theme("lila"), backend=FakeBackend())
