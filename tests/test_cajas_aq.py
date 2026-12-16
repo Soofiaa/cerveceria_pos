@@ -247,13 +247,13 @@ def test_api_no_permite_liberar(caja1):
 
 # ---------- migracion ----------
 def test_migracion_idempotente_y_version(caja1):
-    assert db_manager.SCHEMA_VERSION == 2
+    assert db_manager.SCHEMA_VERSION >= 2  # 3 desde la Fase AR
     _licencia(2)
     _get(caja1, A)
     db_manager.migrar()
     db_manager.migrar()
     with db_manager.get_conn() as con:
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert con.execute("PRAGMA user_version").fetchone()[0] == db_manager.SCHEMA_VERSION
     assert len(_filas()) == 1
 
 
@@ -267,7 +267,7 @@ def test_migracion_desde_base_v1(tmp_path):
             con.commit()
         db_manager.migrar()
         with db_manager.get_conn() as con:
-            assert con.execute("PRAGMA user_version").fetchone()[0] == 2
+            assert con.execute("PRAGMA user_version").fetchone()[0] == db_manager.SCHEMA_VERSION
             con.execute("SELECT caja_id, nombre, primera_vez, ultima_vez FROM cajas_cliente").fetchall()
 
 

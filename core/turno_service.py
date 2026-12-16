@@ -35,39 +35,42 @@ def _reembolsos(turno_id: int, medio: str) -> int:
     return int(row[0] or 0)
 
 
-def get_open_turn(user_id: int, caja: int) -> Optional[Dict[str, Any]]:
+def get_open_turn(user_id: int, caja: str = "Caja 1", caja_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Turno abierto del usuario en una caja. Fase AR: una caja cliente se identifica por su
+    caja_id (Fase AQ), nunca por el nombre; la Caja 1 local tiene caja_id NULL."""
     with get_conn() as con:
-        cur = con.cursor()
-        cur.execute("""
-            SELECT id, user_id, caja, fondo_inicial, abierto_en
-            FROM turnos
-            WHERE user_id = ? AND caja = ? AND cerrado_en IS NULL
-        """, (user_id, caja))
-        row = cur.fetchone()
-        if not row:
+        tid = caja_service._turno_abierto(con.cursor(), user_id, caja, caja_id)
+        if tid is None:
             return None
-        return {
-            "id": row[0],
-            "user_id": row[1],
-            "caja": row[2],
-            "fondo_inicial": row[3],
-            "abierto_en": row[4]
-        }
+        row = con.execute("SELECT id, user_id, caja, fondo_inicial, abierto_en, caja_id FROM turnos WHERE id = ?",
+                          (tid,)).fetchone()
+    return {"id": row[0], "user_id": row[1], "caja": row[2], "fondo_inicial": row[3], "abierto_en": row[4],
+            "caja_id": row[5]}
 
-def open_turn(user_id: int, caja: int, fondo_inicial: int) -> int:
+
+def open_turn(user_id: int, caja: str, fondo_inicial: int, caja_id: Optional[str] = None) -> int:
     exigir_escritura()
-    if get_open_turn(user_id, caja):
-        raise ValueError("El usuario ya tiene un turno abierto en esta caja.")
-    
     with get_conn() as con:
         cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")  # dos aperturas a la vez no dejan dos turnos abiertos
+        if caja_service._turno_abierto(cur, user_id, caja, caja_id) is not None:
+            raise ValueError("El usuario ya tiene un turno abierto en esta caja.")
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         cur.execute("""
-            INSERT INTO turnos (user_id, caja, fondo_inicial, abierto_en)
-            VALUES (?, ?, ?, ?)
-        """, (user_id, caja, fondo_inicial, now))
+            INSERT INTO turnos (user_id, caja, fondo_inicial, abierto_en, caja_id)
+            VALUES (?, ?, ?, ?, ?)
+        """, (user_id, caja, fondo_inicial, now, caja_id))
         con.commit()
         return cur.lastrowid
+
+def cerrar_turno_propio(user_id: int, efectivo_contado: int, caja: str = "Caja 1",
+                        caja_id: Optional[str] = None) -> Dict[str, Any]:
+    """Fase AR: cierra el turno abierto de quien cierra, en su caja (conteo ciego)."""
+    turno = get_open_turn(user_id, caja, caja_id)
+    if not turno:
+        raise ValueError("No hay ningún turno abierto en esta caja.")
+    return close_turn(turno["id"], efectivo_contado, user_id)
+
 
 def get_expected_cash(turno_id: int) -> int:
     with get_conn() as con:

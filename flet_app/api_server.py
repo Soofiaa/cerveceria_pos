@@ -113,6 +113,12 @@ def _user_id():
         return None
 
 
+def _caja_id():
+    """Fase AR: la caja cliente que llama, por su id ya admitido en _auth (Fase AQ).
+    Los turnos y la plata se deciden por este id; X-Caja-Nombre ya no se lee."""
+    return request.headers["X-Caja-Id"]
+
+
 def _int(value, name, minimum=None):
     """Entero valido o ValueError con el nombre del campo (no acepta bool ni texto)."""
     if isinstance(value, bool) or not isinstance(value, int):
@@ -467,10 +473,9 @@ def create_app():
         except ValueError as exc:
             return _err(str(exc), 400)
         
-        # Buscar turno abierto del usuario en la caja que llama
-        caja_nombre = request.headers.get("X-Caja-Nombre", "Caja 1")
+        # Fase AR: turno abierto del usuario en la caja que llama (su id admitido, no un nombre)
         try:
-            turno = turno_service.get_open_turn(user_id, caja_nombre)
+            turno = turno_service.get_open_turn(user_id, caja_id=_caja_id())
             if not turno:
                 return _err("No se puede cobrar sin un turno abierto.", 403)
             turno_id = turno["id"]
@@ -512,7 +517,7 @@ def create_app():
                 expected_total = _int(expected_total, "expected_total", 0)
         except ValueError as exc:
             return _err(str(exc), 400)
-        turno = turno_service.get_open_turn(user_id, request.headers.get("X-Caja-Nombre", "Caja 1"))
+        turno = turno_service.get_open_turn(user_id, caja_id=_caja_id())
         if not turno:
             return _err("No se puede cobrar sin un turno abierto.", 403)
         try:
@@ -558,8 +563,7 @@ def create_app():
             return _err("lineas debe ser una lista y motivo texto.", 400)
         try:
             dev = ss.devolver_venta(sale_id, body["lineas"], body.get("medio"), motivo,
-                                    user_id=uid if uid is not None else 0,
-                                    caja=request.headers.get("X-Caja-Nombre", "Caja 1"))
+                                    user_id=uid if uid is not None else 0, caja_id=_caja_id())
         except ValueError as exc:
             msg = str(exc)
             return _err(msg, 404 if "no existe" in msg else 409)
@@ -678,13 +682,44 @@ def create_app():
             return _err("La foto no existe.", 404)
         return jsonify({"data": base64.b64encode(data).decode("ascii")})
 
-    # ---------- Movimientos de caja (Fase AG): turno de quien llama, en su caja ----------
-    def _caja():
-        return request.headers.get("X-Caja-Nombre", "Caja 1")
+    # ---------- Turno propio de la caja que llama (Fase AR) ----------
+    @app.get("/api/turno")
+    def turno_actual():
+        """Conteo ciego: del turno abierto solo id, caja, fondo y apertura; nada de esperado."""
+        _exigir_usuario()
+        t = turno_service.get_open_turn(_uid(), caja_id=_caja_id())
+        return jsonify({"turno": {k: t[k] for k in ("id", "caja", "fondo_inicial", "abierto_en")} if t else None})
 
+    @app.post("/api/turno/abrir")
+    def turno_abrir():
+        _exigir_usuario()
+        try:
+            fondo = _int(_json_body().get("fondo"), "fondo", 0)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        cid = _caja_id()
+        try:
+            tid = turno_service.open_turn(_uid(), cajas_service.nombre_de(cid), fondo, caja_id=cid)
+        except ValueError as exc:
+            return _err(str(exc), 409)
+        return jsonify({"id": tid}), 201
+
+    @app.post("/api/turno/cerrar")
+    def turno_cerrar():
+        _exigir_usuario()
+        try:
+            contado = _int(_json_body().get("contado"), "contado", 0)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        try:
+            return jsonify(turno_service.cerrar_turno_propio(_uid(), contado, caja_id=_caja_id()))
+        except ValueError as exc:
+            return _err(str(exc), 409)
+
+    # ---------- Movimientos de caja (Fase AG): turno de quien llama, en su caja ----------
     @app.get("/api/caja/movimientos")
     def caja_movimientos():
-        return jsonify(caja.list_movimientos(user_id=_uid(), caja=_caja()))
+        return jsonify(caja.list_movimientos(user_id=_uid(), caja_id=_caja_id()))
 
     @app.post("/api/caja/movimientos")
     def caja_registrar():
@@ -696,7 +731,7 @@ def create_app():
         except ValueError as exc:
             return _err(str(exc), 400)
         try:
-            mov = caja.registrar_movimiento(body["tipo"], monto, body["motivo"], user_id=_uid(), caja=_caja())
+            mov = caja.registrar_movimiento(body["tipo"], monto, body["motivo"], user_id=_uid(), caja_id=_caja_id())
         except ValueError as exc:
             return _err(str(exc), 409)
         return jsonify(mov), 201
@@ -765,8 +800,7 @@ def create_app():
         except ValueError as exc:
             return _err(str(exc), 400)
         try:
-            abono_id = fs.registrar_abono(cliente_id, monto, body.get("medio"), user_id=uid,
-                                          caja=request.headers.get("X-Caja-Nombre", "Caja 1"))
+            abono_id = fs.registrar_abono(cliente_id, monto, body.get("medio"), user_id=uid, caja_id=_caja_id())
         except ValueError as exc:
             msg = str(exc)
             return _err(msg, 404 if "no existe" in msg else 409)

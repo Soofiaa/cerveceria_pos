@@ -100,6 +100,13 @@ def admitir(caja_id, nombre=""):
             con.commit()
 
 
+def nombre_de(caja_id):
+    """Fase AR: nombre registrado de la caja cliente (solo para mostrar en el turno)."""
+    with db_manager.get_conn() as con:
+        fila = con.execute("SELECT nombre FROM cajas_cliente WHERE caja_id = ?", (caja_id,)).fetchone()
+    return (fila[0] if fila else "") or f"Caja cliente {caja_id[:8]}"
+
+
 def listar():
     """Para Configuracion de la Caja 1: {"cajas", "cupos", "usados", "clientes": [...]}.
     Cada cliente: caja_id, corto, nombre, primera_vez, ultima_vez, bloqueada (sobra con esta licencia)."""

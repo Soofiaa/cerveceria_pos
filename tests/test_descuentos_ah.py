@@ -333,12 +333,14 @@ def test_api_cajero_pin_y_errores(api):
     cliente, app = api
     jefa = us.create_user("Jefa", "admin", "2468")
     uid = _cajero()
+    from conftest import CAJA_ID_TESTS  # Fase AR: cobra en el turno de su caja cliente
+    turno_service.open_turn(uid, "Caja 2", 0, caja_id=CAJA_ID_TESTS)
     c = app.test_client()
 
     def charge(body):
         tid = _ticket([(1000, 0, 2, "unidad")])
         return c.post(f"/api/tickets/{tid}/charge", json={"pay_method": "efectivo", **body},
-                      headers={"X-Caja-Token": TOKEN, "X-User-Id": str(uid), "X-Caja-Nombre": "Caja 1"})
+                      headers={"X-Caja-Token": TOKEN, "X-User-Id": str(uid)})
 
     for body, status in (({"descuento_tipo": "monto", "descuento_valor": 100}, 403),
                          ({"descuento_tipo": "monto", "descuento_valor": 100, "pin_admin": "9999"}, 403),

@@ -5,7 +5,7 @@
 
 Generado el 2026-12-16.
 
-**Total de tests: 1162** en 60 archivos.
+**Total de tests: 1174** en 61 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -790,7 +790,7 @@ Generado el 2026-12-16.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "SfakOsGAOSua--FQeH0B9TEBECgFXHtxOih8xThCM3GdfUP6OpTjf1OOeLOGNdgUqzor1aeTQky0hmeQubQABQ"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "ufVQ06U1gF82hk-PkxnSd3yedV4UZ1QDYcxI6Jimhxh0kOUh31b63eACdzxESSTYRdO_eqbNBXdxUf5-nA06AA"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
@@ -1226,6 +1226,21 @@ Generado el 2026-12-16.
 - test_turno_pide_fondo_inicial_al_entrar
 - test_cierre_turno_dialog_muestra_conteo_ciego
 - test_pos_muestra_boton_cerrar_turno_que_abre_conteo_ciego
+
+## tests/test_turnos_ar.py (12)
+
+- test_caja1_y_dos_clientes_con_turnos_simultaneos_y_cierres_exactos
+- test_mismo_usuario_en_dos_cajas_no_mezcla_turnos
+- test_operaciones_quedan_en_el_turno_de_su_caja
+- test_cliente_sin_turno_no_usa_el_de_otra_caja
+- test_x_caja_nombre_no_decide_el_turno
+- test_caja_sin_cupo_o_id_invalido_no_abre_turno
+- test_sin_conexion_no_abre_turno_ni_toca_la_base_local
+- test_solo_lectura_bloquea_abrir_cobrar_y_cerrar
+- test_cierre_remoto_ciego_por_api
+- test_renombrar_caja_con_turno_abierto_no_lo_pierde
+- test_paridad_local_y_remota
+- test_migracion_idempotente_desde_v2_sin_reescribir_historicos
 
 ## tests/test_usuarios_w.py (33)
 

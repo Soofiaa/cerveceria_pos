@@ -20,6 +20,7 @@ from flet_app.reportes_view import ReportesView
 from flet_app.theme import get_theme
 from tests.test_flet_reportes_config import FakePage
 from tests.test_usuarios_w import _FlaskSession
+from conftest import CAJA_ID_TESTS
 
 TOKEN = "tok-ag"
 HOY = datetime.date.today().isoformat()
@@ -196,23 +197,27 @@ def test_api_paridad_con_local(api):
     cliente, _ = api
     m = cliente.registrar_movimiento_caja("entrada", 3000, "sencillo")
     cliente.registrar_movimiento_caja("salida", 1000, "bolsas")
-    assert m["turno_id"] == _turno()
-    assert cliente.list_movimientos_caja() == LocalBackend().list_movimientos_caja()
+    # Fase AR: el turno es el de la caja cliente que llama, no el de la Caja 1
+    assert m["turno_id"] == turno_service.get_open_turn(1, caja_id=CAJA_ID_TESTS)["id"] != _turno()
+    assert cliente.list_movimientos_caja() == cj.list_movimientos(caja_id=CAJA_ID_TESTS)
     a = cliente.anular_movimiento_caja(m["id"])
     assert a["estado"] == "anulado"
-    assert cliente.list_movimientos_caja() == LocalBackend().list_movimientos_caja()
+    assert cliente.list_movimientos_caja() == cj.list_movimientos(caja_id=CAJA_ID_TESTS)
+    assert LocalBackend().list_movimientos_caja() == []
 
 
 def test_api_usa_el_turno_de_la_caja_que_llama(api):
     _, app = api
-    uid = _cajero("Remoto", "Caja 2")
+    uid = us.create_user("Remoto", "cajero", "1357")
+    turno = turno_service.open_turn(uid, "Caja 2", 0, caja_id="2" * 32)
     c = app.test_client()
-    h = {"X-Caja-Token": TOKEN, "X-User-Id": str(uid), "X-Caja-Nombre": "Caja 2"}
+    h = {"X-Caja-Token": TOKEN, "X-User-Id": str(uid), "X-Caja-Id": "2" * 32}
     r = c.post("/api/caja/movimientos", json={"tipo": "salida", "monto": 500, "motivo": "x", "turno_id": 1},
                headers=h)
-    assert r.status_code == 201 and r.get_json()["turno_id"] == _turno(uid, "Caja 2")  # turno_id del body se ignora
+    assert r.status_code == 201 and r.get_json()["turno_id"] == turno  # turno_id del body se ignora
+    # Fase AR: X-Caja-Nombre ya no decide el turno; otra caja (otro id) sin turno es rechazada
     r = c.post("/api/caja/movimientos", json={"tipo": "salida", "monto": 500, "motivo": "x"},
-               headers=dict(h, **{"X-Caja-Nombre": "Caja 3"}))
+               headers=dict(h, **{"X-Caja-Id": "3" * 32, "X-Caja-Nombre": "Caja 2"}))
     assert r.status_code == 409
 
 
@@ -240,7 +245,7 @@ def test_api_errores_y_permisos(api):
     with pytest.raises(ApiError) as exc:
         cliente.registrar_movimiento_caja("entrada", 100, "x")
     assert exc.value.status == 403
-    assert [x["estado"] for x in cj.list_movimientos()] == ["vigente"]
+    assert [x["estado"] for x in cj.list_movimientos(caja_id=CAJA_ID_TESTS)] == ["vigente"]
 
 
 # ---------- interfaz ----------
