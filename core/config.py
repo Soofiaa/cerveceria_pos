@@ -39,6 +39,8 @@ DEFAULT_CONFIG = {
     "dte_acteco": "",
     "dte_comuna": "",
     "dte_cdg_sii_sucur": "",
+    # Fase AU: ultima plantilla de etiquetas usada en esta maquina (preferencia local).
+    "etiquetas_plantilla": "a4_3x7",
 }
 
 MOSTRADOR = "Mostrador"
@@ -165,6 +167,23 @@ def guardar_mesas_layout(layout):
     cfg["mesas_layout"] = {n: {k: layout[n][k] for k in ("x", "y", "forma", "tam")}
                            for n in mesas if n in layout}
     save_config(cfg)
+
+
+def plantilla_etiquetas(cfg=None):
+    """Fase AU: ultima plantilla de etiquetas de esta maquina (A4 por defecto)."""
+    from core.etiquetas_service import plantilla_valida
+    cfg = load_config() if cfg is None else cfg
+    return plantilla_valida(cfg.get("etiquetas_plantilla"))
+
+
+def guardar_plantilla_etiquetas(clave):
+    """Recuerda la plantilla elegida. Es preferencia local de esta caja:
+    se guarda como interno para que generar en solo lectura no falle por
+    esto (lo que la solo lectura bloquea es asignar códigos, no imprimir)."""
+    from core.etiquetas_service import plantilla_valida
+    cfg = load_config()
+    cfg["etiquetas_plantilla"] = plantilla_valida(clave)
+    save_config(cfg, interno=True)
 
 
 def load_config(config_path=None):

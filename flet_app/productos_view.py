@@ -18,6 +18,9 @@ Reglas:
 """
 
 import base64
+import os
+from datetime import datetime
+
 import flet as ft
 
 import base64
@@ -27,12 +30,15 @@ from core import product_service as ps
 from core import category_service as cs
 from core import config as core_config
 from core import licencia as core_licencia
+from core import etiquetas_service as etq
+from core import session as core_session
 from core.utils_format import fmt_money as _fmt_money, parse_money
 from core.venta_peso import PESO, UNIDAD, fmt_kg_input, fmt_precio, fmt_qty, parse_kilos
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
 from flet_app.backend import LocalBackend
 from flet_app.config_view import _ip_local, _qr_svg, INVENTARIO_PUERTO
+from flet_app.etiquetas_pdf import abrir_pdf as _abrir_pdf_etiquetas, generar_pdf_etiquetas
 
 TEXT = "#1c2833"
 PRIMARY = "#6c3483"
@@ -201,6 +207,13 @@ class ProductosView(ft.Column):
             on_click=self._open_telefono_dialog,
             style=ft.ButtonStyle(color=PRIMARY),
         )
+        # Fase AU: al final de la fila, para no mover los controles de antes.
+        self.btn_etiquetas = ft.TextButton(
+            "Etiquetas",
+            on_click=self._open_etiquetas_dialog,
+            style=ft.ButtonStyle(color=PRIMARY),
+            height=48,
+        )
 
         self.controls = [
             ft.Row(
@@ -229,6 +242,7 @@ class ProductosView(ft.Column):
                         on_click=self._export_csv,
                         style=ft.ButtonStyle(color=PRIMARY),
                     ),
+                    self.btn_etiquetas,
                 ]
             ),
             self.count_lbl,
@@ -255,6 +269,7 @@ class ProductosView(ft.Column):
         self.read_only = bool(value)
         self.btn_add.disabled = self.read_only
         self.btn_categories.disabled = self.read_only
+        self._sync_btn_etiquetas()
 
     def _blocked(self):
         if self.read_only:
@@ -336,6 +351,7 @@ class ProductosView(ft.Column):
         self._page.update()
 
     def load_data(self, e=None):
+        self._sync_btn_etiquetas()
         self._refresh_category_filters()
         q = (self.search.value or "").strip()
         prods = ps.list_products(q, incluir_inactivos=self.chk_inactivos.value)
@@ -974,6 +990,209 @@ class ProductosView(ft.Column):
             ft.TextButton("Cerrar", height=48, on_click=lambda e: self._close_dialog(dlg),
                           style=ft.ButtonStyle(color=PRIMARY)),
         ]
+        self._display_dialog(dlg)
+
+    # ---------- Etiquetas (Fase AU) ----------
+    def _sync_btn_etiquetas(self):
+        """Solo admin genera etiquetas. En solo lectura sí se puede generar
+        (lo bloqueado es asignar códigos), así que read_only no lo apaga."""
+        self.btn_etiquetas.disabled = not core_session.es_admin()
+
+    def _open_etiquetas_dialog(self, e=None):
+        if not core_session.es_admin():
+            self._show_message("Solo un administrador puede generar etiquetas.")
+            return
+        try:
+            productos = [p for p in self.backend.list_products("")
+                          if not is_common_product(p)]
+        except (ApiError, SinConexion) as exc:
+            self._show_message(str(exc))
+            return
+        categorias = {}
+        for p in productos:
+            if p.get("category_id") is not None:
+                categorias[str(p["category_id"])] = p.get("category_name") or "Categoría"
+        elegidos = {}  # id -> copias (texto del campo, se valida al generar)
+
+        in_buscar = ft.TextField(label="Buscar", color=TEXT, bgcolor=WHITE, height=48,
+                                 label_style=ft.TextStyle(color=MUTED), expand=True)
+        in_categoria = ft.Dropdown(
+            label="Categoría", width=180, height=48, color=TEXT, bgcolor=WHITE,
+            label_style=ft.TextStyle(color=MUTED), value="all",
+            options=[ft.DropdownOption(key="all", text="Todas"),
+                     ft.DropdownOption(key="", text="Sin categoría")]
+            + [ft.DropdownOption(key=k, text=v) for k, v in sorted(categorias.items(), key=lambda kv: kv[1])],
+        )
+        in_plantilla = ft.Dropdown(
+            label="Plantilla", width=280, height=48, color=TEXT, bgcolor=WHITE,
+            label_style=ft.TextStyle(color=MUTED),
+            value=core_config.plantilla_etiquetas(),
+            options=[ft.DropdownOption(key=k, text=v["nombre"])
+                     for k, v in etq.PLANTILLAS.items()],
+        )
+        contador = ft.Text("", color=TEXT)
+        aviso = ft.Text("", color=WARN_TEXT)
+        in_asignar = ft.Switch(value=False, disabled=self.read_only)
+        error_lbl = ft.Text("", color=ERROR)
+        lista = ft.Column(tight=True, spacing=2, scroll=ft.ScrollMode.AUTO, height=300)
+
+        def visibles():
+            q = (in_buscar.value or "").strip().lower()
+            cat = in_categoria.value
+            out = []
+            for p in productos:
+                if q and q not in p["name"].lower() and q not in (p.get("barcode") or "").lower():
+                    continue
+                if cat == "" and p.get("category_id") is not None:
+                    continue
+                if cat not in (None, "all", "") and str(p.get("category_id")) != cat:
+                    continue
+                out.append(p)
+            return out
+
+        def refrescar_resumen():
+            total = 0
+            for copias in elegidos.values():
+                try:
+                    total += int(str(copias).strip())
+                except ValueError:
+                    pass
+            contador.value = f"{len(elegidos)} producto(s) elegido(s) · {total} etiqueta(s) en total."
+            sin_codigo = [p for p in productos
+                          if p["id"] in elegidos and not (p.get("barcode") or "").strip()]
+            aviso.value = (f"{len(sin_codigo)} producto(s) elegido(s) sin código de barras: "
+                           "su etiqueta saldrá solo con nombre y precio."
+                           if sin_codigo else "")
+            self._page.update()
+
+        def pintar():
+            filas = []
+            for p in visibles():
+                pid = p["id"]
+                chk = ft.Checkbox(value=pid in elegidos, height=48)
+                in_copias = ft.TextField(
+                    label="Copias", value=str(elegidos.get(pid, 1)), width=90, height=48,
+                    keyboard_type=ft.KeyboardType.NUMBER, color=TEXT, bgcolor=WHITE,
+                    label_style=ft.TextStyle(color=MUTED), disabled=pid not in elegidos,
+                )
+
+                def al_marcar(ev, pid=pid, chk=chk, in_copias=in_copias):
+                    if chk.value:
+                        elegidos[pid] = in_copias.value
+                    else:
+                        elegidos.pop(pid, None)
+                    in_copias.disabled = pid not in elegidos
+                    refrescar_resumen()
+
+                def al_copias(ev, pid=pid, in_copias=in_copias):
+                    if pid in elegidos:
+                        elegidos[pid] = in_copias.value
+                    refrescar_resumen()
+
+                chk.on_change = al_marcar
+                in_copias.on_change = al_copias
+                precio = fmt_precio(p["sale_price"], p.get("sale_mode") or UNIDAD)
+                filas.append(ft.Row(
+                    [chk,
+                     ft.Text(f"{p['name']} · {precio}" + ("" if (p.get("barcode") or "").strip()
+                                                          else " · sin código"),
+                             color=TEXT, expand=True),
+                     in_copias],
+                    spacing=6,
+                ))
+            lista.controls = filas or [ft.Text("No hay productos para etiquetar.", color=MUTED)]
+            refrescar_resumen()
+
+        in_buscar.on_change = lambda ev: pintar()
+        in_categoria.on_select = lambda ev: pintar()
+
+        def marcar_todos(ev=None):
+            for p in visibles():
+                elegidos.setdefault(p["id"], "1")
+            pintar()
+
+        def desmarcar_todos(ev=None):
+            for p in visibles():
+                elegidos.pop(p["id"], None)
+            pintar()
+
+        dlg = ft.AlertDialog(
+            title=ft.Text("Etiquetas de precio", color=TEXT),
+            content=ft.Column(
+                [
+                    ft.Row([in_buscar, in_categoria], spacing=10),
+                    ft.Row([in_plantilla,
+                            ft.TextButton("Marcar todos", on_click=marcar_todos, height=48,
+                                          style=ft.ButtonStyle(color=PRIMARY)),
+                            ft.TextButton("Desmarcar", on_click=desmarcar_todos, height=48,
+                                          style=ft.ButtonStyle(color=PRIMARY))],
+                           spacing=6),
+                    lista,
+                    contador,
+                    aviso,
+                    ft.Row([in_asignar,
+                            ft.Text("Asignar código interno a los sin código (MP000123)",
+                                    color=TEXT, size=13.5)],
+                           spacing=4),
+                    error_lbl,
+                ],
+                tight=True, width=620, spacing=8,
+            ),
+            bgcolor=WHITE,
+        )
+
+        def generar(ev=None):
+            error_lbl.value = ""
+            if not elegidos:
+                error_lbl.value = "Elige al menos un producto."
+                self._page.update()
+                return
+            copias = {}
+            try:
+                for pid, texto in elegidos.items():
+                    if not str(texto).strip().isdigit():
+                        raise ValueError("Las copias deben ser un número entero.")
+                    copias[pid] = etq.validar_copias(int(str(texto).strip()))
+            except ValueError as exc:
+                error_lbl.value = str(exc)
+                self._page.update()
+                return
+            ids = [p["id"] for p in productos if p["id"] in elegidos]
+            try:
+                if in_asignar.value:
+                    sin_codigo = [p["id"] for p in productos
+                                  if p["id"] in elegidos and not (p.get("barcode") or "").strip()]
+                    if sin_codigo:
+                        self.backend.asignar_codigos_internos(sin_codigo)
+                datos = self.backend.datos_etiquetas(ids)
+                etiquetas = etq.expandir_etiquetas(datos, copias)
+                pdf_bytes = generar_pdf_etiquetas(etiquetas, in_plantilla.value)
+            except (ValueError, ApiError, SinConexion,
+                    core_licencia.SoloLecturaError) as exc:
+                error_lbl.value = str(getattr(exc, "mensaje", exc))
+                self._page.update()
+                return
+            carpeta = os.path.join(core_config.USER_DATA_DIR, "etiquetas")
+            os.makedirs(carpeta, exist_ok=True)
+            path = os.path.join(
+                carpeta,
+                "etiquetas-" + datetime.now().strftime("%Y%m%d-%H%M%S") + ".pdf",
+            )
+            with open(path, "wb") as f:
+                f.write(pdf_bytes)
+            core_config.guardar_plantilla_etiquetas(in_plantilla.value)
+            self._close_dialog(dlg)
+            _abrir_pdf_etiquetas(path)
+            self.load_data()
+            self._notify_changed()
+
+        dlg.actions = [
+            ft.FilledButton("Generar PDF", on_click=generar, height=48,
+                            style=_state_style(PRIMARY, PRIMARY_TEXT)),
+            ft.TextButton("Cancelar", on_click=lambda ev: self._close_dialog(dlg),
+                          height=48, style=ft.ButtonStyle(color=PRIMARY)),
+        ]
+        pintar()
         self._display_dialog(dlg)
 
     # ---------- Exportar CSV ----------
