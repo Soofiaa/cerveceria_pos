@@ -81,14 +81,21 @@ def _entero(valor, campo: str, minimo: int) -> int:
 
 
 def _producto(cur, product_id) -> Dict[str, Any]:
-    r = cur.execute("SELECT id, name, sale_price, purchase_price, stock, sale_mode, is_active "
+    r = cur.execute("SELECT id, name, sale_price, purchase_price, stock, sale_mode, is_active, es_pack "
                     "FROM products WHERE id=?", (int(product_id),)).fetchone()
     if not r:
         raise ValueError("El producto no existe.")
     if r[1] == COMUN:
         raise ValueError("El producto común no lleva stock.")
     return {"id": r[0], "name": r[1], "sale_price": r[2], "purchase_price": int(r[3] or 0), "stock": r[4],
-            "sale_mode": r[5], "is_active": r[6]}
+            "sale_mode": r[5], "is_active": r[6], "es_pack": bool(r[7])}
+
+
+def _sin_pack(p):
+    """Fase AT: el pack no tiene stock propio; se compran y ajustan sus componentes."""
+    if p["es_pack"]:
+        raise ValueError(f"«{p['name']}» es un pack: compra o ajusta sus componentes.")
+    return p
 
 
 # ---------- proveedores ----------
@@ -147,7 +154,7 @@ def registrar_compra(lineas, proveedor_id: Optional[int] = None, documento=None,
                 raise ValueError("El proveedor no existe o está desactivado.")
         productos = []
         for pid, qty, costo in pedidas:
-            p = _producto(cur, pid)
+            p = _sin_pack(_producto(cur, pid))
             if not p["is_active"]:
                 raise ValueError(f"«{p['name']}» está desactivado: reactívalo antes de comprarlo.")
             productos.append((p, qty, costo, line_total(qty, costo, p["sale_mode"])))
@@ -245,7 +252,7 @@ def _ajustar(product_id, delta: int, tipo: str, motivo, user_id) -> Dict[str, An
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        p = _producto(cur, product_id)
+        p = _sin_pack(_producto(cur, product_id))
         if tipo == "merma" and p["stock"] + delta < 0:
             raise ValueError(f"La merma dejaría el stock negativo: de «{p['name']}» hay "
                              f"{fmt_qty(p['stock'], p['sale_mode'])}.")

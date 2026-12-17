@@ -246,8 +246,9 @@ def import_products_csv(path: str):
                 values.append(product_id)
                 cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id = ?", values)
                 # Fase AD: el stock del archivo entra al kardex como ajuste por la diferencia.
-                actual = cur.execute("SELECT stock FROM products WHERE id=?", (product_id,)).fetchone()[0]
-                if stock is not None and stock != actual:
+                actual, es_pack = cur.execute("SELECT stock, es_pack FROM products WHERE id=?", (product_id,)).fetchone()
+                # Fase AT: el pack no tiene stock propio; su receta y su marca no vienen en el archivo.
+                if stock is not None and stock != actual and not es_pack:
                     mover_stock(cur, product_id, stock - actual, "ajuste", session.user_id(), motivo=MOTIVO_CSV)
                 updated += 1
             else:
