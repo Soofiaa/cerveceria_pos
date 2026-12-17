@@ -286,6 +286,67 @@ def create_app():
             return _err(str(exc), 409)
         return jsonify({"ok": True})
 
+    # ---------- Packs (Fase AT) ----------
+    @app.get("/api/products/<int:product_id>/receta")
+    def product_receta(product_id):
+        """Devuelve la receta de un pack (solo lectura)."""
+        _exigir_usuario()
+        try:
+            receta = ps.receta_de_pack(product_id)
+        except ValueError as exc:
+            return _err(str(exc), 404)
+        return jsonify(receta)
+
+    @app.put("/api/products/<int:product_id>/receta")
+    def product_receta_set(product_id):
+        """Crea o reemplaza la receta de un pack (solo admin)."""
+        _exigir_usuario()
+        body = _json_body()
+        componentes = body.get("componentes")
+        if not isinstance(componentes, list) or not componentes:
+            return _err("componentes debe ser una lista no vacía.", 400)
+        for c in componentes:
+            if not isinstance(c, dict) or "componente_id" not in c or "qty" not in c:
+                return _err("Cada componente debe tener componente_id y qty.", 400)
+        try:
+            ps.crear_receta_pack(product_id, componentes, user_id=_exigir_usuario())
+        except ValueError as exc:
+            return _err(str(exc), 409)
+        return jsonify({"ok": True})
+
+    @app.delete("/api/products/<int:product_id>/receta")
+    def product_receta_del(product_id):
+        """Elimina la receta de un pack (no el producto). Solo admin."""
+        _exigir_usuario()
+        try:
+            ps.quitar_receta_pack(product_id, user_id=_exigir_usuario())
+        except ValueError as exc:
+            return _err(str(exc), 409)
+        return jsonify({"ok": True})
+
+    @app.post("/api/products/<int:product_id>/pack")
+    def product_marcar_pack(product_id):
+        """Fase AT: marca (o desmarca con es_pack=false) un producto como pack. Solo admin."""
+        _exigir_usuario()
+        es = _json_body().get("es_pack", True)
+        if not isinstance(es, bool):
+            return _err("es_pack debe ser true o false.", 400)
+        try:
+            ps.marcar_pack(product_id, es, user_id=_exigir_usuario())
+        except ValueError as exc:
+            return _err(str(exc), 404)
+        return jsonify({"ok": True})
+
+    @app.get("/api/products/<int:product_id>/disponibilidad")
+    def product_disponibilidad(product_id):
+        """Devuelve disponibilidad de un pack (max packs armables + componentes limitantes)."""
+        _exigir_usuario()
+        try:
+            disp, faltantes = ps.disponibilidad_pack(product_id)
+        except ValueError as exc:
+            return _err(str(exc), 404)
+        return jsonify({"disponibilidad": disp, "faltantes": faltantes})
+
     # ---------- Tickets ----------
     @app.get("/api/tickets")
     def tickets_list():

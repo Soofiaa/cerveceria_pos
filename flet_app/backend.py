@@ -192,6 +192,26 @@ class LocalBackend:
     quitar_foto = staticmethod(fotos.quitar_foto)
     foto = staticmethod(fotos.leer)
 
+    # packs (Fase AT)
+    def get_receta_pack(self, product_id):
+        return ps.receta_de_pack(product_id)
+
+    def set_receta_pack(self, product_id, componentes):
+        ps.crear_receta_pack(product_id, componentes)
+        return {"ok": True}
+
+    def quitar_receta_pack(self, product_id):
+        ps.quitar_receta_pack(product_id)
+        return {"ok": True}
+
+    def disponibilidad_pack(self, product_id):
+        disp, faltantes = ps.disponibilidad_pack(product_id)
+        return {"disponibilidad": disp, "faltantes": faltantes}
+
+    def marcar_pack(self, product_id, es_pack=True):
+        ps.marcar_pack(product_id, es_pack)
+        return {"ok": True}
+
 
 class RemoteBackend(ApiClient):
     """Caja cliente: todo por la API de la Caja 1. Sin base local."""

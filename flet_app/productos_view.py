@@ -173,6 +173,8 @@ class ProductosView(ft.Column):
                 ft.DataColumn(ft.Text("Estado", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Acciones", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Foto", color=TEXT, weight=ft.FontWeight.BOLD)),
+                # Fase AT: al final (como Envase) para no mover los indices de las demas.
+                ft.DataColumn(ft.Text("Pack", color=TEXT, weight=ft.FontWeight.BOLD)),
         ]
         self.table = ft.DataTable(
             column_spacing=16,
@@ -360,7 +362,7 @@ class ProductosView(ft.Column):
             pid = p["id"]
             stock = int(p["stock"] or 0)
             min_stock = int(p["min_stock"] or 0)
-            low = inventario and stock <= min_stock
+            low = inventario and stock <= min_stock and not p.get("es_pack")  # Fase AT: sin stock propio
             estado = "Inactivo" if not p["is_active"] else ("Activo · Stock bajo" if low else "Activo")
             modo = p.get("sale_mode") or UNIDAD
             stock_text = ft.Text(
@@ -409,6 +411,7 @@ class ProductosView(ft.Column):
                         ft.DataCell(ft.Text(estado, color=ERROR if low else TEXT)),
                         ft.DataCell(ft.Row(acciones, spacing=0)),
                         ft.DataCell(self._celda_foto(p)),
+                        ft.DataCell(self._celda_pack(p)),
                     ]) + ([ft.DataCell(ft.Text(texto_envase(p), color=TEXT))] if con_envase else [])
                 )
             )
@@ -581,6 +584,74 @@ class ProductosView(ft.Column):
         
         error_lbl = ft.Text("", color=ERROR)
 
+        # Fase AT: el pack se marca aca y sus componentes se editan en la lista de abajo
+        # (al final del dialogo para no mover los indices de los campos anteriores).
+        es_comun = bool(data and is_common_product(data))
+        in_pack = ft.Switch(value=bool((data or {}).get("es_pack")), disabled=es_comun)
+        pack_box = ft.Row([in_pack, ft.Text("Es pack (se arma con otros productos)", color=TEXT, size=13.5)],
+                          spacing=4, visible=not es_comun)
+
+        pack_component_rows = []  # [(dropdown, qty_field, fila)]
+        pack_editor_box = ft.Column(tight=True, width=360, spacing=6)
+        pack_add_btn = ft.TextButton("Agregar componente", icon=ft.Icons.ADD, height=48,
+                                     style=ft.ButtonStyle(color=PRIMARY), visible=False)
+        pack_err = ft.Text("", color=ERROR)
+
+        def recargar_opciones(excluir_id=None):
+            opts = [ft.DropdownOption(key="", text="Seleccionar producto")]
+            for p in ps.list_products(""):
+                if p["name"].strip().lower() == COMMON_PRODUCT_NAME.lower() or p.get("es_pack"):
+                    continue
+                if p["id"] == (excluir_id or 0):
+                    continue
+                opts.append(ft.DropdownOption(key=str(p["id"]), text=p["name"]))
+            return opts
+
+        def armar_fila(comp_id=None, qty=1):
+            in_comp = ft.Dropdown(label="Producto", options=recargar_opciones(product_id if is_edit else 0),
+                                  value=str(comp_id) if comp_id else "",
+                                  width=240, color=TEXT, bgcolor=WHITE,
+                                  label_style=ft.TextStyle(color=MUTED))
+            in_qty = ft.TextField(label="Unidades o gramos", value=str(qty), width=100,
+                                  keyboard_type=ft.KeyboardType.NUMBER,
+                                  color=TEXT, bgcolor=WHITE, label_style=ft.TextStyle(color=MUTED))
+            btn_quitar = ft.IconButton(ft.Icons.DELETE, icon_color=ERROR, tooltip="Quitar componente",
+                                       width=48, height=48)
+
+            def quitar(e=None):
+                pack_editor_box.controls.remove(fila)
+                pack_component_rows.remove((in_comp, in_qty, fila))
+                pack_err.value = ""
+                self._page.update()
+
+            btn_quitar.on_click = quitar
+            fila = ft.Row([in_comp, in_qty, btn_quitar], alignment=ft.MainAxisAlignment.START,
+                          vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            pack_component_rows.append((in_comp, in_qty, fila))
+            return fila
+
+        def agregar_componente(e=None):
+            pack_editor_box.controls.append(armar_fila())
+            pack_err.value = ""
+            self._page.update()
+
+        pack_add_btn.on_click = agregar_componente
+
+        def sync_pack(e=None):
+            # Fase AT: el pack no tiene stock propio; el stock viene de sus componentes.
+            en_stock = core_config.inventario_enabled() and not in_pack.value
+            in_stock.visible = in_min_stock.visible = en_stock
+            es_pack_val = bool(in_pack.value)
+            pack_editor_box.visible = es_pack_val and not es_comun
+            pack_add_btn.visible = es_pack_val and not es_comun
+            if es_pack_val and not es_comun and is_edit and not pack_component_rows:
+                for c in self.backend.get_receta_pack(product_id):
+                    pack_editor_box.controls.append(armar_fila(c["componente_id"], c["qty"]))
+            self._page.update()
+
+        in_pack.on_change = sync_pack
+        sync_pack()
+
         dlg = ft.AlertDialog(
             title=ft.Text(
                 "Editar producto" if is_edit else "Nuevo producto", color=TEXT
@@ -588,7 +659,8 @@ class ProductosView(ft.Column):
             content=ft.Column(
                 [in_name, in_mode, in_sale, in_purchase, in_barcode, in_stock, in_min_stock,
                  ft.Row([in_category, btn_new_cat], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                 error_lbl, envase_box],
+                 error_lbl, envase_box,
+                 pack_box, pack_add_btn, pack_editor_box, pack_err],
                 tight=True,
                 width=380,
                 scroll=ft.ScrollMode.AUTO,
@@ -632,6 +704,26 @@ class ProductosView(ft.Column):
                 error_lbl.value = "Los envases por unidad deben ser un número entero mayor que 0."
                 self._page.update()
                 return
+            # Fase AT: la receta se valida antes de guardar nada (el core vuelve a validar).
+            es_pack_val = bool(in_pack.value) and not es_comun
+            componentes = []
+            if es_pack_val:
+                for in_comp, in_qty, _f in pack_component_rows:
+                    if not in_comp.value:
+                        continue
+                    try:
+                        qty = int((in_qty.value or "").strip())
+                    except ValueError:
+                        qty = 0
+                    if qty < 1:
+                        pack_err.value = "Cada componente necesita una cantidad entera mayor que 0."
+                        self._page.update()
+                        return
+                    componentes.append({"componente_id": int(in_comp.value), "qty": qty})
+                if not componentes:
+                    pack_err.value = "Agrega al menos un componente al pack."
+                    self._page.update()
+                    return
             try:
                 if is_edit:
                     ps.update_product(
@@ -659,6 +751,12 @@ class ProductosView(ft.Column):
                     )
                     if envase_tipo:
                         self.backend.asignar_envase_a_producto(pid, envase_tipo, envase_cant)
+                pack_pid = product_id if is_edit else pid
+                if es_pack_val:
+                    self.backend.marcar_pack(pack_pid, True)
+                    self.backend.set_receta_pack(pack_pid, componentes)
+                elif data and data.get("es_pack"):
+                    self.backend.marcar_pack(pack_pid, False)  # tambien borra la receta
             except (ValueError, core_licencia.SoloLecturaError, SinConexion, ApiError) as exc:
                 error_lbl.value = str(exc)
                 self._page.update()
@@ -764,6 +862,24 @@ class ProductosView(ft.Column):
         self._ask_confirm(
             "Reactivar producto", f'¿Reactivar "{name}"?', do_reactivate
         )
+
+    # ---------- Pack (Fase AT) ----------
+    def _celda_pack(self, p):
+        """Etiqueta "Pack" y su disponibilidad (cuantos se pueden armar con el stock de hoy)."""
+        if not p.get("es_pack"):
+            return ft.Text("")
+        try:
+            disp = self.backend.disponibilidad_pack(p["id"])["disponibilidad"]
+            receta = self.backend.get_receta_pack(p["id"])
+        except (SinConexion, ApiError, ValueError):
+            return ft.Text("Pack", color=TEXT, weight=ft.FontWeight.BOLD)
+        # La receta se ve aqui en solo lectura (el cajero no abre el editor).
+        detalle = ", ".join(f'{c["nombre"]} × {fmt_qty(c["qty"], c["sale_mode"])}' for c in receta) or "Sin componentes"
+        return ft.Column([
+            ft.Text("Pack", color=TEXT, weight=ft.FontWeight.BOLD, size=12.5),
+            ft.Text(detalle, color=MUTED, size=11.5),
+            ft.Text(f"Alcanza para {disp}", color=ERROR if disp == 0 else MUTED, size=11.5),
+        ], spacing=0, tight=True)
 
     # ---------- Foto (Fase AL) ----------
     def _celda_foto(self, p):
