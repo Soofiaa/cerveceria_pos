@@ -3,9 +3,9 @@
 > Archivo generado automaticamente. No lo edites a mano.
 > Para regenerarlo tras cambiar la suite, corre: `python scripts/gen_tests_doc.py`
 
-Generado el 2026-12-16.
+Generado el 2026-12-17.
 
-**Total de tests: 1235** en 64 archivos.
+**Total de tests: 1273** en 65 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -860,7 +860,7 @@ Generado el 2026-12-16.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "o6hDwDyyE2rFVxlDvICWpV6elWVUAyBcyCqlOxTgWbkRTUug1b4Rt4SZNpi5QkXp4kQjc6mm6myFIvvYUDX3AA"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "rpWvw3GtFehCtTzG4JgQVbR745Hd7WLvlRG7-TCsWAPno7e1j4KpzRTAgw-234Ddu_amW3OSSGIUC0II4_g7Bw"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
@@ -1047,6 +1047,47 @@ Generado el 2026-12-16.
 - test_ui_cajero_no_ve_anular_y_solo_lectura_deshabilita
 - test_ui_cierre_muestra_movimientos
 - test_pos_tiene_boton_movimiento_de_caja
+
+## tests/test_packs_at.py (38)
+
+- test_admin_crea_y_obtiene_receta_de_pack
+- test_costo_pack_suma_componentes
+- test_disponibilidad_pack
+- test_validar_disponibilidad_venta
+- test_no_pack_no_receta
+- test_comun_no_es_componente
+- test_venta_pack_descuenta_componentes_y_snapshot
+- test_anular_venta_pack_devuelve_componentes
+- test_devolucion_parcial_pack_devuelve_proporcion
+- test_pack_no_puede_ser_componente_de_otro_pack
+- test_componente_no_puede_ser_elligible_mismo_pack
+- test_cantidad_minima_en_receta
+- test_pack_con_componente_por_peso
+- test_pack_con_componente_por_peso_ya_ventas
+- test_venta_pack_genera_kardex_y_ganancia
+- test_cambio_receta_despues_venta_no_reescribe_ventas_viejas
+- test_pack_con_inventario_apagado
+- test_venta_pack_avisa_cuando_componente_falta
+- test_marcar_pack_y_quitar
+- test_quitar_receta_pack
+- test_cajero_no_crea_receta
+- test_solo_lectura_bloquea_escritura_de_receta
+- test_pack_cobra_su_envase_y_no_el_de_sus_componentes
+- test_comun_y_componente_no_pueden_ser_pack
+- test_receta_rechaza_entradas_invalidas
+- test_costo_con_componente_por_peso_usa_precio_por_kilo
+- test_kardex_de_componente_muestra_venta_pack
+- test_reporte_no_cuenta_doble_y_devolucion_cierra_exacto
+- test_inventario_apagado_anular_no_mueve_componentes
+- test_compra_y_ajuste_rechazan_pack
+- test_csv_viejo_conserva_receta_y_export_sin_columnas_nuevas
+- test_pack_con_descuento_y_cuenta_dividida
+- test_migracion_desde_base_v4
+- test_remota_receta_disponibilidad_y_venta_por_api
+- test_remota_cajero_no_edita_receta_y_solo_lectura_403
+- test_pos_encuentra_pack_por_codigo_y_aviso_nombra_componente
+- test_ui_admin_crea_pack_con_componentes
+- test_ui_cajero_y_solo_lectura_ven_pero_no_editan
 
 ## tests/test_precios_clp.py (17)
 
