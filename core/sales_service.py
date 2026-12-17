@@ -4,6 +4,7 @@ from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
 from core import config as core_config
+from core import product_service as ps
 from core import session
 from core.venta_peso import line_total as _line_total, sql_line_total
 from core.compras_service import mover_stock
@@ -93,21 +94,25 @@ def _stock_warnings_for_ticket(cur, ticket_id: int) -> List[Dict[str, Any]]:
     'Producto común' queda excluido porque no tiene control de stock.
     """
     cur.execute("""
-        SELECT p.name, p.stock, i.qty, (p.stock - i.qty) AS resultante, i.sale_mode
+        SELECT p.id, p.name, p.stock, i.qty, i.sale_mode
         FROM open_ticket_items i
         JOIN products p ON p.id = i.product_id
-        WHERE i.ticket_id=? AND p.name != 'Producto común' AND (p.stock - i.qty) < 0
+        WHERE i.ticket_id=? AND p.name != 'Producto común'
     """, (ticket_id,))
-    return [
-        {
-            "product_name": r[0],
-            "stock_actual": r[1],
-            "qty": r[2],
-            "stock_resultante": r[3],
-            "sale_mode": r[4],  # Fase AE: en peso las cantidades van en gramos
-        }
-        for r in cur.fetchall()
-    ]
+    avisos = []
+    for product_id, name, stock, qty, sale_mode in cur.fetchall():
+        # Fase AT: el pack no tiene stock propio; el aviso sale de sus componentes.
+        if ps.es_pack(product_id, cur):
+            ok, faltantes = ps.validar_disponibilidad_venta(product_id, int(qty), cur)
+            if not ok:
+                avisos.append({"product_name": name, "stock_actual": stock, "qty": int(qty),
+                               "stock_resultante": 0, "sale_mode": sale_mode,
+                               "faltantes": faltantes})
+            continue
+        if int(stock) - int(qty) < 0:
+            avisos.append({"product_name": name, "stock_actual": stock, "qty": int(qty),
+                           "stock_resultante": int(stock) - int(qty), "sale_mode": sale_mode})
+    return avisos
 
 
 def stock_warnings_for_ticket(ticket_id: int) -> List[Dict[str, Any]]:
@@ -226,6 +231,13 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
         if product_id == common_product_id or not inventario:
             continue
         name, stock = cur.execute("SELECT name, stock FROM products WHERE id=?", (product_id,)).fetchone()
+        if ps.es_pack(product_id, cur):
+            ok, faltantes = ps.validar_disponibilidad_venta(product_id, int(qty), cur)
+            if not ok:
+                warnings.append({"product_name": name, "stock_actual": stock, "qty": int(qty),
+                                 "stock_resultante": 0, "sale_mode": sale_mode,
+                                 "faltantes": faltantes})
+            continue
         if stock - int(qty) < 0:
             warnings.append({"product_name": name, "stock_actual": stock, "qty": int(qty),
                              "stock_resultante": stock - int(qty), "sale_mode": sale_mode})
@@ -237,11 +249,16 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
         gain_per_unit = int(gain_per_unit or 0)
         # Fase AE: en peso qty son gramos y unit_price es por kilo (redondeo comercial).
         if product_id != common_product_id:
-            # Ganancia congelada al cobrar: el costo de hoy, leido en esta misma
-            # transaccion. El gain_per_unit del ticket es 0 en productos regulares.
-            # En peso es el margen por kilo (precio_kilo - costo_kilo).
-            row = cur.execute("SELECT COALESCE(purchase_price, 0) FROM products WHERE id=?", (product_id,)).fetchone()
-            gain_per_unit = unit_price - int(row[0] if row else 0)
+            # Fase AT: el costo del pack es la suma de los costos de sus componentes (snapshot).
+            if ps.es_pack(product_id, cur):
+                costo_pack_actual = ps.costo_pack(product_id, cur)
+                gain_per_unit = unit_price - costo_pack_actual
+            else:
+                # Ganancia congelada al cobrar: el costo de hoy, leido en esta misma
+                # transaccion. El gain_per_unit del ticket es 0 en productos regulares.
+                # En peso es el margen por kilo (precio_kilo - costo_kilo).
+                row = cur.execute("SELECT COALESCE(purchase_price, 0) FROM products WHERE id=?", (product_id,)).fetchone()
+                gain_per_unit = unit_price - int(row[0] if row else 0)
 
         env = envases.get(iid, (None, 0, 0, 0))
         cur.execute("""
@@ -251,9 +268,51 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
         """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, sale_mode,
               desc_linea) + tuple(env))
+        sale_item_id = cur.lastrowid
         if product_id != common_product_id and inventario:
-            mover_stock(cur, product_id, -qty, "venta", venta["user_id"], ref_tipo="venta", ref_id=sale_id)
+            if ps.es_pack(product_id, cur):
+                # Fase AT: se descuentan los componentes del pack (no el pack, que no tiene stock propio).
+                _descontar_componentes_pack(cur, sale_id, sale_item_id, product_id, qty, venta["user_id"])
+            else:
+                mover_stock(cur, product_id, -qty, "venta", venta["user_id"], ref_tipo="venta", ref_id=sale_id)
     return sale_id, warnings
+
+
+def _descontar_componentes_pack(cur, sale_id, sale_item_id, pack_id, qty_packs, user_id):
+    """Fase AT: descuenta del stock de cada componente del pack la cantidad necesaria
+    para armar qty_packs, registra el movimiento en kardex con ref_tipo='venta_pack'
+    y guarda el snapshot en pack_venta_componentes para poder revertir exactamente."""
+    receta = ps.receta_de_pack(pack_id, cur)
+    for c in receta:
+        comp_id = int(c["componente_id"])
+        qty_comp = int(c["qty"]) * int(qty_packs)
+        costo = int(c["costo"] or 0)  # por kilo si el componente es por peso
+        mover_stock(cur, comp_id, -qty_comp, "venta", user_id, ref_tipo="venta_pack", ref_id=sale_id)
+        cur.execute("""
+            INSERT INTO pack_venta_componentes (sale_item_id, componente_id, qty, costo_unitario, line_total, sale_mode)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (sale_item_id, comp_id, qty_comp, costo, ps.costo_componente(c, qty_comp), c["sale_mode"]))
+
+
+def _revertir_componentes_pack(cur, sale_item_id, qty_vendidos, devuelto_previo, devuelto_total, user_id, ref_tipo, ref_id):
+    """Fase AT: devuelve al stock la parte de componentes que corresponde a lo que se
+    revierte. Usa el snapshot de pack_venta_componentes (no la receta actual), asi que cambiar
+    la receta despues de vender no reescribe la venta vieja.
+    Mismo criterio de proporcional acumulada que los montos: lo que toca devolver menos
+    lo ya devuelto antes de esta devolucion; la ultima devolucion cierra exacto en el snapshot."""
+    if devuelto_total <= devuelto_previo:
+        return
+    filas = cur.execute("""
+        SELECT componente_id, qty
+        FROM pack_venta_componentes
+        WHERE sale_item_id=?
+    """, (int(sale_item_id),)).fetchall()
+    for comp_id, qty_comp in filas:
+        total = _proporcional(int(qty_comp), int(devuelto_total), int(qty_vendidos))
+        previo = _proporcional(int(qty_comp), int(devuelto_previo), int(qty_vendidos))
+        qty = total - previo
+        if qty:
+            mover_stock(cur, int(comp_id), qty, ref_tipo, user_id, ref_tipo="venta_pack", ref_id=ref_id)
 
 
 def _envases_cobro(cur, ticket_id, lineas, parcial):
@@ -587,8 +646,20 @@ def annul_sale(sale_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
 
         inventario = core_config.inventario_enabled()  # Fase AN: apagado, anular no devuelve stock
         for product_id, qty in items:
-            if product_id != common_product_id and inventario:
+            # Fase AT: el pack no tiene stock propio; sus componentes se devuelven abajo.
+            if product_id != common_product_id and inventario and not ps.es_pack(product_id, cur):
                 mover_stock(cur, product_id, int(qty), "anulacion_venta", uid, ref_tipo="venta", ref_id=sale_id)
+
+        # Fase AT: los componentes de los packs de esta venta vuelven al stock (nada se borra:
+        # pack_venta_componentes guarda el snapshot exacto de lo vendido).
+        cur.execute("""
+            SELECT si.id, si.product_id, si.qty
+            FROM sale_items si
+            WHERE si.sale_id=?
+        """, (sale_id,))
+        for item_id, product_id, qty in cur.fetchall():
+            if inventario and ps.es_pack(product_id, cur):
+                _revertir_componentes_pack(cur, item_id, int(qty), 0, int(qty), uid, "anulacion_venta", sale_id)
 
         # Fase AS: los envases de la venta se revierten con una fila de anulacion por movimiento (nada se borra).
         cur.execute("""
@@ -814,8 +885,11 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
                               - ln["descuento_linea"])
             monto = _proporcional(ln["line_total"], acumulado, ln["qty"]) - ln["monto_devuelto"]
             ganancia = _proporcional(ganancia_linea, acumulado, ln["qty"]) - ln["ganancia_devuelta"]
+            # Fase AT: si es un pack, sus componentes son los que vuelven al stock (no el pack).
+            es_pack = ps.es_pack(ln["product_id"], cur)
             vuelve = p["vuelve_stock"] and ln["product_id"] != common_id and inventario
-            filas.append((sid, p["qty"], monto, ganancia, int(vuelve), ln["product_id"]))
+            filas.append((sid, p["qty"], monto, ganancia, int(vuelve), ln["product_id"], es_pack,
+                          ln["qty"], ln["devuelto"], acumulado))
             monto_total += monto
 
         # Fase AJ: el redondeo de la venta se devuelve en proporcion a lo devuelto de las lineas,
@@ -840,12 +914,17 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (int(sale_id), user_id, turno_id, now_local_str(), medio, monto_total, monto_deuda, motivo, redondeo))
         dev_id = cur.lastrowid
-        for sid, qty, monto, ganancia, vuelve, product_id in filas:
+        for sid, qty, monto, ganancia, vuelve, product_id, es_pack, ln_qty, devuelto_previo, acumulado in filas:
             cur.execute("INSERT INTO devolucion_items (devolucion_id, sale_item_id, qty, monto, ganancia, vuelve_stock) "
                         "VALUES (?, ?, ?, ?, ?, ?)", (dev_id, sid, qty, monto, ganancia, vuelve))
             if vuelve:
-                mover_stock(cur, product_id, qty, "devolucion", user_id, motivo=motivo, ref_tipo="devolucion",
-                            ref_id=dev_id)
+                if es_pack:
+                    # Fase AT: vuelven los componentes del pack en proporcion a lo devuelto.
+                    _revertir_componentes_pack(cur, sid, ln_qty, devuelto_previo, acumulado, user_id,
+                                               "devolucion", dev_id)
+                else:
+                    mover_stock(cur, product_id, qty, "devolucion", user_id, motivo=motivo, ref_tipo="devolucion",
+                                ref_id=dev_id)
         con.commit()
     return {"id": dev_id, "sale_id": int(sale_id), "monto_total": monto_total, "monto_deuda": monto_deuda,
             "reembolso": monto_total - monto_deuda, "medio": medio}

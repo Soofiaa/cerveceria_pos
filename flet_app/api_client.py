@@ -293,6 +293,28 @@ class ApiClient:
         return self._request("PUT", f"/api/products/{int(product_id)}/envase",
                              json={"tipo_id": tipo_id, "cantidad": cantidad})
 
+    # ---------- packs (Fase AT) ----------
+    def get_receta_pack(self, product_id):
+        """Receta del pack (lista de componentes con qty)."""
+        return self._request("GET", f"/api/products/{int(product_id)}/receta")
+
+    def set_receta_pack(self, product_id, componentes):
+        """Fase AT: crea o reemplaza la receta. Solo admin."""
+        return self._request("PUT", f"/api/products/{int(product_id)}/receta",
+                             json={"componentes": componentes})
+
+    def quitar_receta_pack(self, product_id):
+        """Fase AT: elimina la receta del pack. Solo admin."""
+        return self._request("DELETE", f"/api/products/{int(product_id)}/receta")
+
+    def marcar_pack(self, product_id, es_pack=True):
+        """Fase AT: marca (o desmarca) un producto como pack en la Caja 1."""
+        return self._request("POST", f"/api/products/{int(product_id)}/pack", json={"es_pack": bool(es_pack)})
+
+    def disponibilidad_pack(self, product_id):
+        """Fase AT: packs armables y componentes limitantes."""
+        return self._request("GET", f"/api/products/{int(product_id)}/disponibilidad")
+
     # ---------- fiados (Fase Z: viven en la Caja 1) ----------
     def list_clientes_fiado(self, q="", solo_con_deuda=False):
         return self._request("GET", "/api/fiados/clientes",

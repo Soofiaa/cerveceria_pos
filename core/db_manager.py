@@ -191,7 +191,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 4  # 2: AQ (cajas_cliente); 3: AR (turnos.caja_id); 4: AS (envases)
+SCHEMA_VERSION = 5  # 2: AQ (cajas_cliente); 3: AR (turnos.caja_id); 4: AS (envases); 5: AT (packs)
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -819,6 +819,44 @@ def migrate_envases_as():
         con.commit()
 
 
+def migrate_packs_at():
+    """Fase AT: packs y productos compuestos. Idempotente.
+
+    products gana 'es_pack'. La receta vive en pack_componentes
+    (pack_id, componente_id, cantidad: unidades o gramos). pack_venta_componentes
+    guarda el snapshot de cada venta de pack (sale_item_id, componente_id, qty,
+    costo_unitario, line_total) para reversar exactamente lo vendido.
+    Idempotente: no reconstruye tablas, solo añade donde falte.
+    """
+    with get_conn() as con:
+        if not _column_exists(con, "products", "es_pack"):
+            con.execute("ALTER TABLE products ADD COLUMN es_pack INTEGER NOT NULL DEFAULT 0")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS pack_componentes (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              pack_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+              componente_id INTEGER NOT NULL REFERENCES products(id),
+              cantidad INTEGER NOT NULL CHECK (cantidad > 0),
+              UNIQUE (pack_id, componente_id)
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_pack_componentes_pack ON pack_componentes(pack_id)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_pack_componentes_componente ON pack_componentes(componente_id)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS pack_venta_componentes (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              sale_item_id INTEGER NOT NULL REFERENCES sale_items(id) ON DELETE CASCADE,
+              componente_id INTEGER NOT NULL REFERENCES products(id),
+              qty INTEGER NOT NULL,
+              costo_unitario INTEGER NOT NULL,
+              line_total INTEGER NOT NULL,
+              sale_mode TEXT NOT NULL DEFAULT 'unidad'
+            )
+        """)
+        con.execute("CREATE INDEX IF NOT EXISTS idx_pack_venta_componentes_item ON pack_venta_componentes(sale_item_id)")
+        con.commit()
+
+
 def migrate_movimientos_caja_ag():
     """Fase AG: entradas y salidas de efectivo del turno. Idempotente."""
     with get_conn() as con:
@@ -1066,6 +1104,7 @@ def migrar():
     migrate_cajas_cliente_aq()
     migrate_turnos_caja_id_ar()
     migrate_envases_as()
+    migrate_packs_at()
 
     ensure_common_product_exists()
     with get_conn() as con:

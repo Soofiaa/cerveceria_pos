@@ -228,8 +228,8 @@ def items_total(items):
 def low_stock_remaining(product, items):
     """Stock que quedaria tras vender lo que hay en el ticket, si queda en
     o bajo el minimo (como Qt _maybe_alert_low_stock). Si no, None."""
-    if is_common_product(product):
-        return None
+    if is_common_product(product) or product.get("es_pack"):
+        return None  # Fase AT: el pack no tiene stock propio; avisa el cobro por componente
     stock = int(product.get("stock") or 0)
     min_stock = int(product.get("min_stock") or 0)
     in_ticket = sum(int(i["qty"]) for i in items if i["product_id"] == product["id"])
@@ -274,6 +274,16 @@ def peso_preview(texto, precio_kilo):
     if gramos <= 0:
         return None, "El peso debe ser mayor que cero."
     return gramos, f"{fmt_linea(gramos, precio_kilo, PESO)} = {fmt_money(total_peso(gramos, precio_kilo))}"
+
+
+def warning_detail(w):
+    """Un aviso de stock del cobro. Fase AT: en un pack nombra el componente que falta."""
+    if w.get("faltantes"):
+        falta = ", ".join(f'{f["nombre"]} (hay {fmt_qty(f["stock"], f.get("sale_mode") or UNIDAD)}, '
+                          f'necesita {fmt_qty(f["necesario"], f.get("sale_mode") or UNIDAD)})'
+                          for f in w["faltantes"])
+        return f'{w["product_name"]}: falta {falta}'
+    return f'{w["product_name"]} (quedaría en {fmt_qty(w["stock_resultante"], w.get("sale_mode") or UNIDAD)})'
 
 
 def low_stock_message(product, remaining):
@@ -1362,10 +1372,12 @@ def main(page: ft.Page, restore=None):
 
         def card(p):
             stock = int(p.get("stock") or 0)
-            low = inventario and stock <= int(p.get("min_stock") or 0)
+            con_stock = inventario and not p.get("es_pack")  # Fase AT: el pack no tiene stock propio
+            low = con_stock and stock <= int(p.get("min_stock") or 0)
             code = (p.get("barcode") or "").strip()
             modo = p.get("sale_mode") or UNIDAD
-            partes = ([f"Cód. {code}"] if code else []) + ([f"Stock {fmt_qty(stock, modo)}"] if inventario else [])
+            partes = (([f"Cód. {code}"] if code else []) + ([f"Stock {fmt_qty(stock, modo)}"] if con_stock else [])
+                      + (["Pack"] if p.get("es_pack") else []))
             sub = " · ".join(partes)
             price_row = [
                 ft.Text(
@@ -1997,8 +2009,7 @@ def main(page: ft.Page, restore=None):
             content = [_caps("Total"), total_lbl]
             if warnings:
                 detail = ", ".join(
-                    f'{w["product_name"]} (quedaría en {fmt_qty(w["stock_resultante"], w.get("sale_mode") or UNIDAD)})'
-                    for w in warnings
+                    warning_detail(w) for w in warnings
                 )
                 content.append(
                     ft.Container(

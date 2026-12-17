@@ -1,6 +1,6 @@
 # core/product_service.py
 import sqlite3
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Optional, Any, Tuple
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
@@ -28,9 +28,11 @@ def create_product(
     min_stock: int = 0,
     category_id: Optional[int] = None,
     sale_mode: str = "unidad",
+    es_pack: bool = False,
 ) -> int:
     """Crea un producto. Fase AE: con sale_mode='peso', sale_price y
-    purchase_price son por kilo y stock/min_stock van en gramos enteros."""
+    purchase_price son por kilo y stock/min_stock van en gramos enteros.
+    Fase AT: es_pack lo marca como pack (sin stock propio; sus componentes dan el stock)."""
     exigir_escritura()
     session.exigir_admin()  # Fase W: cajero solo ve productos
     sale_mode = norm_sale_mode(sale_mode)
@@ -48,10 +50,10 @@ def create_product(
         try:
             cur.execute("""
                 INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id,
-                                      sale_mode)
-                VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+                                      sale_mode, es_pack)
+                VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
             """, (name.strip(), int(sale_price), int(purchase_price), _norm_barcode(barcode), int(min_stock),
-                  category_id, sale_mode))
+                  category_id, sale_mode, 1 if es_pack else 0))
         except sqlite3.IntegrityError:
             raise ValueError(MSG_BARCODE_DUPLICADO)
         pid = cur.lastrowid
@@ -68,7 +70,7 @@ def update_product(product_id: int, **fields) -> int:
         return 0
 
     allowed = {"name", "sale_price", "purchase_price", "barcode", "stock", "min_stock", "category_id", "sale_mode",
-               "envase_tipo_id", "envase_cantidad"}
+               "envase_tipo_id", "envase_cantidad", "es_pack"}
     if not core_config.inventario_enabled():
         allowed -= {"stock", "min_stock"}  # Fase AN: se ignoran y quedan los valores guardados
     sets, values = [], []
@@ -100,9 +102,11 @@ def update_product(product_id: int, **fields) -> int:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        row = cur.execute("SELECT stock FROM products WHERE id=?", (product_id,)).fetchone()
+        row = cur.execute("SELECT stock, es_pack FROM products WHERE id=?", (product_id,)).fetchone()
         if row is None:
             return 0
+        if row[1] or fields.get("es_pack"):
+            nuevo_stock = None  # Fase AT: el pack no tiene stock propio
         try:
             if sets:
                 cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id=?", values)
@@ -120,7 +124,7 @@ def get_product(product_id: int) -> Optional[Dict[str, Any]]:
         cur.execute("""
             SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
                    p.sale_mode, p.foto, p.envase_tipo_id, COALESCE(p.envase_cantidad, 1),
-                   COALESCE(t.deposito, 0), t.nombre
+                   COALESCE(t.deposito, 0), t.nombre, p.es_pack
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
@@ -146,6 +150,7 @@ def get_product(product_id: int) -> Optional[Dict[str, Any]]:
             "envase_cantidad": r[13],
             "envase_deposito": r[14],
             "envase_nombre": r[15],
+            "es_pack": bool(r[16]) if len(r) > 16 else False,
         }
 
 
@@ -174,7 +179,7 @@ def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str
 
         cur.execute(f"""
             SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
-                   p.sale_mode, p.foto, p.envase_tipo_id, COALESCE(p.envase_cantidad, 1), t.nombre
+                   p.sale_mode, p.foto, p.envase_tipo_id, COALESCE(p.envase_cantidad, 1), t.nombre, p.es_pack
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
@@ -199,6 +204,7 @@ def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str
                 "envase_tipo_id": r[12],
                 "envase_cantidad": r[13],
                 "envase_nombre": r[14],
+                "es_pack": bool(r[15]) if len(r) > 15 else False,
             }
             for r in rows
         ]
@@ -248,7 +254,7 @@ def list_low_stock_products() -> List[Dict[str, Any]]:
         cur.execute("""
             SELECT id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active, sale_mode
             FROM products
-            WHERE stock <= min_stock AND name != 'Producto común' AND is_active=1
+            WHERE stock <= min_stock AND name != 'Producto común' AND is_active=1 AND es_pack=0
             ORDER BY name
         """)
         rows = cur.fetchall()
@@ -280,7 +286,7 @@ def shopping_list() -> List[Dict[str, Any]]:
         cur.execute("""
             SELECT name, stock, min_stock, id, sale_mode
             FROM products
-            WHERE stock <= min_stock AND name != 'Producto común' AND is_active=1
+            WHERE stock <= min_stock AND name != 'Producto común' AND is_active=1 AND es_pack=0
         """)
         rows = cur.fetchall()
 
@@ -403,9 +409,149 @@ def reactivar_producto(product_id: int) -> None:
         try:
             cur.execute("UPDATE products SET is_active=1 WHERE id=?", (int(product_id),))
         except sqlite3.IntegrityError:
-            # Mientras estuvo inactivo, otro producto activo tomó su código.
+            # Mientras estuvo inactivo, otro producto activo tomó su código. 
             raise ValueError(MSG_BARCODE_DUPLICADO + " Cambia el código de uno de los dos antes de reactivarlo.")
         if cur.rowcount == 0:
             raise ValueError("El producto no existe.")
         con.commit()
 
+
+
+
+# ========== Fase AT: packs y productos compuestos ==========
+# El pack es un producto con precio propio y sin stock propio: su receta (pack_componentes)
+# dice cuantas unidades (o gramos, si el componente es por peso) lleva de cada producto.
+
+def _entero(valor, campo, minimo=1):
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        raise ValueError(f"{campo} debe ser un número entero.")
+    if valor < minimo:
+        raise ValueError(f"{campo} debe ser al menos {minimo}.")
+    return valor
+
+
+def _con_o_nueva(con, fn):
+    """Usa la conexion/cursor de la transaccion en curso, o abre una propia."""
+    if con is not None:
+        return fn(con)
+    with get_conn() as c:
+        return fn(c)
+
+
+def es_pack(product_id: int, con=None) -> bool:
+    """True si el producto está marcado como pack."""
+    r = _con_o_nueva(con, lambda c: c.execute(
+        "SELECT es_pack FROM products WHERE id=?", (int(product_id),)).fetchone())
+    return bool(r and r[0])
+
+
+def marcar_pack(product_id: int, es_pack: bool = True, user_id=None) -> None:
+    """Marca (o desmarca) un producto como pack. Solo admin. Al desmarcar se borra la receta."""
+    exigir_escritura()
+    session.exigir_admin_de(user_id)
+    with get_conn() as con:
+        r = con.execute("SELECT name FROM products WHERE id=?", (int(product_id),)).fetchone()
+        if not r:
+            raise ValueError("El producto no existe.")
+        if es_pack:
+            if r[0] == "Producto común":
+                raise ValueError("El producto común no puede ser un pack.")
+            if con.execute("SELECT 1 FROM pack_componentes WHERE componente_id=? LIMIT 1",
+                           (int(product_id),)).fetchone():
+                raise ValueError("Este producto es componente de otro pack; no puede ser pack.")
+        else:
+            con.execute("DELETE FROM pack_componentes WHERE pack_id=?", (int(product_id),))
+        con.execute("UPDATE products SET es_pack=? WHERE id=?", (1 if es_pack else 0, int(product_id)))
+        con.commit()
+
+
+def crear_receta_pack(pack_id: int, componentes: List[Dict[str, Any]], user_id=None) -> None:
+    """Crea o reemplaza la receta de un pack. componentes: [{componente_id, qty}], qty en
+    unidades o gramos (componente por peso). Nunca otro pack, el producto común ni él mismo."""
+    exigir_escritura()
+    session.exigir_admin_de(user_id)
+    if not isinstance(componentes, list) or not componentes:
+        raise ValueError("El pack necesita al menos un componente.")
+    with get_conn() as con:
+        cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        pack = cur.execute("SELECT es_pack FROM products WHERE id=?", (int(pack_id),)).fetchone()
+        if not pack:
+            raise ValueError("El pack no existe.")
+        if not pack[0]:
+            raise ValueError("Solo productos marcados como pack pueden tener componentes.")
+        ids = set()
+        for ln in componentes:
+            if not isinstance(ln, dict):
+                raise ValueError("Componente inválido.")
+            cid = _entero(ln.get("componente_id"), "El componente")
+            _entero(ln.get("qty"), "La cantidad")
+            if cid == int(pack_id):
+                raise ValueError("Un pack no puede contenerse a sí mismo.")
+            if cid in ids:
+                raise ValueError("No se puede repetir el mismo componente.")
+            ids.add(cid)
+            comp = cur.execute("SELECT name, es_pack, is_active FROM products WHERE id=?", (cid,)).fetchone()
+            if not comp:
+                raise ValueError("Un componente no existe.")
+            if comp[0] == "Producto común":
+                raise ValueError("El producto común no puede ser componente de un pack.")
+            if comp[1]:
+                raise ValueError("No se permiten packs dentro de packs.")
+        cur.execute("DELETE FROM pack_componentes WHERE pack_id=?", (int(pack_id),))
+        cur.executemany("INSERT INTO pack_componentes (pack_id, componente_id, cantidad) VALUES (?, ?, ?)",
+                        [(int(pack_id), int(ln["componente_id"]), int(ln["qty"])) for ln in componentes])
+        con.commit()
+
+
+def quitar_receta_pack(pack_id: int, user_id=None) -> None:
+    """Elimina la receta de un pack (no el producto). Solo admin."""
+    exigir_escritura()
+    session.exigir_admin_de(user_id)
+    with get_conn() as con:
+        con.execute("DELETE FROM pack_componentes WHERE pack_id=?", (int(pack_id),))
+        con.commit()
+
+
+def receta_de_pack(pack_id: int, con=None) -> List[Dict[str, Any]]:
+    """Receta del pack: [{componente_id, nombre, precio, costo, qty, sale_mode, stock}]."""
+    rows = _con_o_nueva(con, lambda c: c.execute("""
+        SELECT pc.componente_id, p.name, p.sale_price, p.purchase_price, pc.cantidad, p.sale_mode, p.stock
+        FROM pack_componentes pc JOIN products p ON p.id = pc.componente_id
+        WHERE pc.pack_id=? ORDER BY pc.id""", (int(pack_id),)).fetchall())
+    return [{"componente_id": r[0], "nombre": r[1], "precio": r[2], "costo": r[3], "qty": r[4],
+             "sale_mode": r[5], "stock": r[6]} for r in rows]
+
+
+def costo_componente(c: Dict[str, Any], qty: int) -> int:
+    """Costo de qty (unidades o gramos) de un componente; en peso el costo es por kilo."""
+    from core.venta_peso import line_total
+    return line_total(int(qty), int(c["costo"] or 0), c["sale_mode"])
+
+
+def costo_pack(pack_id: int, con=None) -> int:
+    """Costo de UN pack: suma del costo actual de sus componentes. Sin receta, 0."""
+    return sum(costo_componente(c, c["qty"]) for c in receta_de_pack(pack_id, con))
+
+
+def disponibilidad_pack(pack_id: int, con=None) -> Tuple[int, List[Dict[str, Any]]]:
+    """(packs que se pueden armar con el stock de hoy, componentes que limitan)."""
+    receta = receta_de_pack(pack_id, con)
+    if not receta:
+        return 0, []
+    alcanza = {c["componente_id"]: max(int(c["stock"]), 0) // int(c["qty"]) for c in receta}
+    minimo = min(alcanza.values())
+    limitan = [{"nombre": c["nombre"], "stock": c["stock"], "qty": c["qty"], "sale_mode": c["sale_mode"]}
+               for c in receta if alcanza[c["componente_id"]] == minimo]
+    return minimo, limitan
+
+
+def validar_disponibilidad_venta(pack_id: int, qty_packs: int, con=None) -> Tuple[bool, List[Dict[str, Any]]]:
+    """¿Alcanzan los componentes para qty_packs? Devuelve (ok, faltantes con su nombre)."""
+    faltantes = []
+    for c in receta_de_pack(pack_id, con):
+        necesario = int(c["qty"]) * int(qty_packs)
+        if int(c["stock"]) < necesario:
+            faltantes.append({"nombre": c["nombre"], "stock": c["stock"], "necesario": necesario,
+                              "sale_mode": c["sale_mode"]})
+    return not faltantes, faltantes
