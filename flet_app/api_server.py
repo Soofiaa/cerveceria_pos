@@ -30,6 +30,7 @@ from core import config as core_config
 from core import db_manager
 from core import dte_service as dte
 from core import envase_service as envases
+from core import etiquetas_service as etiquetas
 from core import fiado_service as fs
 from core import foto_service as fotos
 from core import licencia
@@ -346,6 +347,26 @@ def create_app():
         except ValueError as exc:
             return _err(str(exc), 404)
         return jsonify({"disponibilidad": disp, "faltantes": faltantes})
+
+    # ---------- Etiquetas (Fase AU) ----------
+    @app.post("/api/etiquetas/datos")
+    def etiquetas_datos():
+        """Datos frescos para imprimir etiquetas desde una caja cliente. Solo admin."""
+        uid = _exigir_usuario()
+        try:
+            return jsonify(etiquetas.datos_etiquetas(_json_body().get("ids"), user_id=uid))
+        except ValueError as exc:
+            return _err(str(exc), 409)
+
+    @app.post("/api/etiquetas/codigos-internos")
+    def etiquetas_codigos_internos():
+        """Asigna códigos internos MP000123 en la Caja 1. Solo admin, nunca en solo lectura."""
+        uid = _exigir_usuario()
+        try:
+            codigos = etiquetas.asignar_codigos_internos(_json_body().get("ids"), user_id=uid)
+        except ValueError as exc:
+            return _err(str(exc), 409)
+        return jsonify({"codigos": {str(k): v for k, v in codigos.items()}})
 
     # ---------- Tickets ----------
     @app.get("/api/tickets")

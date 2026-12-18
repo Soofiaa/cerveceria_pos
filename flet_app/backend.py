@@ -20,6 +20,7 @@ from core import db_manager
 from core import foto_service as fotos
 from core import dte_service as dte
 from core import envase_service as es
+from core import etiquetas_service as etq
 from core import fiado_service as fs
 from core import product_service as ps
 from core import report_service as rs
@@ -211,6 +212,14 @@ class LocalBackend:
     def marcar_pack(self, product_id, es_pack=True):
         ps.marcar_pack(product_id, es_pack)
         return {"ok": True}
+
+
+    # etiquetas (Fase AU): mismos nombres que RemoteBackend
+    def datos_etiquetas(self, ids):
+        return etq.datos_etiquetas(ids)
+
+    def asignar_codigos_internos(self, ids):
+        return etq.asignar_codigos_internos(ids)
 
 
 class RemoteBackend(ApiClient):

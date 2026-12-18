@@ -315,6 +315,16 @@ class ApiClient:
         """Fase AT: packs armables y componentes limitantes."""
         return self._request("GET", f"/api/products/{int(product_id)}/disponibilidad")
 
+    # ---------- etiquetas (Fase AU) ----------
+    def datos_etiquetas(self, ids):
+        """Datos frescos de la Caja 1 para generar el PDF en esta caja. Solo admin."""
+        return self._request("POST", "/api/etiquetas/datos", json={"ids": list(ids)})
+
+    def asignar_codigos_internos(self, ids):
+        """Asigna códigos internos en la Caja 1; devuelve {id: código}."""
+        body = self._request("POST", "/api/etiquetas/codigos-internos", json={"ids": list(ids)})
+        return {int(k): v for k, v in body["codigos"].items()}
+
     # ---------- fiados (Fase Z: viven en la Caja 1) ----------
     def list_clientes_fiado(self, q="", solo_con_deuda=False):
         return self._request("GET", "/api/fiados/clientes",

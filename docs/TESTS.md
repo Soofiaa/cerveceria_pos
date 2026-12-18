@@ -5,7 +5,7 @@
 
 Generado el 2026-12-17.
 
-**Total de tests: 1273** en 65 archivos.
+**Total de tests: 1293** en 66 archivos.
 
 ## tests/test_anulacion_o.py (4)
 
@@ -513,6 +513,29 @@ Generado el 2026-12-17.
 - test_dividir_por_consumo_subcuenta_lleva_su_deposito_y_el_resto_el_suyo
 - test_neto_negativo_solo_efectivo_y_venta_guarda_el_negativo
 
+## tests/test_etiquetas_au.py (20)
+
+- test_precio_unidad_kilo_y_pack
+- test_deposito_envase_en_etiqueta
+- test_inactivo_y_comun_excluidos
+- test_cajero_no_genera_y_solo_lectura_si_ve
+- test_codigo_interno_idempotente_y_no_pisa
+- test_codigo_interno_colision_no_asigna_nada
+- test_copias_validadas_y_expansion
+- test_code128_valores_y_checksum
+- test_pdf_a4_21_por_hoja
+- test_pdf_rollos_una_por_pagina
+- test_pdf_sin_codigo_solo_nombre_y_precio
+- test_pdf_nombre_largo_no_se_sale
+- test_pdf_codigo_no_imprimible_error_claro
+- test_plantilla_recordada_en_config
+- test_remota_datos_y_asignacion_por_api
+- test_remota_cajero_y_solo_lectura_bloqueados
+- test_ui_seleccion_copias_y_generar
+- test_ui_copias_invalidas_no_genera
+- test_ui_buscar_categoria_y_marcar_todos
+- test_ui_cajero_no_genera
+
 ## tests/test_fase_y_nuevos.py (4)
 
 - test_cierre_conteo_ciego_y_diferencia
@@ -860,7 +883,7 @@ Generado el 2026-12-17.
 - test_config_rechaza_invalida_con_mensaje
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[None]
 - test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{roto]
-- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "rpWvw3GtFehCtTzG4JgQVbR745Hd7WLvlRG7-TCsWAPno7e1j4KpzRTAgw-234Ddu_amW3OSSGIUC0II4_g7Bw"}]
+- test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura[{"payload": {"version": 1, "licencia_id": "LIC-TEST", "local_nombre": "Bar \\u00d1and\\u00fa", "local_rut": "76.123.456-7", "plan": "mensual", "cajas": 2, "emitida_en": "2026-12-01", "vence_en": "2000-01-01", "aviso_dias": 7, "gracia_dias": 10}, "firma": "AFLkIujnednRt5R9DD8jbkButyOmqcuOCBWYM7C4O7F9IlIOZHO28zvgnC-MZwtV0I0RRyF2fim_-2rh4_HjBQ"}]
 - test_arranque_avisa_por_vencer
 - test_licencia_json_corrupto
 
