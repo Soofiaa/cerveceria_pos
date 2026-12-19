@@ -60,9 +60,12 @@ def _items(sale_id):
         return [r[0] for r in con.execute("SELECT id FROM sale_items WHERE sale_id=? ORDER BY id", (sale_id,))]
 
 
-def _sin_redondeo(tmp_path, monkeypatch):
+def _config_viejo_sin_redondeo(tmp_path, monkeypatch):
+    """config.json de antes de sacar la opcion, con "ninguno": debe ignorarse."""
+    import json
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
-    core_config.save_config(dict(core_config.DEFAULT_CONFIG, redondeo_efectivo="ninguno"))
+    (tmp_path / "config.json").write_text(
+        json.dumps(dict(core_config.DEFAULT_CONFIG, redondeo_efectivo="ninguno")), encoding="utf-8")
 
 
 # ---------- regla ----------
@@ -79,10 +82,11 @@ def test_ejemplos_del_enunciado(temp_db):
         assert _venta(_cobrar([(precio, 1, "unidad")]))[3] == esperado
 
 
-def test_por_defecto_legal_y_sin_redondeo_cobra_exacto(temp_db, tmp_path, monkeypatch):
-    assert core_config.DEFAULT_CONFIG["redondeo_efectivo"] == "legal" and core_config.redondeo_legal({})
-    _sin_redondeo(tmp_path, monkeypatch)
-    assert _venta(_cobrar([(1937, 1, "unidad")])) == (1937, 0, 0, 1937)
+def test_legal_siempre_config_viejo_ninguno_se_ignora(temp_db, tmp_path, monkeypatch):
+    assert "redondeo_efectivo" not in core_config.DEFAULT_CONFIG
+    _config_viejo_sin_redondeo(tmp_path, monkeypatch)
+    assert "redondeo_efectivo" not in core_config.load_config()  # la clave vieja se descarta
+    assert _venta(_cobrar([(1937, 1, "unidad")])) == (1937, 0, 3, 1940)  # redondea igual
 
 
 def test_descuento_antes_del_redondeo(temp_db):
@@ -196,11 +200,10 @@ def test_comprobante_muestra_redondeo_con_signo_y_vuelto(temp_db):
 
 
 def test_vista_previa_del_cobro():
-    assert pos_main.cobro_preview(1937, "efectivo", True) == (3, 1940)
-    assert pos_main.cobro_preview(1915, "efectivo", True) == (-5, 1910)
-    assert pos_main.cobro_preview(1937, "efectivo", False) == (0, 1937)
+    assert pos_main.cobro_preview(1937, "efectivo") == (3, 1940)
+    assert pos_main.cobro_preview(1915, "efectivo") == (-5, 1910)
     for metodo in ("credito", "debito", "transferencia", "fiado", "mixto"):
-        assert pos_main.cobro_preview(1937, metodo, True) == (0, 1937)
+        assert pos_main.cobro_preview(1937, metodo) == (0, 1937)
 
 
 # ---------- DTE (proveedor falso) ----------
@@ -231,7 +234,7 @@ def api(temp_db, tmp_path, monkeypatch):
 
 def test_api_config_y_paridad_con_local(api):
     cliente, _ = api
-    assert cliente.config()["redondeo_efectivo"] == "legal"
+    assert "redondeo_efectivo" not in cliente.config()  # ya no es configurable ni viaja por API
     remoto, _ = cliente.cobrar(_ticket([(1937, 1, "unidad")]), "efectivo", expected_total=1937)
     local, _ = LocalBackend().cobrar(_ticket([(1937, 1, "unidad")]), "efectivo", expected_total=1937)
     assert _venta(remoto) == _venta(local) == (1937, 0, 3, 1940)
@@ -242,12 +245,13 @@ def test_api_config_y_paridad_con_local(api):
     assert _venta(tarjeta)[2:] == (0, 1937)
 
 
-def test_api_sin_redondeo_lo_decide_la_caja_1(api):
+def test_api_config_viejo_ninguno_igual_redondea(api):
     cliente, _ = api
+    # Una Caja 1 con config.json viejo "ninguno": la clave se descarta al guardar y redondea igual.
     core_config.save_config(dict(core_config.load_config(), redondeo_efectivo="ninguno"))
-    assert cliente.config()["redondeo_efectivo"] == "ninguno"
+    assert "redondeo_efectivo" not in cliente.config()
     remoto, _ = cliente.cobrar(_ticket([(1937, 1, "unidad")]), "efectivo", expected_total=1937)
-    assert _venta(remoto)[2:] == (0, 1937)
+    assert _venta(remoto)[2:] == (3, 1940)
 
 
 def test_api_solo_lectura_bloquea(api):

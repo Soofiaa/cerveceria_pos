@@ -8,7 +8,6 @@ import asyncio
 
 import flet as ft
 
-from core import config as core_config
 from core import db_manager, envase_service as es
 from core import product_service as ps
 from core import ticket_service as ts
@@ -16,18 +15,12 @@ from tests.test_envases_as import _crear_turno_caja1, _licencia
 from tests.test_envases_as_ui import _btn, _pos_con, _textos, _walk
 
 
-def _sin_redondeo():
-    """Los montos fijos del pedido terminan en 0: el redondeo legal no los toca, pero lo apago
-    para que el test mida solo la formula de envases."""
-    cfg = core_config.load_config()
-    cfg["redondeo_legal"] = False
-    core_config.save_config(cfg)
+# Los montos fijos del escenario terminan en 0: el redondeo legal (siempre activo) no los toca.
 
 
 def _escenario(deposito=150, precio=1000, unidades=2):
     _licencia(1)
     _crear_turno_caja1()
-    _sin_redondeo()
     b = es.crear_tipo("Botella", deposito)
     p = ps.create_product("Cerveza", precio, barcode="7801", stock=100)
     es.asignar_envase_a_producto(p, b["id"])

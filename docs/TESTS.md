@@ -1198,7 +1198,7 @@ Generado el 2026-12-17.
 - test_tabla_completa_0_a_9[8-2]
 - test_tabla_completa_0_a_9[9-1]
 - test_ejemplos_del_enunciado
-- test_por_defecto_legal_y_sin_redondeo_cobra_exacto
+- test_legal_siempre_config_viejo_ninguno_se_ignora
 - test_descuento_antes_del_redondeo
 - test_medios_que_no_redondean[credito]
 - test_medios_que_no_redondean[debito]
@@ -1216,7 +1216,7 @@ Generado el 2026-12-17.
 - test_vista_previa_del_cobro
 - test_dte_va_por_las_lineas_y_las_notas_suman_la_boleta
 - test_api_config_y_paridad_con_local
-- test_api_sin_redondeo_lo_decide_la_caja_1
+- test_api_config_viejo_ninguno_igual_redondea
 - test_api_solo_lectura_bloquea
 - test_pantalla_cobra_redondeado_en_caja_cliente
 - test_migracion_dos_veces_deja_lo_viejo_en_cero

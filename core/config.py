@@ -26,8 +26,7 @@ DEFAULT_CONFIG = {
     "fiados_enabled": True,
     # Fase AN: inventario activado por defecto; apagarlo no borra stock, kardex ni compras.
     "inventario_enabled": True,
-    # Fase AJ: redondeo del efectivo (Ley 20.956): "legal" por defecto o "ninguno".
-    "redondeo_efectivo": "legal",
+    # El redondeo legal del efectivo (Ley 20.956) va siempre: no es configurable.
     # Boletas electronicas (Fase S): preparacion interna, sin proveedor real.
     # dte_enabled=False por defecto: la app se comporta exactamente como hoy.
     "dte_enabled": False,
@@ -69,12 +68,6 @@ def inventario_enabled(cfg=None):
 def exigir_inventario():
     if not inventario_enabled():
         raise InventarioApagadoError(MSG_INVENTARIO_APAGADO)
-
-
-def redondeo_legal(cfg=None):
-    """Redondeo legal del efectivo activado por defecto; solo "ninguno" lo apaga."""
-    cfg = load_config() if cfg is None else cfg
-    return cfg.get("redondeo_efectivo", "legal") != "ninguno"
 
 
 def clean_table_names(names):
@@ -201,7 +194,9 @@ def load_config(config_path=None):
             data = json.load(f)
             if not isinstance(data, dict):
                 raise ValueError("JSON no es un diccionario.")
-            return {**copy.deepcopy(DEFAULT_CONFIG), **data}
+            cfg = {**copy.deepcopy(DEFAULT_CONFIG), **data}
+            cfg.pop("redondeo_efectivo", None)  # clave vieja: el redondeo legal ya no se apaga
+            return cfg
     except (json.JSONDecodeError, ValueError, UnicodeDecodeError):
         # Se conserva el archivo dañado como evidencia (fuera del with: en Windows no se renombra abierto).
         stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
@@ -226,6 +221,7 @@ def save_config(config, config_path=None, interno=False):
     if config_path is None:
         config_path = CONFIG_PATH
     
+    config = {k: v for k, v in config.items() if k != "redondeo_efectivo"}  # clave vieja, fuera
     os.makedirs(os.path.dirname(config_path), exist_ok=True)
     tmp_path = f"{config_path}.tmp"
     with open(tmp_path, 'w', encoding='utf-8') as f:

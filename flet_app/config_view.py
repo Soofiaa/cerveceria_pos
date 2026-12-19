@@ -179,23 +179,6 @@ class ConfigView(ft.Column):
             tight=True,
         )
 
-        # Redondeo del efectivo (Fase AJ). En una caja adicional se configura en la Caja 1.
-        self.dd_redondeo = ft.Dropdown(
-            label="Redondeo del efectivo", tooltip="Redondeo del efectivo", width=320, color=colors["text"],
-            value="ninguno" if cfg.get("redondeo_efectivo") == "ninguno" else "legal",
-            options=[ft.DropdownOption(key="legal", text="Redondeo legal (a la decena)"),
-                     ft.DropdownOption(key="ninguno", text="Sin redondeo")],
-            disabled=self.is_remote,
-        )
-        self.redondeo_box = ft.Column(
-            [_caps("Redondeo del efectivo", colors),
-             ft.Text("El redondeo se configura en la Caja 1." if self.is_remote else
-                     "Solo pagos en efectivo: 1 a 5 baja a la decena, 6 a 9 sube. Tarjeta, "
-                     "transferencia, fiado y mixto no se redondean.", size=12, color=colors["secondary"])]
-            + ([] if self.is_remote else [self.dd_redondeo]),
-            tight=True,
-        )
-
         # Boleta electronica (Fase S). En una caja adicional se configura en la Caja 1.
         self.sw_dte = ft.Switch(label="Emitir boleta electrónica", value=bool(cfg.get("dte_enabled")),
                                 on_change=self._sync_dte_warning)
@@ -451,7 +434,6 @@ class ConfigView(ft.Column):
             ft.Divider(),
             self.fiados_box,
             self.inventario_box,
-            self.redondeo_box,
             ft.Divider(),
             self.envases_box,
             ft.Divider(),
@@ -932,7 +914,6 @@ class ConfigView(ft.Column):
                 "dte_enabled": bool(self.sw_dte.value),
                 "fiados_enabled": bool(self.sw_fiados.value),
                 "inventario_enabled": bool(self.sw_inventario.value),
-                "redondeo_efectivo": "ninguno" if self.dd_redondeo.value == "ninguno" else "legal",
                 "tables": core_config.clean_table_names((self.in_tables.value or "").splitlines()),
                 "dte_proveedor": "openfactura" if self.dd_dte_proveedor.value == "openfactura" else "",
                 "dte_ambiente": "produccion" if self.dd_dte_ambiente.value == "produccion" else "sandbox",
@@ -978,7 +959,7 @@ class ConfigView(ft.Column):
                "in_smtp_host", "in_smtp_port", "in_smtp_user", "in_smtp_pass", "in_tables",
                "in_of_apikey", "in_dte_giro", "in_dte_comuna", "in_dte_sucur", "in_dte_acteco")
     _DROPS = ("dd_prefix", "dd_mode", "dd_printer", "dd_paper", "dd_smtp_sec", "dd_caja_mode",
-              "dd_dte_proveedor", "dd_dte_ambiente", "dd_redondeo", "dd_pagina")
+              "dd_dte_proveedor", "dd_dte_ambiente", "dd_pagina")
 
     def snapshot(self):
         """Lo escrito (aun sin guardar), para no perderlo al cambiar de tema."""
