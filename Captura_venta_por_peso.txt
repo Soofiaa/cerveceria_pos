@@ -1,5 +1,0 @@
-Peso (en gramos): campo de entrada
-Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350.
-Total sin redondeo: $3.497
-Después de redondeo: $3.500
-Tipo de producto: producto por peso
