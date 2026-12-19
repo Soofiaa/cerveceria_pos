@@ -471,10 +471,10 @@ def cobrar_ticket(
         else:
             monto_efectivo = None
 
-        # Fase AJ: solo el efectivo puro se redondea, despues del descuento y segun la Caja 1.
+        # Solo el efectivo puro se redondea (legal, siempre), despues del descuento.
         # Las lineas no cambian: el ajuste vive en la cabecera (total = subtotal - descuento + redondeo).
         redondeo = 0
-        if final_pay_method == "efectivo" and core_config.redondeo_legal():
+        if final_pay_method == "efectivo":
             redondeo = _redondeo_neto(total)
         total += redondeo
 
@@ -528,9 +528,9 @@ def validar_pagos(neto: int, pagos) -> List[Tuple[str, int]]:
     return out
 
 
-def redondeo_por_monto(pagos: List[Tuple[str, int]], legal: bool) -> int:
-    """Fase AM: solo si todos pagan en efectivo se redondea, una vez sobre el total."""
-    if legal and all(m == "efectivo" for m, _ in pagos):
+def redondeo_por_monto(pagos: List[Tuple[str, int]]) -> int:
+    """Fase AM: solo si todos pagan en efectivo se redondea (legal, siempre), una vez."""
+    if all(m == "efectivo" for m, _ in pagos):
         return redondeo_efectivo(sum(x for _, x in pagos))
     return 0
 
@@ -548,7 +548,7 @@ def cobrar_por_monto(
 ) -> Tuple[int, List[Dict[str, Any]]]:
     """Fase AM: una sola venta por todo el ticket pagada por varios (pay_method='dividido').
     Cada pagador queda en venta_pagos (orden, medio, monto). La suma debe ser exacta al neto;
-    todo o nada. Si todos pagan en efectivo y la Caja 1 redondea, el ajuste va una vez sobre el
+    todo o nada. Si todos pagan en efectivo, el redondeo legal va una vez sobre el
     total y se suma al ultimo pagador en efectivo (venta_pagos cuadra con sales.total)."""
     user_id, turno_id, autorizado_por = _inicio_cobro(user_id, turno_id, descuento_tipo, pin_admin)
     with get_conn() as con:
@@ -567,7 +567,7 @@ def cobrar_por_monto(
         if neto <= 0:
             raise ValueError("Con más envases devueltos que lo comprado, solo se puede devolver en efectivo.")
         validos = validar_pagos(neto, pagos)
-        redondeo = redondeo_por_monto(validos, core_config.redondeo_legal())
+        redondeo = redondeo_por_monto(validos)
         if redondeo:
             medio, monto = validos[-1]
             validos[-1] = (medio, monto + redondeo)

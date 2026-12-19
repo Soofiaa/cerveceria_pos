@@ -380,10 +380,10 @@ def deposito_seleccion(lineas, seleccion):
     return total
 
 
-def cobro_preview(neto, method, legal):
-    """Fase AJ: (redondeo, a_pagar) que vera la cajera. Solo el efectivo puro se redondea;
-    el servicio lo vuelve a calcular dentro del cobro."""
-    redondeo = core_sales.redondeo_efectivo(neto) if method == "efectivo" and legal else 0
+def cobro_preview(neto, method):
+    """(redondeo, a_pagar) que vera la cajera. Solo el efectivo puro se redondea, legal
+    siempre; el servicio lo vuelve a calcular dentro del cobro."""
+    redondeo = core_sales.redondeo_efectivo(neto) if method == "efectivo" else 0
     return redondeo, neto + redondeo
 
 
@@ -416,7 +416,7 @@ def consumo_preview(items, textos):
     return seleccion, subtotal, f"Subcuenta: {fmt_money(subtotal)}"
 
 
-def monto_preview(neto, filas, legal):
+def monto_preview(neto, filas):
     """Fase AM, dividir por monto: (pagos | None, mensaje, redondeo). filas = [(medio, texto)].
     Bloquea mientras la suma no sea exacta al neto y dice cuanto falta o sobra."""
     pagos = [{"medio": m, "monto": parse_price(t)} for m, t in filas]
@@ -428,7 +428,7 @@ def monto_preview(neto, filas, legal):
         validos = core_sales.validar_pagos(neto, pagos)
     except ValueError as exc:
         return None, str(exc), 0
-    redondeo = core_sales.redondeo_por_monto(validos, legal)
+    redondeo = core_sales.redondeo_por_monto(validos)
     msg = f"Cuadra: {fmt_money(neto)}."
     if redondeo:
         msg += (f" Redondeo {'+' if redondeo > 0 else ''}{fmt_money(redondeo)}: el último paga "
@@ -880,14 +880,6 @@ def main(page: ft.Page, restore=None):
         except (SinConexion, ApiError):
             return True
         return bool(cfg_now.get("fiados_enabled", True))
-
-    def redondeo_legal():
-        """Fase AJ: redondeo del efectivo segun la Caja 1; legal por defecto."""
-        try:
-            cfg_now = backend.config() if backend.is_remote else core_config.load_config()
-        except (SinConexion, ApiError):
-            return True
-        return core_config.redondeo_legal(cfg_now)
 
     def envases_tipos(solo_activos=True):
         """Fase AS: tipos de envase (de la Caja 1 por API en cliente). [] sin conexion o sin funcion."""
@@ -1952,7 +1944,6 @@ def main(page: ft.Page, restore=None):
             # Los avisos de stock son del ticket entero; en una subcuenta llegan con la venta.
             warnings = backend.stock_warnings_for_ticket(tid) if seleccion is None else []
             state = {"charging": False}
-            legal = redondeo_legal()
             # Fase AS: con neto negativo (devoluciones > compra) solo se permite efectivo.
             neto_negativo = total < 0
 
@@ -2030,7 +2021,7 @@ def main(page: ft.Page, restore=None):
                 desc_pin.visible = con_desc and not core_session.es_admin()
                 descuento, desc_msg = descuento_actual()
                 _neto_prod, neto = totales_cobro(subtotal_productos, descuento or 0, env_neto)
-                redondeo, a_pagar = cobro_preview(neto, metodo.value, legal)
+                redondeo, a_pagar = cobro_preview(neto, metodo.value)
                 total_lbl.value = fmt_money(a_pagar)
                 if descuento or redondeo or env_neto:
                     partes = [f"Subtotal {fmt_money(subtotal_productos)}"]
@@ -2114,7 +2105,7 @@ def main(page: ft.Page, restore=None):
                 received = parse_price(recibido.value)
                 descuento, _msg = descuento_actual()
                 _neto_prod, neto = totales_cobro(subtotal_productos, descuento or 0, env_neto)
-                _redondeo, neto = cobro_preview(neto, method, legal)
+                _redondeo, neto = cobro_preview(neto, method)
                 if confirmar_btn.disabled or descuento is None or (method == "efectivo" and received < neto):
                     # Enter con monto insuficiente: Flutter saca el foco del
                     # campo al enviar; se devuelve para que siga escribiendo.
@@ -2301,7 +2292,6 @@ def main(page: ft.Page, restore=None):
         refresh_envases(tid)
         env_neto = env_state["neto"]
         total = subtotal_productos + env_neto
-        legal = redondeo_legal()
         dlg = ft.AlertDialog(title=ft.Text("Dividir cuenta", color=TEXT), bgcolor=WHITE)
 
         # --- Por consumo ---
@@ -2395,7 +2385,7 @@ def main(page: ft.Page, restore=None):
                 monto_lbl.value, ok = "", False
             else:
                 neto_lbl.value = fmt_money(neto)
-                pagos, msg, _r = monto_preview(neto, [(m.value, c.value) for m, c, _f in pagadores], legal)
+                pagos, msg, _r = monto_preview(neto, [(m.value, c.value) for m, c, _f in pagadores])
                 monto_lbl.value, ok = msg, pagos is not None
             monto_lbl.color = PRIMARY if ok else ERROR
             pin_ok = not desc_pin.visible or bool((desc_pin.value or "").strip())
@@ -2439,7 +2429,7 @@ def main(page: ft.Page, restore=None):
             if state["charging"] or monto_btn.disabled:
                 return
             neto, descuento, _msg = neto_actual()
-            pagos, _m, _r = monto_preview(neto, [(m.value, c.value) for m, c, _f in pagadores], legal)
+            pagos, _m, _r = monto_preview(neto, [(m.value, c.value) for m, c, _f in pagadores])
             if pagos is None:
                 return
             state["charging"] = True

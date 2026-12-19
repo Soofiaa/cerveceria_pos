@@ -6,7 +6,6 @@ from datetime import date
 
 import pytest
 
-from core import config as core_config
 from core import db_manager, licencia, session, turno_service
 from core import fiado_service as fs
 from core import product_service as ps
@@ -47,11 +46,6 @@ def _ventas():
 
 def _turno():
     return turno_service.get_open_turn(1, "Caja 1")["id"]
-
-
-def _sin_redondeo(tmp_path, monkeypatch):
-    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
-    core_config.save_config(dict(core_config.DEFAULT_CONFIG, redondeo_efectivo="ninguno"))
 
 
 # ---------- Por consumo ----------
@@ -181,8 +175,7 @@ def test_por_monto_bloqueado_si_no_cuadra(temp_db, pagos, msg):
     assert _ventas() == 0 and ts.get_ticket(tid) is not None
 
 
-def test_por_monto_suma_exacta_una_venta_con_sus_pagos(temp_db, tmp_path, monkeypatch):
-    _sin_redondeo(tmp_path, monkeypatch)
+def test_por_monto_suma_exacta_una_venta_con_sus_pagos(temp_db):
     tid, _ = _ticket([(1000, 3, "unidad")], mesa="Mesa 2")
     sale_id, _ = ss.cobrar_por_monto(tid, [{"medio": "efectivo", "monto": 1001}, {"medio": "credito", "monto": 999},
                                            {"medio": "transferencia", "monto": 1000}], expected_total=3000)
@@ -237,8 +230,7 @@ def test_por_monto_sin_turno_no_cobra(temp_db):
 
 
 # ---------- Contabilidad ----------
-def test_cierre_e_historial_sin_doble_conteo(temp_db, tmp_path, monkeypatch):
-    _sin_redondeo(tmp_path, monkeypatch)
+def test_cierre_e_historial_sin_doble_conteo(temp_db):
     turno = _turno()
     tid, _ = _ticket([(1000, 3, "unidad")])
     ss.cobrar_por_monto(tid, [{"medio": "efectivo", "monto": 1200}, {"medio": "debito", "monto": 1000},
@@ -335,11 +327,11 @@ def test_consumo_preview_y_monto_preview():
     assert pos_main.consumo_preview(items, ["4", ""])[0] is None
     assert "quedan" in pos_main.consumo_preview(items, ["4", ""])[2]
     assert pos_main.consumo_preview(items, ["", ""])[0] is None
-    assert pos_main.monto_preview(3000, [("debito", "1.000"), ("debito", "1.500")], False)[1] == "Faltan $500."
-    assert pos_main.monto_preview(3000, [("debito", "2.000"), ("debito", "1.500")], False)[1] == "Sobran $500."
-    pagos, msg, red = pos_main.monto_preview(1937, [("efectivo", "969"), ("efectivo", "968")], True)
+    assert pos_main.monto_preview(3000, [("debito", "1.000"), ("debito", "1.500")])[1] == "Faltan $500."
+    assert pos_main.monto_preview(3000, [("debito", "2.000"), ("debito", "1.500")])[1] == "Sobran $500."
+    pagos, msg, red = pos_main.monto_preview(1937, [("efectivo", "969"), ("efectivo", "968")])
     assert pagos and red == 3 and "$971" in msg
-    assert pos_main.monto_preview(1937, [("efectivo", "969"), ("credito", "968")], True)[2] == 0
+    assert pos_main.monto_preview(1937, [("efectivo", "969"), ("credito", "968")])[2] == 0
 
 
 def _walk(c):
