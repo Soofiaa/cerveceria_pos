@@ -45,7 +45,7 @@ from core import session as core_session  # noqa: E402
 from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logica pura, sin base)
 from core import product_service as core_products  # noqa: E402
 from flet_app import turnos_view  # noqa: E402
-from flet_app import primer_inicio, usuarios_view  # noqa: E402
+from flet_app import ayuda, primer_inicio, usuarios_view  # noqa: E402
 from core.utils_format import fmt_money, parse_money  # noqa: E402
 from core.venta_peso import (  # noqa: E402
     PASO_GRAMOS, PESO, UNIDAD, fmt_linea, fmt_precio, fmt_qty, parse_peso, resumen_cantidades, total_peso,
@@ -3123,6 +3123,10 @@ def main(page: ft.Page, restore=None):
                 ft.Container(expand=True),
                 user_lbl,
                 users_btn,
+                # Ayuda: visible siempre, para administrador y cajero.
+                ft.TextButton("Ayuda", icon=ft.Icons.HELP_OUTLINE,
+                              on_click=lambda e: ayuda.abrir_ayuda(page, _colors()),
+                              style=ft.ButtonStyle(color=PRIMARY)),
                 ft.TextButton("Cambiar usuario", icon=ft.Icons.SWITCH_ACCOUNT, on_click=change_user,
                               style=ft.ButtonStyle(color=PRIMARY)),
                 lic_badge,
