@@ -176,7 +176,7 @@ def open_users_admin(page):
     """Gestion de usuarios (solo admin, solo en la base local / Caja 1)."""
     lista = ft.Column(tight=True, spacing=4, scroll=ft.ScrollMode.AUTO, height=260)
     msg = ft.Text("", size=12)
-    nombre = ft.TextField(label="Nombre", width=160)
+    nombre = ft.TextField(label="Nombre", width=200)
     rol = ft.Dropdown(label="Rol", width=130, value="cajero", tooltip="Rol",
                       options=[ft.DropdownOption(key="cajero", text="Cajero"),
                                ft.DropdownOption(key="admin", text="Admin")])
@@ -234,7 +234,11 @@ def open_users_admin(page):
     dlg = ft.AlertDialog(
         title=ft.Text("Usuarios"),
         content=ft.Column([lista, ft.Divider(), ft.Text("Nuevo usuario", weight=ft.FontWeight.BOLD),
-                           ft.Row([nombre, rol, pin]), msg], tight=True, width=560),
+                           ft.Row([nombre, rol, pin]),
+                           ft.Text("Cajero: vende y ve productos. Administrador: además configura, "
+                                   "ve reportes y anula ventas. El PIN es de 4 a 6 números y "
+                                   "es su clave para entrar.", size=12),
+                           msg], tight=True, width=600),
         actions=[ft.FilledButton("Crear usuario", on_click=crear),
                  ft.TextButton("Cerrar", on_click=lambda e: _close(page, dlg))],
     )
