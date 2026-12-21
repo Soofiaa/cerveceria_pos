@@ -46,7 +46,7 @@ $falta = @()
 foreach ($p in "flet", "flask", "requests", "fpdf", "win32", "win32com", "pywin32_system32", "cryptography", "PIL", "qrcode") {
     if (-not (Test-Path (Join-Path $release "site-packages\$p"))) { $falta += $p }
 }
-foreach ($p in "MiPOS.exe", "python312.dll", "app\flet_entry.pyc", "app\core\respaldo_service.pyc", "app\flet_app\main.pyc", "app\assets\icon.ico") {
+foreach ($p in "MiPOS.exe", "python312.dll", "app\flet_entry.pyc", "app\core\respaldo_service.pyc", "app\flet_app\main.pyc", "app\assets\icon.ico", "app\assets\manual\pagina-01.webp", "app\assets\manual\pagina-24.webp", "app\assets\manual\manual-mi-pos.pdf") {
     if (-not (Test-Path (Join-Path $release $p))) { $falta += $p }
 }
 if ($falta) { throw "Faltan en el paquete: $($falta -join ', ')" }
