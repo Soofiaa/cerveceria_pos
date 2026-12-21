@@ -87,7 +87,7 @@ def _motivo_login(exc):
     return "Sin conexión con la Caja 1: no se puede iniciar sesión."
 
 
-def open_login(page, backend, on_done):
+def open_login(page, backend, on_done, on_cancel=None):
     """Elegir usuario e ingresar PIN. En una caja cliente valida contra la Caja 1."""
     error = ft.Text("", color=ft.Colors.RED_700, size=12)
     try:
@@ -118,9 +118,15 @@ def open_login(page, backend, on_done):
 
     def reintentar(e=None):
         _close(page, dlg)
-        open_login(page, backend, on_done)
+        open_login(page, backend, on_done, on_cancel)
 
     actions = [ft.TextButton("Reintentar", on_click=reintentar), ft.FilledButton("Entrar", on_click=entrar)]
+    if on_cancel is not None:
+        # Cambiar usuario con sesion activa: cancelar vuelve a esa sesion, no desconecta.
+        def cancelar(e=None):
+            _close(page, dlg)
+            on_cancel()
+        actions.insert(0, ft.TextButton("Cancelar", on_click=cancelar))
     if backend.is_remote:
         # Sin sesion solo se puede corregir la conexion; el resto de Configuracion es de admin.
         actions.insert(0, ft.TextButton("Conexión con la Caja 1", icon=ft.Icons.LAN,
@@ -173,12 +179,12 @@ def open_connection(page, backend, login_dlg, reabrir_login):
     _open(page, sub)
 
 
-def require_session(page, backend, on_done):
+def require_session(page, backend, on_done, on_cancel=None):
     """Pide crear el admin (solo base local y sin usuarios) o iniciar sesion."""
     if not backend.is_remote and not us.has_admin():
         open_first_admin(page, lambda u: (session.iniciar(u), on_done()))
     else:
-        open_login(page, backend, lambda u: (session.iniciar(u), on_done()))
+        open_login(page, backend, lambda u: (session.iniciar(u), on_done()), on_cancel)
 
 
 def open_users_admin(page):

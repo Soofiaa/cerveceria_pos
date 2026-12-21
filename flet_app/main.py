@@ -2911,10 +2911,9 @@ def main(page: ft.Page, restore=None):
             turnos_view.open_turn_dialog(page, lambda: page.update(), backend)
 
     def change_user(e=None):
-        core_session.cerrar()
-        paint_session()
-        page.update()
-        usuarios_view.require_session(page, backend, after_login)
+        # No cerrar la sesion todavia: si cancela, sigue como estaba.
+        usuarios_view.require_session(page, backend, after_login,
+                                      on_cancel=lambda: (paint_session(), page.update()))
 
     def apply_view(name):
         """Muestra la vista `name` en el area central (sin foco)."""
