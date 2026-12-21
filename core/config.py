@@ -11,6 +11,9 @@ CONFIG_PATH = os.path.join(USER_DATA_DIR, "config.json")
 
 DEFAULT_CONFIG = {
     "business_name": "Mi POS",
+    # Primer inicio: tipo de negocio elegido ("almacen", "restoran", "otro").
+    # "" = todavia no se pregunta (solo en instalacion nueva).
+    "tipo_negocio": "",
     "rut": "",
     "address": "",
     "phone": "",
@@ -43,6 +46,31 @@ DEFAULT_CONFIG = {
 }
 
 MOSTRADOR = "Mostrador"
+
+# Perfiles de primer inicio: ajustes que se aplican al elegir tipo de negocio.
+# No borran productos ni ventas; solo prenden/apagan funciones y pagina inicial.
+PERFILES_NEGOCIO = {
+    "almacen": {"tables_enabled": False, "pagina_inicial": "productos",
+                "fiados_enabled": True, "inventario_enabled": True},
+    "restoran": {"tables_enabled": True, "pagina_inicial": "mesas",
+                 "fiados_enabled": True, "inventario_enabled": True},
+    "otro": {},
+}
+ETIQUETAS_NEGOCIO = {
+    "almacen": "Cervecería, supermercado o almacén",
+    "restoran": "Restorán o cafetería",
+    "otro": "Otro (configuro yo)",
+}
+
+
+def aplicar_perfil_negocio(cfg, tipo):
+    """Devuelve una copia de cfg con el perfil del tipo aplicado y registrado."""
+    if tipo not in PERFILES_NEGOCIO:
+        raise ValueError(f"Tipo de negocio desconocido: {tipo}")
+    nueva = copy.deepcopy(cfg)
+    nueva.update(PERFILES_NEGOCIO[tipo])
+    nueva["tipo_negocio"] = tipo
+    return nueva
 
 
 def fiados_enabled(cfg=None):

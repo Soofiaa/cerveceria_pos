@@ -28,6 +28,7 @@ from core.utils_format import fmt_fecha_hora
 from flet_app import boletas as bol
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
+from flet_app import primer_inicio
 from flet_app.envases_view import EnvasesConfig
 from flet_app.theme import THEMES
 
@@ -417,6 +418,14 @@ class ConfigView(ft.Column):
             [_caps("Envases retornables", colors),
              ft.Text("Los envases se configuran en la Caja 1.", size=12, color=colors["secondary"])], tight=True)
 
+        # Tipo de negocio: reaplicar el perfil de primer inicio sin borrar datos.
+        self.tipo_negocio_lbl = ft.Text("", size=13, color=colors["text"])
+        self.btn_tipo_negocio = ft.OutlinedButton(
+            "Cambiar tipo de negocio", icon=ft.Icons.STOREFRONT, height=48,
+            on_click=lambda e: primer_inicio.abrir_dialogo_tipo_negocio(
+                page, self.colors, on_done=self._tipo_negocio_aplicado))
+        self._show_tipo_negocio()
+
         self.msg = ft.Text("", color=colors["secondary"])
         self.btn_guardar = ft.FilledButton("Guardar", on_click=self._ask_save)
 
@@ -428,6 +437,8 @@ class ConfigView(ft.Column):
             ft.Row([self.in_rut, self.in_phone], spacing=12),
             self.in_address,
             self.in_logo,
+            self.tipo_negocio_lbl,
+            self.btn_tipo_negocio,
             ft.Divider(),
             _caps("Formato de ticket", colors),
             self.dd_prefix,
@@ -474,6 +485,18 @@ class ConfigView(ft.Column):
             self.msg,
         ]
         self.apply_colors(colors)
+
+    def _show_tipo_negocio(self):
+        tipo = core_config.load_config().get("tipo_negocio") or ""
+        etiqueta = core_config.ETIQUETAS_NEGOCIO.get(tipo, "sin elegir")
+        self.tipo_negocio_lbl.value = f"Tipo de negocio: {etiqueta}"
+
+    def _tipo_negocio_aplicado(self, tipo):
+        self._show_tipo_negocio()
+        self.msg.value = "Tipo de negocio aplicado. Revisa mesas y fiados más abajo."
+        if self._on_saved:
+            self._on_saved(core_config.load_config())
+        self._page.update()
 
     def _field(self, label, value, width=400, disabled=False):
         return ft.TextField(label=label, value=value, width=width, color=self.colors["text"], disabled=disabled)

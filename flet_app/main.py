@@ -44,7 +44,7 @@ from core import licencia as core_licencia  # noqa: E402
 from core import session as core_session  # noqa: E402
 from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logica pura, sin base)
 from flet_app import turnos_view  # noqa: E402
-from flet_app import usuarios_view  # noqa: E402
+from flet_app import primer_inicio, usuarios_view  # noqa: E402
 from core.utils_format import fmt_money, parse_money  # noqa: E402
 from core.venta_peso import (  # noqa: E402
     PASO_GRAMOS, PESO, UNIDAD, fmt_linea, fmt_precio, fmt_qty, parse_peso, resumen_cantidades, total_peso,
@@ -533,6 +533,8 @@ def main(page: ft.Page, restore=None):
     # En modo cliente el backend es la API de la Caja 1 y NO se abre ninguna
     # base local. Al reconstruir por cambio de tema se reutiliza el mismo.
     backend = restore.get("backend") or make_backend(get_caja_settings())
+    # Instalacion nueva = todavia no existe config.json (load_config lo crea).
+    instalacion_nueva = not restore and not os.path.exists(core_config.CONFIG_PATH)
     cfg = core_config.load_config()
     business_name = (cfg.get("business_name") or "Mi POS").strip() or "Mi POS"
     current_theme = {"name": theme_name}
@@ -2889,6 +2891,16 @@ def main(page: ft.Page, restore=None):
         paint_session()
         refresh_hoy()
         page.update()
+        # Primer inicio: en instalacion nueva el admin elige el tipo de negocio
+        # antes de abrir turno; el perfil deja mesas/fiados/pagina inicial listos.
+        if (instalacion_nueva and not backend.is_remote and core_session.es_admin()
+                and not core_config.load_config().get("tipo_negocio")):
+            primer_inicio.abrir_dialogo_tipo_negocio(
+                page, _colors(), on_done=lambda tipo: _pedir_turno_si_falta())
+            return
+        _pedir_turno_si_falta()
+
+    def _pedir_turno_si_falta():
         # Fase Y: tras login, si no hay turno abierto, pedir fondo inicial.
         # Fase AR: la caja cliente tambien, pero su turno vive en la Caja 1 (API).
         try:
