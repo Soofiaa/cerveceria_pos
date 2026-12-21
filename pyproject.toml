@@ -4,7 +4,7 @@
 
 [project]
 name = "mi_pos"
-version = "0.1.0"
+version = "0.2.0"
 description = "Mi POS - punto de venta"
 # pywin32==308 solo tiene ruedas hasta Python 3.12; Flet empaqueta 3.14 por defecto.
 requires-python = ">=3.12,<3.13"
