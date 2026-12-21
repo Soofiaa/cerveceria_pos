@@ -124,6 +124,9 @@ class ConfigView(ft.Column):
         self.in_address = self._field("Dirección", cfg.get("address", ""), disabled=self.is_remote)
         self.in_phone = self._field("Teléfono", cfg.get("phone", ""), disabled=self.is_remote)
         self.in_logo = self._field("Logo del negocio (opcional)", cfg.get("logo_path", ""), disabled=self.is_remote)
+        self.logo_picker = ft.FilePicker()  # servicio: se registra solo en la pagina
+        self.btn_logo = ft.OutlinedButton("Elegir imagen", icon=ft.Icons.IMAGE_OUTLINED,
+                                          disabled=self.is_remote, on_click=self._pick_logo)
         self.business_note = ft.Text(business_note, size=12, color=colors["secondary"], visible=self.is_remote)
 
         prefix = cfg.get("ticket_prefix", "Ticket")
@@ -171,6 +174,19 @@ class ConfigView(ft.Column):
             [_caps("Fiados", colors)]
             + ([ft.Text("Los fiados se configuran en la Caja 1.", size=12, color=colors["secondary"])]
                if self.is_remote else [self.sw_fiados]),
+            tight=True,
+        )
+
+        # Propina opcional: apagada por defecto; no es venta ni ganancia.
+        self.sw_propina = ft.Switch(label="Permitir propina", value=core_config.propina_enabled(cfg),
+                                    disabled=self.is_remote)
+        self.propina_box = ft.Column(
+            [_caps("Propina", colors)]
+            + ([ft.Text("La propina se configura en la Caja 1.", size=12, color=colors["secondary"])]
+               if self.is_remote else [
+                   self.sw_propina,
+                   ft.Text("Al cobrar se sugiere el 10% y se puede cambiar o dejar en $0. "
+                           "La propina no cuenta como venta ni ganancia.", size=12, color=colors["secondary"])]),
             tight=True,
         )
 
@@ -437,7 +453,8 @@ class ConfigView(ft.Column):
         self._secciones = {
             "Negocio": ft.Column([
                 _caps("Datos del negocio", colors), self.business_note, self.in_name,
-                ft.Row([self.in_rut, self.in_phone], spacing=12), self.in_address, self.in_logo,
+                ft.Row([self.in_rut, self.in_phone], spacing=12), self.in_address,
+                ft.Row([self.in_logo, self.btn_logo], spacing=12),
                 self.tipo_negocio_lbl, self.btn_tipo_negocio, ft.Divider(),
                 _caps("Tema visual", colors), self.theme_row,
             ], tight=True, spacing=10),
@@ -446,7 +463,7 @@ class ConfigView(ft.Column):
                 ft.Text("Las cuentas nuevas se llaman «Ticket N» o «Mesa N» con el número libre más bajo.",
                         size=12, color=colors["secondary"]),
                 ft.Divider(), self.tables_box, ft.Divider(), self.fiados_box,
-                self.inventario_box, ft.Divider(), self.envases_box,
+                self.inventario_box, ft.Divider(), self.propina_box, ft.Divider(), self.envases_box,
             ], tight=True, spacing=10, visible=False),
             "Cajas": ft.Column([
                 _caps("Las cajas del local", colors),
@@ -643,6 +660,23 @@ class ConfigView(ft.Column):
             self.qr_img.src = ""
             self.qr_img.visible = False
             self.qr_no_img.visible = True
+
+    async def _pick_logo(self, e=None):
+        try:
+            files = await self.logo_picker.pick_files(
+                dialog_title="Elegir imagen del logo",
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["png", "jpg", "jpeg", "webp", "bmp"],
+            )
+        except Exception as exc:
+            self.msg.value = f"No se pudo abrir el diálogo: {exc}"
+            self.msg.color = self.colors["danger"]
+            self._page.update()
+            return
+        if not files or not files[0].path:
+            return
+        self.in_logo.value = files[0].path
+        self._page.update()
 
     # ---------- Licencia ----------
     def _show_licencia(self, resultado):
@@ -999,6 +1033,7 @@ class ConfigView(ft.Column):
                 "dte_enabled": bool(self.sw_dte.value),
                 "fiados_enabled": bool(self.sw_fiados.value),
                 "inventario_enabled": bool(self.sw_inventario.value),
+                "propina_enabled": bool(self.sw_propina.value),
                 "tables": core_config.clean_table_names((self.in_tables.value or "").splitlines()),
                 "dte_proveedor": "openfactura" if self.dd_dte_proveedor.value == "openfactura" else "",
                 "dte_ambiente": "produccion" if self.dd_dte_ambiente.value == "produccion" else "sandbox",

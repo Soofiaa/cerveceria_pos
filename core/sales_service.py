@@ -382,6 +382,17 @@ def _cerrar_lineas(con, cur, ticket_id, lineas, parcial):
     cur.execute("DELETE FROM open_tickets WHERE id=?", (ticket_id,))
 
 
+def validar_propina(propina) -> int:
+    """Propina opcional: entero >= 0; solo si el local la tiene activada."""
+    if propina is None:
+        return 0
+    if isinstance(propina, bool) or not isinstance(propina, int) or propina < 0:
+        raise ValueError("La propina debe ser un monto mayor o igual a $0.")
+    if propina and not core_config.propina_enabled():
+        raise ValueError("La propina está desactivada en este local.")
+    return propina
+
+
 def cobrar_ticket(
     ticket_id: int, 
     pay_method: Optional[str] = None, 
@@ -395,6 +406,7 @@ def cobrar_ticket(
     descuento_motivo: Optional[str] = None,
     pin_admin: Optional[str] = None,
     seleccion: Optional[List[Dict[str, Any]]] = None,
+    propina: Optional[int] = None,
 ) -> Tuple[int, List[Dict[str, Any]]]:
     """
     Convierte un ticket abierto en una venta:
@@ -442,7 +454,8 @@ def cobrar_ticket(
         # que se lleva todo el ticket se lleva tambien sus devoluciones de envase.
         parcial = seleccion is not None and _queda_resto(cur, ticket_id, lineas)
         env_items, deposito, dev_envases, devs = _envases_cobro(cur, ticket_id, lineas, parcial)
-        total = subtotal - descuento + deposito - dev_envases
+        propina = validar_propina(propina)
+        total = subtotal - descuento + deposito - dev_envases + propina
 
         # Usar método de pago provisto o el del ticket
         final_pay_method = pay_method if pay_method is not None else ticket_pay_method
@@ -450,6 +463,8 @@ def cobrar_ticket(
              final_pay_method = "efectivo"
         if total < 0 and final_pay_method != "efectivo":
             raise ValueError("Con más envases devueltos que lo comprado, solo se puede devolver en efectivo.")
+        if propina and final_pay_method == "fiado":
+            raise ValueError("La propina no se puede fiar: cóbrala en efectivo o tarjeta, o déjala en $0.")
 
         # Fase Z: el fiado exige un cliente activo; los demas medios no guardan cliente.
         if final_pay_method == "fiado":
@@ -482,7 +497,7 @@ def cobrar_ticket(
             total=total, pay_method=final_pay_method, table_name=table_name, user_id=user_id, turno_id=turno_id,
             cliente_fiado_id=cliente_fiado_id, monto_efectivo=monto_efectivo, monto_tarjeta=monto_tarjeta,
             descuento_motivo=motivo, descuento_autorizado_por=autorizado_por, redondeo=redondeo,
-            deposito_envases=deposito, devolucion_envases=dev_envases)
+            deposito_envases=deposito, devolucion_envases=dev_envases, propina=propina)
         sale_id, stock_warnings = _registrar_venta(cur, lineas, subtotal, descuento, venta, env_items)
         _registrar_movimientos_envase(cur, sale_id, venta, env_items, devs)
         _cerrar_lineas(con, cur, ticket_id, lineas, parcial)
@@ -545,6 +560,7 @@ def cobrar_por_monto(
     descuento_valor: Optional[int] = None,
     descuento_motivo: Optional[str] = None,
     pin_admin: Optional[str] = None,
+    propina: Optional[int] = None,
 ) -> Tuple[int, List[Dict[str, Any]]]:
     """Fase AM: una sola venta por todo el ticket pagada por varios (pay_method='dividido').
     Cada pagador queda en venta_pagos (orden, medio, monto). La suma debe ser exacta al neto;
@@ -563,7 +579,8 @@ def cobrar_por_monto(
             descuento = calcular_descuento(subtotal, descuento_tipo, descuento_valor)
             motivo = str(descuento_motivo or "").strip()[:200] or None
         env_items, deposito, dev_envases, devs = _envases_cobro(cur, ticket_id, lineas, False)
-        neto = subtotal - descuento + deposito - dev_envases  # Fase AS
+        propina = validar_propina(propina)
+        neto = subtotal - descuento + deposito - dev_envases + propina  # Fase AS + propina
         if neto <= 0:
             raise ValueError("Con más envases devueltos que lo comprado, solo se puede devolver en efectivo.")
         validos = validar_pagos(neto, pagos)
@@ -576,7 +593,7 @@ def cobrar_por_monto(
         venta = dict(
             total=neto + redondeo, pay_method="dividido", table_name=table_name, user_id=user_id,
             turno_id=turno_id, descuento_motivo=motivo, descuento_autorizado_por=autorizado_por,
-            redondeo=redondeo, deposito_envases=deposito, devolucion_envases=dev_envases)
+            redondeo=redondeo, deposito_envases=deposito, devolucion_envases=dev_envases, propina=propina)
         sale_id, warnings = _registrar_venta(cur, lineas, subtotal, descuento, venta, env_items)
         _registrar_movimientos_envase(cur, sale_id, venta, env_items, devs)
         cur.executemany("INSERT INTO venta_pagos (sale_id, orden, medio, monto) VALUES (?, ?, ?, ?)",

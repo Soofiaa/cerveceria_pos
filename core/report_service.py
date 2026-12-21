@@ -164,6 +164,13 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
         """, (d1, d2))
         dev_total, dev_efectivo, dev_tarjeta = cur.fetchone()
 
+        # Propina: no es venta ni ganancia; se informa aparte. El efectivo/tarjeta
+        # de arriba ya la incluye porque sales.total es lo que pago el cliente.
+        propinas = cur.execute("""
+            SELECT IFNULL(SUM(propina), 0) FROM sales
+            WHERE date(created_at) BETWEEN ? AND ? AND status <> 'anulada'
+        """, (d1, d2)).fetchone()[0]
+
         return {
             "total": total_revenue,
             "tickets": tickets,
@@ -174,6 +181,7 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
             "tarjeta": int(tarjeta) - int(dev_tarjeta),
             "devoluciones": int(dev_total),
             "descuentos": int(descuentos),
+            "propinas": int(propinas),
         }
 
 

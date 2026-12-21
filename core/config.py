@@ -29,6 +29,8 @@ DEFAULT_CONFIG = {
     "fiados_enabled": True,
     # Fase AN: inventario activado por defecto; apagarlo no borra stock, kardex ni compras.
     "inventario_enabled": True,
+    # Propina opcional (restoran): apagada por defecto; no es venta ni ganancia.
+    "propina_enabled": False,
     # El redondeo legal del efectivo (Ley 20.956) va siempre: no es configurable.
     # Boletas electronicas (Fase S): preparacion interna, sin proveedor real.
     # dte_enabled=False por defecto: la app se comporta exactamente como hoy.
@@ -91,6 +93,12 @@ MSG_INVENTARIO_APAGADO = ("El inventario está desactivado en este local: actív
 
 class InventarioApagadoError(ValueError):
     """Fase AN: operacion de inventario con el inventario apagado (la API responde 409)."""
+
+
+def propina_enabled(cfg=None):
+    """Propina opcional: solo un True explicito la prende."""
+    cfg = load_config() if cfg is None else cfg
+    return cfg.get("propina_enabled", False) is True
 
 
 def inventario_enabled(cfg=None):

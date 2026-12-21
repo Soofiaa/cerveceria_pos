@@ -225,6 +225,7 @@ def create_app():
             "fiados_enabled": core_config.fiados_enabled(cfg),
             # Fase AN: la caja cliente esconde compras, stock y avisos igual que la Caja 1.
             "inventario_enabled": core_config.inventario_enabled(cfg),
+            "propina_enabled": core_config.propina_enabled(cfg),
             "tables": core_config.get_tables(cfg),
             # Fase AK: la caja cliente abre en la misma pagina y ve el mismo diagrama (no lo edita).
             "pagina_inicial": "mesas" if cfg.get("pagina_inicial") == "mesas" else "productos",
@@ -549,6 +550,7 @@ def create_app():
         expected_total = body.get("expected_total")
         cliente_id = body.get("cliente_fiado_id")
         monto_efectivo = body.get("monto_efectivo")
+        propina = body.get("propina")
         # Fase AH: el PIN de admin solo viaja en este cobro; no se registra ni se devuelve.
         desc_tipo, desc_valor = body.get("descuento_tipo"), body.get("descuento_valor")
         desc_motivo, pin_admin = body.get("descuento_motivo"), body.get("pin_admin")
@@ -567,6 +569,8 @@ def create_app():
                 cliente_id = _int(cliente_id, "cliente_fiado_id", 1)
             if monto_efectivo is not None:
                 monto_efectivo = _int(monto_efectivo, "monto_efectivo")
+            if propina is not None:
+                propina = _int(propina, "propina", 0)
             # Fase AM: subcuenta por consumo; el servicio valida forma y cantidades.
             seleccion = body.get("seleccion")
             if seleccion is not None and not isinstance(seleccion, list):
@@ -585,7 +589,7 @@ def create_app():
                 ticket_id, pay_method=method, expected_total=expected_total, user_id=user_id, turno_id=turno_id,
                 cliente_fiado_id=cliente_id, monto_efectivo=monto_efectivo,
                 descuento_tipo=desc_tipo, descuento_valor=desc_valor, descuento_motivo=desc_motivo,
-                pin_admin=pin_admin, seleccion=seleccion)
+                pin_admin=pin_admin, seleccion=seleccion, propina=propina)
         except (ValueError,) as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
         dte.tras_cobro(sale_id)  # emite la Caja 1, nunca la caja cliente
@@ -603,7 +607,10 @@ def create_app():
         expected_total = body.get("expected_total")
         desc_tipo, desc_valor = body.get("descuento_tipo"), body.get("descuento_valor")
         desc_motivo, pin_admin = body.get("descuento_motivo"), body.get("pin_admin")
+        propina = body.get("propina")
         try:
+            if propina is not None:
+                propina = _int(propina, "propina", 0)
             if not isinstance(pagos, list):
                 raise ValueError("pagos debe ser una lista de {medio, monto}.")
             if desc_tipo is not None:
@@ -625,7 +632,7 @@ def create_app():
             sale_id, warnings = ss.cobrar_por_monto(
                 ticket_id, pagos, expected_total=expected_total, user_id=user_id, turno_id=turno["id"],
                 descuento_tipo=desc_tipo, descuento_valor=desc_valor, descuento_motivo=desc_motivo,
-                pin_admin=pin_admin)
+                pin_admin=pin_admin, propina=propina)
         except ValueError as exc:  # faltan o sobran pesos, ticket cambio, sin items
             return _err(str(exc), 409)
         dte.tras_cobro(sale_id)
