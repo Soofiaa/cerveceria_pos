@@ -361,14 +361,12 @@ def cargar_licencia(origen, destino=None):
             crudo = f.read()
     except OSError as exc:
         return {"valida": False, "motivo": f"No se pudo abrir el archivo: {exc}", "payload": None}
-    resultado = verificar_licencia(crudo)
-    if resultado["valida"]:
-        try:
-            guardar_licencia(json.loads(crudo.decode("utf-8")), destino)
-        except OSError as exc:
-            return {"valida": False, "motivo": f"La licencia es válida pero no se pudo guardar: {exc}", "payload": None}
-    resultado["existe"] = resultado["valida"]
-    return resultado
+    # Acepta el .json firmado o un .txt con el código MIPOS1.
+    try:
+        texto = crudo.decode("utf-8")
+    except UnicodeDecodeError:
+        return {"valida": False, "motivo": "El archivo no es una licencia legible.", "payload": None, "existe": False}
+    return cargar_licencia_texto(texto, destino)
 
 
 CODIGO_PREFIJO = "MIPOS1."

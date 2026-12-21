@@ -36,8 +36,17 @@ def _close(page, dlg):
 
 
 def _pin_field(label="PIN"):
-    return ft.TextField(label=label, password=True, can_reveal_password=True, width=300,
-                        keyboard_type=ft.KeyboardType.NUMBER, max_length=6)
+    campo = ft.TextField(label=label, password=True, can_reveal_password=True, width=300,
+                         keyboard_type=ft.KeyboardType.NUMBER,
+                         input_filter=ft.InputFilter(allow=True, regex_string=r"[0-9]"))
+
+    def _tope(e):
+        if campo.value and len(campo.value) > 6:
+            campo.value = campo.value[:6]
+            campo.update()
+
+    campo.on_change = _tope
+    return campo
 
 
 def open_first_admin(page, on_done):
@@ -78,7 +87,7 @@ def _motivo_login(exc):
     return "Sin conexión con la Caja 1: no se puede iniciar sesión."
 
 
-def open_login(page, backend, on_done):
+def open_login(page, backend, on_done, on_cancel=None):
     """Elegir usuario e ingresar PIN. En una caja cliente valida contra la Caja 1."""
     error = ft.Text("", color=ft.Colors.RED_700, size=12)
     try:
@@ -109,9 +118,15 @@ def open_login(page, backend, on_done):
 
     def reintentar(e=None):
         _close(page, dlg)
-        open_login(page, backend, on_done)
+        open_login(page, backend, on_done, on_cancel)
 
     actions = [ft.TextButton("Reintentar", on_click=reintentar), ft.FilledButton("Entrar", on_click=entrar)]
+    if on_cancel is not None:
+        # Cambiar usuario con sesion activa: cancelar vuelve a esa sesion, no desconecta.
+        def cancelar(e=None):
+            _close(page, dlg)
+            on_cancel()
+        actions.insert(0, ft.TextButton("Cancelar", on_click=cancelar))
     if backend.is_remote:
         # Sin sesion solo se puede corregir la conexion; el resto de Configuracion es de admin.
         actions.insert(0, ft.TextButton("Conexión con la Caja 1", icon=ft.Icons.LAN,
@@ -164,24 +179,24 @@ def open_connection(page, backend, login_dlg, reabrir_login):
     _open(page, sub)
 
 
-def require_session(page, backend, on_done):
+def require_session(page, backend, on_done, on_cancel=None):
     """Pide crear el admin (solo base local y sin usuarios) o iniciar sesion."""
     if not backend.is_remote and not us.has_admin():
         open_first_admin(page, lambda u: (session.iniciar(u), on_done()))
     else:
-        open_login(page, backend, lambda u: (session.iniciar(u), on_done()))
+        open_login(page, backend, lambda u: (session.iniciar(u), on_done()), on_cancel)
 
 
 def open_users_admin(page):
     """Gestion de usuarios (solo admin, solo en la base local / Caja 1)."""
     lista = ft.Column(tight=True, spacing=4, scroll=ft.ScrollMode.AUTO, height=260)
     msg = ft.Text("", size=12)
-    nombre = ft.TextField(label="Nombre", width=160)
+    nombre = ft.TextField(label="Nombre", width=200)
     rol = ft.Dropdown(label="Rol", width=130, value="cajero", tooltip="Rol",
                       options=[ft.DropdownOption(key="cajero", text="Cajero"),
                                ft.DropdownOption(key="admin", text="Admin")])
     pin = _pin_field()
-    pin.width = 120
+    pin.width = 150
 
     def show(text, ok):
         msg.value = text
@@ -234,7 +249,11 @@ def open_users_admin(page):
     dlg = ft.AlertDialog(
         title=ft.Text("Usuarios"),
         content=ft.Column([lista, ft.Divider(), ft.Text("Nuevo usuario", weight=ft.FontWeight.BOLD),
-                           ft.Row([nombre, rol, pin]), msg], tight=True, width=560),
+                           ft.Row([nombre, rol, pin]),
+                           ft.Text("Cajero: vende y ve productos. Administrador: además configura, "
+                                   "ve reportes y anula ventas. El PIN es de 4 a 6 números y "
+                                   "es su clave para entrar.", size=12),
+                           msg], tight=True, width=600),
         actions=[ft.FilledButton("Crear usuario", on_click=crear),
                  ft.TextButton("Cerrar", on_click=lambda e: _close(page, dlg))],
     )

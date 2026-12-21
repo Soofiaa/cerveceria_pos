@@ -218,10 +218,13 @@ class ApiClient:
         return self._request("GET", f"/api/tickets/{int(ticket_id)}/stock_warnings")
 
     def cobrar(self, ticket_id, method, expected_total=None, cliente_fiado_id=None, monto_efectivo=None,
-               descuento_tipo=None, descuento_valor=None, descuento_motivo=None, pin_admin=None, seleccion=None):
+               descuento_tipo=None, descuento_valor=None, descuento_motivo=None, pin_admin=None, seleccion=None,
+               propina=None):
         """Cobra en la Caja 1. Devuelve (sale_id, warnings). Lanza ApiError si la rechaza.
         seleccion (Fase AM): cobra solo esas lineas como subcuenta."""
         payload = {"pay_method": method}
+        if propina is not None:
+            payload["propina"] = int(propina)
         if seleccion is not None:
             payload["seleccion"] = seleccion
         if descuento_tipo is not None:
@@ -237,9 +240,11 @@ class ApiClient:
         return body["sale_id"], body["warnings"]
 
     def cobrar_por_monto(self, ticket_id, pagos, expected_total=None, descuento_tipo=None, descuento_valor=None,
-                         descuento_motivo=None, pin_admin=None):
+                         descuento_motivo=None, pin_admin=None, propina=None):
         """Fase AM: una venta pagada por varios. Devuelve (sale_id, warnings)."""
         payload = {"pagos": pagos}
+        if propina is not None:
+            payload["propina"] = int(propina)
         if descuento_tipo is not None:
             payload.update(descuento_tipo=descuento_tipo, descuento_valor=descuento_valor,
                            descuento_motivo=descuento_motivo, pin_admin=pin_admin)

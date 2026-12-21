@@ -191,7 +191,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 5  # 2: AQ (cajas_cliente); 3: AR (turnos.caja_id); 4: AS (envases); 5: AT (packs)
+SCHEMA_VERSION = 6  # 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina en sales
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -758,6 +758,14 @@ def migrate_turnos_caja_id_ar():
         con.commit()
 
 
+def migrate_propina():
+    """Propina opcional: sales.propina aparte del total de productos. Idempotente."""
+    with get_conn() as con:
+        if not _column_exists(con, "sales", "propina"):
+            con.execute("ALTER TABLE sales ADD COLUMN propina INTEGER NOT NULL DEFAULT 0")
+        con.commit()
+
+
 def migrate_envases_as():
     """Fase AS: envases retornables (tipos, deposito en tickets/ventas y devoluciones). Idempotente."""
     with get_conn() as con:
@@ -1105,6 +1113,7 @@ def migrar():
     migrate_turnos_caja_id_ar()
     migrate_envases_as()
     migrate_packs_at()
+    migrate_propina()
 
     ensure_common_product_exists()
     with get_conn() as con:

@@ -102,14 +102,16 @@ def _set_created_at(sale_id, stamp):
 
 
 # ---------- 1. Temas ----------
-@pytest.mark.parametrize("name", ["neutro", "cerveceria", "oscuro", "menta", "grafito", "lila"])
+@pytest.mark.parametrize("name", ["cerveceria", "menta", "lila", "rosa", "oceano", "cafe",
+                                  "noche", "supermercado", "minimarket", "carniceria"])
 def test_cada_tema_tiene_todas_las_claves_de_la_app(name):
     missing = REQUIRED_KEYS - THEMES[name].keys()
     assert not missing, f"{name} sin claves: {missing}"
 
 
-def test_seis_temas_exactos():
-    assert set(THEMES) == {"neutro", "cerveceria", "oscuro", "menta", "grafito", "lila"}
+def test_temas_exactos():
+    assert set(THEMES) == {"cerveceria", "menta", "lila", "rosa", "oceano", "cafe",
+                           "noche", "supermercado", "minimarket", "carniceria"}
 
 
 def test_lila_conserva_los_valores_de_la_maqueta():
@@ -124,7 +126,7 @@ def test_lila_conserva_los_valores_de_la_maqueta():
 def test_get_theme_fallback_a_lila():
     assert get_theme("no_existe") is THEMES["lila"]
     assert get_theme(None) is THEMES["lila"]
-    assert get_theme("oscuro") is THEMES["oscuro"]
+    assert get_theme("noche") is THEMES["noche"]
 
 
 def test_flet_theme_no_importa_pyside():
@@ -141,13 +143,13 @@ def test_flet_theme_no_importa_pyside():
 def test_guardar_y_cargar_config_con_mesa_y_oscuro(cfg_file):
     # Copia: sin archivo, load_config devuelve el dict compartido DEFAULT_CONFIG.
     cfg = dict(core_config.load_config())
-    cfg.update(business_name="Cervecería Prueba", ticket_prefix="Mesa", theme="oscuro")
+    cfg.update(business_name="Cervecería Prueba", ticket_prefix="Mesa", theme="noche")
     core_config.save_config(cfg)
     back = core_config.load_config()
     assert back["business_name"] == "Cervecería Prueba"
     assert back["ticket_prefix"] == "Mesa"
-    assert back["theme"] == "oscuro"
-    assert json.loads(cfg_file.read_text(encoding="utf-8"))["theme"] == "oscuro"
+    assert back["theme"] == "noche"
+    assert json.loads(cfg_file.read_text(encoding="utf-8"))["theme"] == "noche"
 
 
 def test_prefijos_validos():
@@ -167,10 +169,10 @@ def test_arranque_sin_archivo_usa_lila(temp_db, cfg_file):
 
 
 def test_arranque_respeta_tema_guardado(temp_db, cfg_file):
-    cfg_file.write_text(json.dumps({"theme": "oscuro"}), encoding="utf-8")
+    cfg_file.write_text(json.dumps({"theme": "noche"}), encoding="utf-8")
     pos_main.main(FakePage())
-    assert pos_main.PRIMARY == THEMES["oscuro"]["primary"]
-    assert pos_main.BG == THEMES["oscuro"]["background"]
+    assert pos_main.PRIMARY == THEMES["noche"]["primary"]
+    assert pos_main.BG == THEMES["noche"]["background"]
 
 
 # ---------- 3. Reportes: totales con ventas en la base temporal ----------
@@ -316,10 +318,10 @@ def test_boton_tema_repinta_y_guarda(temp_db, cfg_file):
     pos_main.main(page)
     asyncio.run(_pestanas(page)["Configuración"].on_click(None))
     view = _area(page).controls[0].content
-    boton = next(b for b in view.theme_row.controls if b.content == "Oscuro")
+    boton = next(b for b in view.theme_row.controls if b.content == "Noche de lilas")
     boton.on_click(None)
-    assert pos_main.PRIMARY == THEMES["oscuro"]["primary"]
-    assert json.loads(cfg_file.read_text(encoding="utf-8"))["theme"] == "oscuro"
+    assert pos_main.PRIMARY == THEMES["noche"]["primary"]
+    assert json.loads(cfg_file.read_text(encoding="utf-8"))["theme"] == "noche"
 
 
 def test_cambio_de_tema_conserva_busqueda_y_ticket(temp_db, cfg_file):
@@ -331,7 +333,7 @@ def test_cambio_de_tema_conserva_busqueda_y_ticket(temp_db, cfg_file):
     tabs = _pestanas(page)
     asyncio.run(tabs["Configuración"].on_click(None))
     view = _area(page).controls[0].content
-    next(b for b in view.theme_row.controls if b.content == "Grafito").on_click(None)
+    next(b for b in view.theme_row.controls if b.content == "Pétalo").on_click(None)
     assert len(ts.list_items(tid)) == 1
     assert ts.list_open_tickets()[0]["id"] == tid
 
@@ -369,10 +371,10 @@ def test_cambio_de_tema_conserva_busqueda_ticket_y_vista(temp_db, cfg_file):
     asyncio.run(_pestanas(page)["Configuración"].on_click(None))
     view = _area(page).controls[0].content
     view.in_name.value = "Escrito sin guardar"
-    next(b for b in view.theme_row.controls if b.content == "Grafito").on_click(None)
+    next(b for b in view.theme_row.controls if b.content == "Pétalo").on_click(None)
 
     # La interfaz se reconstruyo con la paleta nueva y la misma vista.
-    assert pos_main.PRIMARY == THEMES["grafito"]["primary"]
+    assert pos_main.PRIMARY == THEMES["rosa"]["primary"]
     new_view = _area(page).controls[0].content
     assert isinstance(new_view, ConfigView) and new_view is not view
     assert new_view.in_name.value == "Escrito sin guardar"
@@ -392,14 +394,14 @@ def test_cambio_de_tema_conserva_rango_de_reportes(temp_db, cfg_file):
     rep.in_desde.value = "01-11-2026"
     rep.in_hasta.value = "05-11-2026"
     asyncio.run(_pestanas(page)["Configuración"].on_click(None))
-    next(b for b in _area(page).controls[0].content.theme_row.controls if b.content == "Menta").on_click(None)
+    next(b for b in _area(page).controls[0].content.theme_row.controls if b.content == "Menta fresca").on_click(None)
     asyncio.run(_pestanas(page)["Reportes"].on_click(None))
     rep2 = _area(page).controls[0].content.controls[1]
     assert (rep2.in_desde.value, rep2.in_hasta.value) == ("01-11-2026", "05-11-2026")
 
 
 def test_tema_oscuro_pide_modo_oscuro(temp_db, cfg_file):
-    cfg_file.write_text(json.dumps({"theme": "oscuro"}), encoding="utf-8")
+    cfg_file.write_text(json.dumps({"theme": "noche"}), encoding="utf-8")
     page = FakePage()
     pos_main.main(page)
     assert page.theme_mode == ft.ThemeMode.DARK
@@ -439,8 +441,8 @@ def test_selector_de_prefijo_tiene_nombre_accesible(temp_db, cfg_file):
     view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None)
     # Flet publica `tooltip` como etiqueta de accesibilidad del desplegable:
     # sin el, el lector de pantalla ve un boton sin nombre.
-    assert view.dd_prefix.tooltip == "Prefijo de ticket"
-    assert view.dd_prefix.label == "Prefijo de ticket"
+    assert view.dd_prefix.tooltip == "Cómo se llaman las cuentas"
+    assert view.dd_prefix.label == "Cómo se llaman las cuentas"
 
 
 # ---------- 10. M2: fecha invalida = aviso amigable, sin error crudo ----------
@@ -557,9 +559,9 @@ def test_cambio_de_tema_conserva_ventana_maximizada(temp_db, cfg_file):
     page.window.width, page.window.height = 1920, 1040  # tamano que Flet reporta maximizado
     page.window.writes.clear()
 
-    _pick_theme(page, "Oscuro")
+    _pick_theme(page, "Noche de lilas")
 
-    assert pos_main.PRIMARY == THEMES["oscuro"]["primary"]   # el tema si cambio
+    assert pos_main.PRIMARY == THEMES["noche"]["primary"]   # el tema si cambio
     assert page.window.maximized is True
     assert (page.window.width, page.window.height) == (1920, 1040)
     assert not [w for w in page.window.writes if w[0] in SIZE_ATTRS]
@@ -571,7 +573,7 @@ def test_cambio_de_tema_conserva_el_tamano_que_puso_la_cajera(temp_db, cfg_file)
     page.window.width, page.window.height = 1500, 860   # redimensionada a mano
     page.window.writes.clear()
 
-    _pick_theme(page, "Menta")
+    _pick_theme(page, "Menta fresca")
 
     assert pos_main.PRIMARY == THEMES["menta"]["primary"]
     assert (page.window.width, page.window.height) == (1500, 860)
@@ -587,7 +589,7 @@ def test_varios_cambios_de_tema_seguidos_no_tocan_la_ventana(temp_db, cfg_file):
     page.window.width, page.window.height = 1920, 1040
     page.window.writes.clear()
 
-    for label in ("Oscuro", "Grafito", "Neutro", "Lila"):
+    for label in ("Noche de lilas", "Pétalo", "Brisa marina", "Flor de lila"):
         _pick_theme(page, label)
 
     assert pos_main.PRIMARY == THEMES["lila"]["primary"]
@@ -605,10 +607,10 @@ def test_cambio_de_tema_no_toca_otros_datos_al_conservar_la_ventana(temp_db, cfg
     _search_input(page).value = "rub"
     page.window.maximized = True
 
-    _pick_theme(page, "Grafito")
+    _pick_theme(page, "Pétalo")
 
     assert [t["id"] for t in ts.list_open_tickets()] == [tid]
-    assert json.loads(cfg_file.read_text(encoding="utf-8"))["theme"] == "grafito"
+    assert json.loads(cfg_file.read_text(encoding="utf-8"))["theme"] == "rosa"
     asyncio.run(_pestanas(page)["POS"].on_click(None))
     assert _search_input(page).value == "rub"
     assert page.window.maximized is True

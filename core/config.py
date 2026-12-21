@@ -11,11 +11,14 @@ CONFIG_PATH = os.path.join(USER_DATA_DIR, "config.json")
 
 DEFAULT_CONFIG = {
     "business_name": "Mi POS",
+    # Primer inicio: tipo de negocio elegido ("almacen", "restoran", "otro").
+    # "" = todavia no se pregunta (solo en instalacion nueva).
+    "tipo_negocio": "",
     "rut": "",
     "address": "",
     "phone": "",
     "logo_path": "",
-    "theme": "neutro",
+    "theme": "lila",
     # Modo mesas (restaurantes): apagado por defecto; "Mostrador" es fijo y no se lista.
     "tables_enabled": False,
     "tables": [f"Mesa {i}" for i in range(1, 7)],
@@ -26,6 +29,8 @@ DEFAULT_CONFIG = {
     "fiados_enabled": True,
     # Fase AN: inventario activado por defecto; apagarlo no borra stock, kardex ni compras.
     "inventario_enabled": True,
+    # Propina opcional (restoran): apagada por defecto; no es venta ni ganancia.
+    "propina_enabled": False,
     # El redondeo legal del efectivo (Ley 20.956) va siempre: no es configurable.
     # Boletas electronicas (Fase S): preparacion interna, sin proveedor real.
     # dte_enabled=False por defecto: la app se comporta exactamente como hoy.
@@ -44,6 +49,37 @@ DEFAULT_CONFIG = {
 
 MOSTRADOR = "Mostrador"
 
+# Perfiles de primer inicio: ajustes que se aplican al elegir tipo de negocio.
+# No borran productos ni ventas; solo prenden/apagan funciones y pagina inicial.
+PERFILES_NEGOCIO = {
+    "almacen": {"tables_enabled": False, "pagina_inicial": "productos",
+                "fiados_enabled": True, "inventario_enabled": True,
+                "theme": "supermercado"},
+    "cerveceria": {"tables_enabled": False, "pagina_inicial": "productos",
+                   "fiados_enabled": True, "inventario_enabled": True,
+                   "theme": "cerveceria"},
+    "restoran": {"tables_enabled": True, "pagina_inicial": "mesas",
+                 "fiados_enabled": True, "inventario_enabled": True,
+                 "theme": "cafe"},
+    "otro": {},
+}
+ETIQUETAS_NEGOCIO = {
+    "almacen": "Supermercado, almacén o minimarket",
+    "cerveceria": "Cervecería o botillería",
+    "restoran": "Restorán o cafetería",
+    "otro": "Otro (configuro yo)",
+}
+
+
+def aplicar_perfil_negocio(cfg, tipo):
+    """Devuelve una copia de cfg con el perfil del tipo aplicado y registrado."""
+    if tipo not in PERFILES_NEGOCIO:
+        raise ValueError(f"Tipo de negocio desconocido: {tipo}")
+    nueva = copy.deepcopy(cfg)
+    nueva.update(PERFILES_NEGOCIO[tipo])
+    nueva["tipo_negocio"] = tipo
+    return nueva
+
 
 def fiados_enabled(cfg=None):
     """Fiados activados por defecto; solo un False explícito los apaga."""
@@ -57,6 +93,12 @@ MSG_INVENTARIO_APAGADO = ("El inventario está desactivado en este local: actív
 
 class InventarioApagadoError(ValueError):
     """Fase AN: operacion de inventario con el inventario apagado (la API responde 409)."""
+
+
+def propina_enabled(cfg=None):
+    """Propina opcional: solo un True explicito la prende."""
+    cfg = load_config() if cfg is None else cfg
+    return cfg.get("propina_enabled", False) is True
 
 
 def inventario_enabled(cfg=None):

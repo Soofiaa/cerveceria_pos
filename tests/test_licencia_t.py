@@ -237,7 +237,7 @@ def test_config_muestra_sin_licencia_y_carga_una(temp_db, cfg_aislada):
     avisos = []
     view = ConfigView(_Page(), get_theme("lila"), lambda n: None, lambda c: None,
                       on_licencia_change=avisos.append)
-    assert view.lic_box in view.controls
+    assert view.lic_box in view._secciones["Licencia"].controls
     assert _textos(view) == ["Sin licencia."]
 
     origen = cfg_aislada / "descarga.json"
@@ -353,3 +353,12 @@ def test_codigo_mipos1_alterado_no_guarda(tmp_path, monkeypatch):
     r = licencia.cargar_licencia_texto(licencia.codificar_codigo(datos), str(destino))
     assert r["valida"] is False
     assert destino.read_text(encoding="utf-8") == "anterior"
+
+
+def test_cargar_archivo_txt_con_codigo(tmp_path, monkeypatch):
+    monkeypatch.setattr(licencia, "CLAVE_PUBLICA_PEM", PEM)
+    origen = tmp_path / "codigo.txt"
+    origen.write_text(licencia.codificar_codigo(_firmar(_payload())), encoding="utf-8")
+    destino = tmp_path / "licencia.json"
+    r = licencia.cargar_licencia(str(origen), str(destino))
+    assert r["valida"] is True and destino.exists()

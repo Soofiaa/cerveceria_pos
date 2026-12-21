@@ -43,8 +43,9 @@ from core import dte_service as core_dte  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
 from core import session as core_session  # noqa: E402
 from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logica pura, sin base)
+from core import product_service as core_products  # noqa: E402
 from flet_app import turnos_view  # noqa: E402
-from flet_app import usuarios_view  # noqa: E402
+from flet_app import primer_inicio, usuarios_view  # noqa: E402
 from core.utils_format import fmt_money, parse_money  # noqa: E402
 from core.venta_peso import (  # noqa: E402
     PASO_GRAMOS, PESO, UNIDAD, fmt_linea, fmt_precio, fmt_qty, parse_peso, resumen_cantidades, total_peso,
@@ -53,6 +54,7 @@ from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, SinConexion  # noqa: E402
 from flet_app.backend import LocalBackend, make_backend  # noqa: E402
 from flet_app.backend import inventario_enabled as backend_inventario_enabled  # noqa: E402
+from flet_app.backend import propina_enabled as backend_propina_enabled  # noqa: E402
 from flet_app.multicaja import ensure_api_token, get_caja_settings  # noqa: E402
 from flet_app import productos_view as productos_view_module  # noqa: E402
 from flet_app.productos_view import ProductosView, foto_img  # noqa: E402
@@ -362,6 +364,39 @@ def totales_cobro(subtotal_productos, descuento, env_neto):
     return neto_productos, neto_total
 
 
+def atajo_accion(key, dialogo_abierto=False, vista="pos"):
+    """Atajos de caja: F2 buscar, F4 cobrar, Escape cerrar dialogo.
+    Con un dialogo abierto solo Escape actua; las demas teclas escriben normal."""
+    k = str(key or "").strip().lower()
+    if k in ("escape", "esc"):
+        return "cerrar_dialogo" if dialogo_abierto else None
+    if dialogo_abierto or vista != "pos":
+        return None
+    if k == "f2":
+        return "buscar"
+    if k == "f4":
+        return "cobrar"
+    return None
+
+
+def propina_sugerida(neto_productos):
+    """10% sugerido, redondeado a la decena; editable y puede quedar en $0."""
+    neto = max(0, int(neto_productos or 0))
+    return int(round(neto * 0.10 / 10.0)) * 10
+
+
+def aviso_stock_bajo(productos, limite=5):
+    """Texto simple del aviso al entrar; None si no hay nada que avisar."""
+    if not productos:
+        return None
+    nombres = ", ".join(str(p.get("name", "")) for p in productos[:limite])
+    resto = len(productos) - limite
+    if resto > 0:
+        nombres += f" y {resto} más"
+    plural = "producto está" if len(productos) == 1 else "productos están"
+    return f"{len(productos)} {plural} con stock bajo: {nombres}. Revisa la lista de compras."
+
+
 def deposito_seleccion(lineas, seleccion):
     """Fase AS: depósito que se cobra en una subcuenta (dividir por consumo).
 
@@ -533,6 +568,8 @@ def main(page: ft.Page, restore=None):
     # En modo cliente el backend es la API de la Caja 1 y NO se abre ninguna
     # base local. Al reconstruir por cambio de tema se reutiliza el mismo.
     backend = restore.get("backend") or make_backend(get_caja_settings())
+    # Instalacion nueva = todavia no existe config.json (load_config lo crea).
+    instalacion_nueva = not restore and not os.path.exists(core_config.CONFIG_PATH)
     cfg = core_config.load_config()
     business_name = (cfg.get("business_name") or "Mi POS").strip() or "Mi POS"
     current_theme = {"name": theme_name}
@@ -584,6 +621,7 @@ def main(page: ft.Page, restore=None):
         threading.Thread(target=core_dte.procesar_cola, daemon=True).start()
 
     current_view = {"name": "pos"}
+    aviso_stock_mostrado = {"si": False}
 
     current_ticket_id = restore.get("ticket_id")
     # Ultima venta cobrada en esta sesion (para reimprimir o reenviar).
@@ -1985,6 +2023,13 @@ def main(page: ft.Page, restore=None):
             )
 
             desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen = descuento_controls()
+            propina_on = backend_propina_enabled(backend)
+            propina_campo = ft.TextField(
+                label="Propina (sugerida 10%, editable)", visible=propina_on,
+                value=str(propina_sugerida(subtotal_productos)) if propina_on else "0",
+                color=TEXT, bgcolor=WHITE, label_style=ft.TextStyle(color=MUTED),
+                border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
+                helper="No es venta ni ganancia; va aparte. Déjala en 0 si no quieren dejar.")
             total_lbl = ft.Text(fmt_money(total), color=TEXT, size=30, weight=ft.FontWeight.BOLD, font_family=MONO)
 
             def descuento_actual():
@@ -2013,7 +2058,7 @@ def main(page: ft.Page, restore=None):
                         border_radius=8,
                     )
                 )
-            content += [desc_box, metodo, recibido, fiado_box, mixto_efectivo, status_lbl]
+            content += [desc_box, metodo, recibido, fiado_box, mixto_efectivo, status_lbl, propina_campo]
 
             def update_charge_state():
                 con_desc = bool(desc_tipo.value)
@@ -2021,15 +2066,19 @@ def main(page: ft.Page, restore=None):
                 desc_pin.visible = con_desc and not core_session.es_admin()
                 descuento, desc_msg = descuento_actual()
                 _neto_prod, neto = totales_cobro(subtotal_productos, descuento or 0, env_neto)
+                propina = parse_price(propina_campo.value) if propina_on and metodo.value != "fiado" else 0
+                neto += max(0, propina)
                 redondeo, a_pagar = cobro_preview(neto, metodo.value)
                 total_lbl.value = fmt_money(a_pagar)
-                if descuento or redondeo or env_neto:
+                if descuento or redondeo or env_neto or propina:
                     partes = [f"Subtotal {fmt_money(subtotal_productos)}"]
                     if descuento:
                         partes.append(f"Descuento -{fmt_money(descuento)}")
                     if env_neto:
                         signo = "+" if env_neto > 0 else "-"
                         partes.append(f"Envases {signo}{fmt_money(abs(env_neto))}")
+                    if propina:
+                        partes.append(f"Propina {fmt_money(propina)}")
                     if redondeo:
                         partes.append(f"Redondeo {'+' if redondeo > 0 else ''}{fmt_money(redondeo)}")
                     desc_resumen.value = " · ".join(partes + [f"Total {fmt_money(a_pagar)}"])
@@ -2038,6 +2087,7 @@ def main(page: ft.Page, restore=None):
                     desc_resumen.value = desc_msg
                     desc_resumen.color = ERROR
                 desc_ok = descuento is not None and (not desc_pin.visible or bool((desc_pin.value or "").strip()))
+                propina_campo.visible = propina_on and metodo.value != "fiado"
                 fiado_box.visible = metodo.value == "fiado"
                 mixto_efectivo.visible = metodo.value == "mixto"
                 if metodo.value == "mixto":
@@ -2105,6 +2155,8 @@ def main(page: ft.Page, restore=None):
                 received = parse_price(recibido.value)
                 descuento, _msg = descuento_actual()
                 _neto_prod, neto = totales_cobro(subtotal_productos, descuento or 0, env_neto)
+                propina = max(0, parse_price(propina_campo.value)) if propina_on and method != "fiado" else 0
+                neto += propina
                 _redondeo, neto = cobro_preview(neto, method)
                 if confirmar_btn.disabled or descuento is None or (method == "efectivo" and received < neto):
                     # Enter con monto insuficiente: Flutter saca el foco del
@@ -2133,7 +2185,8 @@ def main(page: ft.Page, restore=None):
                         desc_kw["seleccion"] = seleccion  # Fase AM: solo la subcuenta
                     sale_id, sale_warnings = backend.cobrar(
                         tid, method, expected_total=subtotal_productos, cliente_fiado_id=cliente_id,
-                        monto_efectivo=parse_price(mixto_efectivo.value) if method == "mixto" else None, **desc_kw)
+                        monto_efectivo=parse_price(mixto_efectivo.value) if method == "mixto" else None,
+                        propina=propina or None, **desc_kw)
                 except SinConexion:
                     # No se sabe si la Caja 1 llego a cobrar: se cierra el cobro,
                     # se marca sin conexion y el ticket queda abierto. Al volver
@@ -2174,6 +2227,7 @@ def main(page: ft.Page, restore=None):
             fiado_cliente.on_select = lambda e: update_charge_state()
             fiado_nuevo.on_change = lambda e: update_charge_state()
             mixto_efectivo.on_change = lambda e: update_charge_state()
+            propina_campo.on_change = lambda e: update_charge_state()
             desc_tipo.on_select = lambda e: update_charge_state()
             desc_valor.on_change = lambda e: update_charge_state()
             desc_pin.on_change = lambda e: update_charge_state()
@@ -2889,6 +2943,17 @@ def main(page: ft.Page, restore=None):
         paint_session()
         refresh_hoy()
         page.update()
+        # Primer inicio: en instalacion nueva el admin elige el tipo de negocio
+        # antes de abrir turno; el perfil deja mesas/fiados/pagina inicial listos.
+        if (instalacion_nueva and not backend.is_remote and core_session.es_admin()
+                and not core_config.load_config().get("tipo_negocio")):
+            primer_inicio.abrir_dialogo_tipo_negocio(
+                page, _colors(), on_done=lambda tipo: _pedir_turno_si_falta())
+            return
+        _pedir_turno_si_falta()
+        _avisar_stock_bajo()
+
+    def _pedir_turno_si_falta():
         # Fase Y: tras login, si no hay turno abierto, pedir fondo inicial.
         # Fase AR: la caja cliente tambien, pero su turno vive en la Caja 1 (API).
         try:
@@ -2898,11 +2963,39 @@ def main(page: ft.Page, restore=None):
         if sin_turno:
             turnos_view.open_turn_dialog(page, lambda: page.update(), backend)
 
+    def _avisar_stock_bajo():
+        """Una vez por sesion, solo admin con inventario y en la Caja 1."""
+        if aviso_stock_mostrado["si"] or backend.is_remote:
+            return
+        if not core_session.es_admin() or not inventario_on() or any_dialog_open():
+            return
+        try:
+            texto = aviso_stock_bajo(core_products.list_low_stock_products())
+        except Exception:
+            return  # el aviso nunca bloquea la entrada
+        if texto:
+            aviso_stock_mostrado["si"] = True
+            show_message(texto)
+
+    async def _atajos_teclado(e):
+        accion = atajo_accion(getattr(e, "key", ""), any_dialog_open(), current_view["name"])
+        if accion == "buscar":
+            await focus_search()
+        elif accion == "cobrar":
+            if not cobrar_btn.disabled:
+                open_charge_dialog(None)
+        elif accion == "cerrar_dialogo":
+            for c in reversed(page.overlay):
+                if isinstance(c, ft.AlertDialog) and c.open and not c.modal:
+                    close_dialog(c)
+                    break
+
+    page.on_keyboard_event = _atajos_teclado
+
     def change_user(e=None):
-        core_session.cerrar()
-        paint_session()
-        page.update()
-        usuarios_view.require_session(page, backend, after_login)
+        # No cerrar la sesion todavia: si cancela, sigue como estaba.
+        usuarios_view.require_session(page, backend, after_login,
+                                      on_cancel=lambda: (paint_session(), page.update()))
 
     def apply_view(name):
         """Muestra la vista `name` en el area central (sin foco)."""

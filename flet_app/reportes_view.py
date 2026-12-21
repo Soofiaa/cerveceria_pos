@@ -321,6 +321,8 @@ class ReportesView(ft.Column):
         # Fase AH: informativo; el total vendido ya viene neto del descuento.
         if s.get("descuentos"):
             self.txt_medios.value += f" · Descuentos: {_fmt_money(s['descuentos'])}"
+        if s.get("propinas"):
+            self.txt_medios.value += f" · Propinas: {_fmt_money(s['propinas'])}"
         self.msg.value = "" if sales else f"No hay ventas entre {fmt_fecha(d1)} y {fmt_fecha(d2)}."
         self.sales_table.rows = [self._build_sale_row(v) for v in sales]
         self.top_table.rows = [

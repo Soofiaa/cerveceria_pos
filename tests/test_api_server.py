@@ -84,6 +84,7 @@ def test_config_devuelve_datos_del_negocio_para_el_comprobante(client, tmp_path)
                     "phone": "56912345678", "ticket_prefix": "Mesa",
                     "tables_enabled": False, "fiados_enabled": True, "tables": [f"Mesa {i}" for i in range(1, 7)],
                     "inventario_enabled": True,  # Fase AN
+                    "propina_enabled": False,
                     "pagina_inicial": "productos",  # Fase AK
                     "mesas_layout": core_config.get_mesas_layout(cfg),
                     # Fase U: la Caja 1 informa su modo de licencia a las cajas cliente.
