@@ -101,10 +101,15 @@ def test_pastilla_ayuda_flotante_visible_para_admin_y_cajero():
     # Pastilla propia en overlay, abajo a la derecha, icono + texto completos.
     assert "ayuda_pill = ft.Container(" in fuente
     assert "page.overlay.append(ayuda_pill)" in fuente
-    assert "right=20" in fuente and "bottom=20" in fuente
+    # Centrada en el container derecho del POS (columna de 270, padding 16)
+    # y mas grande para que se note (decision de Sofia).
+    assert "width=270" in fuente and "right=16" in fuente and "bottom=24" in fuente
+    assert "alignment=ft.Alignment.CENTER" in fuente
+    assert "size=23" in fuente and "size=16.5" in fuente
+    assert "horizontal=26, vertical=17" in fuente
     assert "ft.Icons.HELP_OUTLINE" in fuente
     assert 'ft.Text("Ayuda"' in fuente
-    assert "border_radius=999" in fuente
+    assert "RoundedRectangleBorder(radius=999)" in fuente
     assert 'tooltip="Ayuda · Manual"' in fuente
     assert "ayuda.abrir_ayuda(page, _colors())" in fuente
     assert "ayuda_pill.visible" not in fuente
