@@ -33,16 +33,16 @@ from flet_app.envases_view import EnvasesConfig
 from flet_app.theme import THEMES
 
 THEME_LABELS = {
-    "cerveceria": "Cervecería",
-    "menta": "Menta",
-    "lila": "Lila",
-    "rosa": "Rosa",
-    "oceano": "Océano",
-    "cafe": "Café",
-    "noche": "Noche lila",
-    "supermercado": "Supermercado",
-    "minimarket": "Minimarket",
-    "carniceria": "Carnicería",
+    "lila": "Flor de lila",
+    "rosa": "Pétalo",
+    "oceano": "Brisa marina",
+    "cafe": "Café con leche",
+    "cerveceria": "Ámbar dorado",
+    "menta": "Menta fresca",
+    "noche": "Noche de lilas",
+    "supermercado": "Verde almacén",
+    "minimarket": "Naranjo de barrio",
+    "carniceria": "Rojo mercado",
 }
 PREFIXES = ("Ticket", "Mesa")
 MODE_LABELS = {
