@@ -42,9 +42,9 @@ THEME_LABELS = {
 }
 PREFIXES = ("Ticket", "Mesa")
 MODE_LABELS = {
-    "standalone": "Una sola caja (sin red)",
-    "server": "Caja 1 (principal, comparte su base)",
-    "client": "Caja adicional (se conecta a la Caja 1)",
+    "standalone": "La única caja del local",
+    "server": "La caja principal (las demás se conectan a esta)",
+    "client": "Una caja adicional (se conecta a la principal)",
 }
 
 INVENTARIO_PUERTO = 8780
@@ -119,14 +119,14 @@ class ConfigView(ft.Column):
         self.in_rut = self._field("RUT", cfg.get("rut", ""), disabled=self.is_remote)
         self.in_address = self._field("Dirección", cfg.get("address", ""), disabled=self.is_remote)
         self.in_phone = self._field("Teléfono", cfg.get("phone", ""), disabled=self.is_remote)
-        self.in_logo = self._field("Ruta del logo (texto, no se muestra)", cfg.get("logo_path", ""), disabled=self.is_remote)
+        self.in_logo = self._field("Logo del negocio (opcional)", cfg.get("logo_path", ""), disabled=self.is_remote)
         self.business_note = ft.Text(business_note, size=12, color=colors["secondary"], visible=self.is_remote)
 
         prefix = cfg.get("ticket_prefix", "Ticket")
         self.dd_prefix = ft.Dropdown(
-            label="Prefijo de ticket",
+            label="Cómo se llaman las cuentas",
             # Sin tooltip el lector de pantalla ve un boton sin nombre.
-            tooltip="Prefijo de ticket",
+            tooltip="Cómo se llaman las cuentas",
             value=prefix if prefix in PREFIXES else "Ticket",
             options=[ft.DropdownOption(key=p, text=p) for p in PREFIXES],
             width=240,
@@ -135,7 +135,7 @@ class ConfigView(ft.Column):
         )
 
         # Mesas (modo restaurante). En una caja adicional se configuran en la Caja 1.
-        self.sw_tables = ft.Switch(label="Modo mesas", value=bool(cfg.get("tables_enabled")),
+        self.sw_tables = ft.Switch(label="Atender mesas (restorán)", value=bool(cfg.get("tables_enabled")),
                                    disabled=self.is_remote)
         self.in_tables = ft.TextField(
             label="Mesas (una por línea)", value="\n".join(core_config.get_tables(cfg)),
@@ -161,7 +161,7 @@ class ConfigView(ft.Column):
         )
 
         # Fiados (Fase Z). En una caja adicional se configuran en la Caja 1.
-        self.sw_fiados = ft.Switch(label="Habilitar fiados", value=bool(cfg.get("fiados_enabled", True)),
+        self.sw_fiados = ft.Switch(label="Permitir fiados", value=bool(cfg.get("fiados_enabled", True)),
                                    disabled=self.is_remote)
         self.fiados_box = ft.Column(
             [_caps("Fiados", colors)]
@@ -171,7 +171,7 @@ class ConfigView(ft.Column):
         )
 
         # Inventario (Fase AN). Solo en la Caja 1; apagar o prender pide confirmacion y se guarda con Guardar.
-        self.sw_inventario = ft.Switch(label="Usar inventario", value=core_config.inventario_enabled(cfg),
+        self.sw_inventario = ft.Switch(label="Llevar inventario (stock)", value=core_config.inventario_enabled(cfg),
                                        disabled=self.is_remote, on_change=self._ask_inventario)
         self.inventario_box = ft.Column(
             [_caps("Inventario", colors)]
@@ -199,14 +199,14 @@ class ConfigView(ft.Column):
             width=380, on_select=self._sync_dte_warning,
         )
         self.dd_dte_ambiente = ft.Dropdown(
-            label="Ambiente", tooltip="Ambiente de OpenFactura",
+            label="¿Pruebas o boletas de verdad?", tooltip="Ambiente de OpenFactura",
             value="produccion" if cfg.get("dte_ambiente") == "produccion" else "sandbox",
-            options=[ft.DropdownOption(key="sandbox", text="Pruebas (sandbox, sin valor tributario)"),
-                     ft.DropdownOption(key="produccion", text="Producción (boletas reales al SII)")],
+            options=[ft.DropdownOption(key="sandbox", text="Solo pruebas (no vale ante el SII)"),
+                     ft.DropdownOption(key="produccion", text="Boletas de verdad (van al SII)")],
             width=380, on_select=self._sync_dte_warning,
         )
         self.in_of_apikey = ft.TextField(
-            label="API key de OpenFactura", value="", width=380, password=True, can_reveal_password=True,
+            label="Clave de OpenFactura", value="", width=380, password=True, can_reveal_password=True,
             color=colors["text"], hint_text="Guardada" if cfg.get("openfactura_apikey") else "",
         )
         self._of_apikey = str(cfg.get("openfactura_apikey") or "")
@@ -221,7 +221,7 @@ class ConfigView(ft.Column):
         self.of_box = ft.Column(
             [self.dd_dte_ambiente, self.dte_prod_warning, self.in_of_apikey, self.in_dte_giro,
              ft.Row([self.in_dte_comuna, self.in_dte_sucur], spacing=12), self.in_dte_acteco,
-             ft.Text("La API key se guarda solo en esta computadora (config.json local).",
+             ft.Text("Esta clave se guarda solo en esta computadora. La consigues en tu cuenta de OpenFactura.",
                      size=12, color=colors["secondary"])],
             tight=True,
         )
@@ -283,8 +283,8 @@ class ConfigView(ft.Column):
         self.dd_smtp_sec = ft.Dropdown(
             label="Seguridad",
             value=smtp_cfg.get("security") or "starttls",
-            options=[ft.DropdownOption(key="starttls", text="STARTTLS (587)"),
-                     ft.DropdownOption(key="ssl", text="SSL (465)")],
+            options=[ft.DropdownOption(key="starttls", text="Seguridad normal (recomendada)"),
+                     ft.DropdownOption(key="ssl", text="Seguridad antigua (SSL)")],
             width=380,
         )
         self.in_smtp_user = self._field("Usuario (correo de envío)", smtp_cfg.get("user") or "", width=380)
@@ -305,8 +305,8 @@ class ConfigView(ft.Column):
         # Modo de la caja (Fase 5.1). Se aplica al reiniciar la app.
         caja = multicaja.get_caja_settings(cfg)
         self.dd_caja_mode = ft.Dropdown(
-            label="Modo de esta caja",
-            tooltip="Modo de esta caja",
+            label="¿Qué caja es esta?",
+            tooltip="¿Qué caja es esta?",
             value=caja["mode"],
             options=[ft.DropdownOption(key=k, text=v) for k, v in MODE_LABELS.items()],
             width=400, on_select=self._sync_caja_visibility,
@@ -406,7 +406,7 @@ class ConfigView(ft.Column):
         self.cajas_list = ft.Column(spacing=4, tight=True)
         self.cajas_msg = ft.Text("", size=12, visible=False)
         self.cajas_box = ft.Column(
-            [_caps("Cajas de la licencia", colors), self.cajas_info, self.cajas_list, self.cajas_msg,
+            [_caps("Cajas permitidas por tu licencia", colors), self.cajas_info, self.cajas_list, self.cajas_msg,
              ft.Divider()],
             tight=True, visible=not self.is_remote,
         )
@@ -429,62 +429,76 @@ class ConfigView(ft.Column):
         self.msg = ft.Text("", color=colors["secondary"])
         self.btn_guardar = ft.FilledButton("Guardar", on_click=self._ask_save)
 
+        # Pestanas: una cosa a la vez, para que Configuracion no abrume.
+        self._secciones = {
+            "Negocio": ft.Column([
+                _caps("Datos del negocio", colors), self.business_note, self.in_name,
+                ft.Row([self.in_rut, self.in_phone], spacing=12), self.in_address, self.in_logo,
+                self.tipo_negocio_lbl, self.btn_tipo_negocio, ft.Divider(),
+                _caps("Tema visual", colors), self.theme_row,
+            ], tight=True, spacing=10),
+            "Venta": ft.Column([
+                _caps("Cuentas y mesas", colors), self.dd_prefix,
+                ft.Text("Las cuentas nuevas se llaman «Ticket N» o «Mesa N» con el número libre más bajo.",
+                        size=12, color=colors["secondary"]),
+                ft.Divider(), self.tables_box, ft.Divider(), self.fiados_box,
+                self.inventario_box, ft.Divider(), self.envases_box,
+            ], tight=True, spacing=10, visible=False),
+            "Cajas": ft.Column([
+                _caps("Las cajas del local", colors),
+                ft.Text("Si cambias esto, se aplica al reiniciar la app. Una caja adicional vende "
+                        "con los productos y el stock de la caja principal.",
+                        size=12, color=colors["secondary"]),
+                self.dd_caja_mode, ft.Row([self.in_caja_name, self.in_caja_number], spacing=12),
+                self.caja_server_box, self.caja_token_box, ft.Divider(), self.inv_box,
+            ], tight=True, spacing=10, visible=False),
+            "Impresora": ft.Column([
+                _caps("Impresora de boletas", colors),
+                ft.Text("Si no sabes cuál es, deja «Impresora de Windows».",
+                        size=12, color=colors["secondary"]),
+                self.dd_mode, self.dd_printer, self.no_printers, self.net_row, self.dd_paper,
+                ft.Divider(), self.chk_email, self.email_box,
+            ], tight=True, spacing=10, visible=False),
+            "Licencia": ft.Column([
+                self.lic_box, ft.Divider(), self.cajas_box, self.resp_box,
+            ], tight=True, spacing=10, visible=False),
+            "Boleta": ft.Column([self.dte_box], tight=True, spacing=10, visible=False),
+        }
+        self._tab_btns = {}
+        tab_row = ft.Row(wrap=True, spacing=8)
+        for nombre in self._secciones:
+            btn = ft.FilledButton(nombre, height=44,
+                                  on_click=lambda e, n=nombre: self._mostrar_seccion(n))
+            self._tab_btns[nombre] = btn
+            tab_row.controls.append(btn)
+        self._seccion_actual = "Negocio"
         self.controls = [
             ft.Text("Configuración", size=22, weight=ft.FontWeight.BOLD),
-            _caps("Datos del negocio", colors),
-            self.business_note,
-            self.in_name,
-            ft.Row([self.in_rut, self.in_phone], spacing=12),
-            self.in_address,
-            self.in_logo,
-            self.tipo_negocio_lbl,
-            self.btn_tipo_negocio,
+            tab_row,
             ft.Divider(),
-            _caps("Formato de ticket", colors),
-            self.dd_prefix,
-            ft.Text("Los tickets nuevos se llaman «Ticket N» o «Mesa N» con el número libre más bajo.",
-                    size=12, color=colors["secondary"]),
+            *self._secciones.values(),
             ft.Divider(),
-            self.tables_box,
-            ft.Divider(),
-            self.fiados_box,
-            self.inventario_box,
-            ft.Divider(),
-            self.envases_box,
-            ft.Divider(),
-            self.dte_box,
-            ft.Divider(),
-            _caps("Tema visual", colors),
-            self.theme_row,
-            ft.Divider(),
-            _caps("Modo de la caja", colors),
-            ft.Text("Cambiar el modo se aplica al reiniciar la app. Una caja adicional no usa base "
-                    "propia: vende con los productos y el stock de la Caja 1.",
-                    size=12, color=colors["secondary"]),
-            self.dd_caja_mode,
-            ft.Row([self.in_caja_name, self.in_caja_number], spacing=12),
-            self.caja_server_box,
-            self.caja_token_box,
-            self.inv_box,
-            ft.Divider(),
-            _caps("Impresora y correo", colors),
-            ft.Text(
-                "Impresora térmica de rollo (80 o 58 mm) de la caja. Si no sabes cuál es, "
-                "deja «Impresora de Windows». El correo es opcional (Gmail: smtp.gmail.com, "
-                "STARTTLS 587 y una contraseña de aplicación).",
-                size=12, color=colors["secondary"],
-            ),
-            self.dd_mode, self.dd_printer, self.no_printers, self.net_row, self.dd_paper,
-            self.chk_email, self.email_box,
-            ft.Divider(),
-            self.lic_box,
-            ft.Divider(),
-            self.cajas_box,
-            self.resp_box,
             self.btn_guardar,
             self.msg,
         ]
+        self._pintar_tabs()
         self.apply_colors(colors)
+
+    def _mostrar_seccion(self, nombre):
+        self._seccion_actual = nombre
+        for n, seccion in self._secciones.items():
+            seccion.visible = n == nombre
+        self._pintar_tabs()
+        self._page.update()
+
+    def _pintar_tabs(self):
+        c = self.colors
+        for n, btn in self._tab_btns.items():
+            activa = n == self._seccion_actual
+            btn.style = ft.ButtonStyle(
+                bgcolor=c["primary"] if activa else c["surface"],
+                color=c["primary_text"] if activa else c["text"],
+            )
 
     def _show_tipo_negocio(self):
         tipo = core_config.load_config().get("tipo_negocio") or ""
@@ -493,7 +507,7 @@ class ConfigView(ft.Column):
 
     def _tipo_negocio_aplicado(self, tipo):
         self._show_tipo_negocio()
-        self.msg.value = "Tipo de negocio aplicado. Revisa mesas y fiados más abajo."
+        self.msg.value = "Tipo de negocio aplicado. Revisa la pestaña Venta."
         if self._on_saved:
             self._on_saved(core_config.load_config())
         self._page.update()

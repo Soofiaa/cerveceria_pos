@@ -439,8 +439,8 @@ def test_selector_de_prefijo_tiene_nombre_accesible(temp_db, cfg_file):
     view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None)
     # Flet publica `tooltip` como etiqueta de accesibilidad del desplegable:
     # sin el, el lector de pantalla ve un boton sin nombre.
-    assert view.dd_prefix.tooltip == "Prefijo de ticket"
-    assert view.dd_prefix.label == "Prefijo de ticket"
+    assert view.dd_prefix.tooltip == "Cómo se llaman las cuentas"
+    assert view.dd_prefix.label == "Cómo se llaman las cuentas"
 
 
 # ---------- 10. M2: fecha invalida = aviso amigable, sin error crudo ----------

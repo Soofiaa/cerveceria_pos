@@ -237,7 +237,7 @@ def test_config_muestra_sin_licencia_y_carga_una(temp_db, cfg_aislada):
     avisos = []
     view = ConfigView(_Page(), get_theme("lila"), lambda n: None, lambda c: None,
                       on_licencia_change=avisos.append)
-    assert view.lic_box in view.controls
+    assert view.lic_box in view._secciones["Licencia"].controls
     assert _textos(view) == ["Sin licencia."]
 
     origen = cfg_aislada / "descarga.json"
