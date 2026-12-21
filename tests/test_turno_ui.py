@@ -32,7 +32,7 @@ def test_turno_pide_fondo_inicial_al_entrar(temp_db):
     tf.value = "10000"
     
     # Ejecutar accion de abrir
-    btn_abrir = dlg.actions[0]
+    btn_abrir = dlg.actions[-1]
     btn_abrir.on_click(None)
     
     assert done is True
@@ -68,7 +68,7 @@ def test_cierre_turno_dialog_muestra_conteo_ciego(temp_db):
     assert res_dlg.title.value == "Resumen de Cierre de Turno"
     
     # Aceptar resumen
-    btn_aceptar = res_dlg.actions[0]
+    btn_aceptar = res_dlg.actions[-1]
     btn_aceptar.on_click(None)
     assert done is True
 
@@ -99,3 +99,22 @@ def test_pos_muestra_boton_cerrar_turno_que_abre_conteo_ciego(temp_db, tmp_path,
     assert btn.visible is not False
     btn.on_click(None)
     assert [d.title.value for d in _abiertos(page)] == ["Cerrar Turno (Ciego)"]
+
+def test_abrir_turno_cancelar_no_abre_ni_atrapa(temp_db):
+    # En solo lectura abrir falla; Cancelar debe cerrar sin abrir turno ni llamar on_done.
+    session.iniciar({"id": 1, "nombre": "AdminTest", "rol": "admin", "activo": 1})
+    turn = turno_service.get_open_turn(1, "Caja 1")
+    if turn:
+        turno_service.close_turn(turn["id"], 0, 1)
+    page = FakePage()
+    done = False
+    def on_done():
+        nonlocal done
+        done = True
+    turnos_view.open_turn_dialog(page, on_done)
+    dlg = page.overlay[0]
+    cancelar = dlg.actions[0]
+    cancelar.on_click(None)
+    assert dlg.open is False
+    assert done is False
+    assert turno_service.get_open_turn(1, "Caja 1") is None

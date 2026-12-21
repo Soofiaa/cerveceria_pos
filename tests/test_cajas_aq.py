@@ -309,7 +309,7 @@ def test_config_caja1_muestra_cupos_y_libera_con_confirmacion(caja1):
     page = FakePage()
     view = ConfigView(page, get_theme("lila"), lambda n: None, lambda c: None, backend=LocalBackend())
     assert view.cajas_box.visible is True
-    assert "2 caja(s)" in view.cajas_info.value and "1 de 1" in view.cajas_info.value
+    assert "2 cajas" in view.cajas_info.value and "1 caja adicional" in view.cajas_info.value and "1 de 1" in view.cajas_info.value
     fila = view.cajas_list.controls[0]
     assert "Barra" in fila.controls[0].value and A[:8] in fila.controls[0].value
     fila.controls[1].on_click(None)

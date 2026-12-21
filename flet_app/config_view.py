@@ -646,8 +646,10 @@ class ConfigView(ft.Column):
             self.cajas_info.value = f"No se pudieron leer los cupos de cajas: {exc}"
             self.cajas_list.controls = []
             return
-        self.cajas_info.value = (f"La licencia permite {d['cajas']} caja(s): la Caja 1 y {d['cupos']} caja(s) "
-                                 f"adicional(es). Cupos en uso: {d['usados']} de {d['cupos']}.")
+        cajas_txt = "1 caja" if d['cajas'] == 1 else f"{d['cajas']} cajas"
+        cupos_txt = "1 caja adicional" if d['cupos'] == 1 else f"{d['cupos']} cajas adicionales"
+        self.cajas_info.value = (f"La licencia permite {cajas_txt}: la Caja 1 y {cupos_txt}. "
+                                 f"Cupos en uso: {d['usados']} de {d['cupos']}.")
         filas = []
         for c in d["clientes"]:
             estado = " · SIN CUPO (bloqueada)" if c["bloqueada"] else ""

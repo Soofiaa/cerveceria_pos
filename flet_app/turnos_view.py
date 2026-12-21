@@ -42,7 +42,10 @@ def open_turn_dialog(page, on_done, backend=None):
     dlg = ft.AlertDialog(modal=True, title=ft.Text('Abrir Turno'),
                          content=ft.Column([ft.Text('Ingresa el fondo inicial para abrir el turno en esta caja:', size=13),
                                             fondo, error], tight=True),
-                         actions=[ft.FilledButton('Abrir Turno', on_click=abrir)])
+                         # Cancelar siempre: en solo lectura (licencia invalida) abrir falla
+                         # y sin salida la usuaria quedaba atrapada en este dialogo.
+                         actions=[ft.TextButton('Cancelar', on_click=lambda e: (setattr(dlg, 'open', False), page.update())),
+                                  ft.FilledButton('Abrir Turno', on_click=abrir)])
     page.overlay.append(dlg)
     dlg.open = True
     page.update()

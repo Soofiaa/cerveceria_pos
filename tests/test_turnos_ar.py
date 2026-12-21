@@ -204,7 +204,7 @@ def test_sin_conexion_no_abre_turno_ni_toca_la_base_local(red):
     page = FakePage()
     turnos_view.open_turn_dialog(page, lambda: None, offline)
     dlg = page.overlay[0]
-    dlg.actions[0].on_click(None)
+    dlg.actions[-1].on_click(None)
     assert dlg.open and "sin conexión" in dlg.content.controls[2].value.lower()
     page = FakePage()
     turnos_view.close_turn_dialog(page, lambda: None, offline)
@@ -238,7 +238,7 @@ def test_cierre_remoto_ciego_por_api(red):
     turnos_view.open_turn_dialog(page, lambda: None, a)
     dlg = page.overlay[0]
     dlg.content.controls[1].value = "1.000"
-    dlg.actions[0].on_click(None)
+    dlg.actions[-1].on_click(None)
     t = a.turno_actual()
     assert set(t) == {"id", "caja", "fondo_inicial", "abierto_en"}  # nada de esperado ni ventas
     assert _turno_row(t["id"])[:2] == ("Caja 2", A)
