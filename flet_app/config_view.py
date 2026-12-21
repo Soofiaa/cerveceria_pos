@@ -24,6 +24,7 @@ from core import cajas_service
 from core import config as core_config
 from core import licencia as core_licencia
 from core import respaldo_service
+from core.utils_format import fmt_fecha_hora
 from flet_app import boletas as bol
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
@@ -707,11 +708,12 @@ class ConfigView(ft.Column):
     def _listar_respaldos(self):
         filas = []
         for r in respaldo_service.listar():
+            fecha = fmt_fecha_hora(r["fecha"])
             filas.append(ft.Row([
-                ft.Text(f"{r['fecha']} · {r['bytes'] / 1024 / 1024:.1f} MB · {r['origen']}",
+                ft.Text(f"{fecha} · {r['bytes'] / 1024 / 1024:.1f} MB · {r['origen']}",
                         size=13, color=self.colors["text"], expand=True),
                 ft.TextButton("Restaurar", height=48, style=ft.ButtonStyle(color=self.colors["primary"]),
-                              on_click=lambda e, r=r: self.pedir_restaurar(r["path"], r["fecha"])),
+                              on_click=lambda e, r=r, fecha=fecha: self.pedir_restaurar(r["path"], fecha)),
             ]))
         self.resp_list.controls = filas or [
             ft.Text("Aún no hay respaldos automáticos.", size=13, color=self.colors["secondary"])]
@@ -746,7 +748,7 @@ class ConfigView(ft.Column):
             title=ft.Text("Restaurar respaldo", color=self.colors["text"]),
             content=ft.Text(
                 f"Los datos actuales (ventas, caja, fiados, productos) se reemplazan por los del "
-                f"respaldo del {fecha}. Todo lo que se hizo después de esa fecha se pierde de la app.\n\n"
+                f"respaldo del {fmt_fecha_hora(fecha)}. Todo lo que se hizo después de esa fecha se pierde de la app.\n\n"
                 "Antes se guarda una copia de los datos actuales, por si necesitas volver.",
                 color=self.colors["text"]),
             bgcolor=self.colors["surface"],

@@ -4,6 +4,7 @@ import hashlib
 import os
 import shutil
 import sqlite3
+from datetime import date
 
 import flet as ft
 import pytest
@@ -255,11 +256,15 @@ def test_config_lista_confirma_y_restaura(base):
     db_manager.backup_diario_if_needed()
     view = ConfigView(page, get_theme("lila"), lambda n: None, lambda c: None, on_restaurado=lambda: avisado.append(1))
     assert view.resp_box.visible is True
-    assert "Automático" in view.resp_list.controls[0].controls[0].value
+    fila = view.resp_list.controls[0].controls[0].value
+    assert "Automático" in fila
+    assert rs.listar()[0]["fecha"] not in fila
+    assert date.today().strftime("%d-%m-%Y") in fila
     view.pedir_restaurar(base, "2026-12-01 10:00")
     dlg = _dialogo(page)
-    for palabra in ("ventas, caja, fiados, productos", "2026-12-01 10:00", "después de esa fecha se pierde"):
+    for palabra in ("ventas, caja, fiados, productos", "01-12-2026 10:00", "después de esa fecha se pierde"):
         assert palabra in dlg.content.value
+    assert "2026-12-01" not in dlg.content.value
     dlg.actions[1].on_click(None)  # Cancelar
     assert "Nuevo" in _productos()
     view.pedir_restaurar(base, "2026-12-01 10:00")
