@@ -1,6 +1,6 @@
 """Ayuda dentro de la app: el manual visual, sin salir de Mi POS.
 
-Botón «Ayuda» en la barra superior, visible para administrador y cajero.
+Pastilla flotante «? Ayuda» abajo a la derecha, visible para administrador y cajero.
 Abre un visor con las páginas del manual dibujado (assets/manual/),
 índice por tema, buscador que salta a la página y zoom. No toca datos.
 

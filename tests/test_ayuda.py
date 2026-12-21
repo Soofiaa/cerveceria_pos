@@ -95,9 +95,18 @@ def test_pastilla_ayuda_flotante_visible_para_admin_y_cajero():
     fuente = (Path(__file__).parent.parent / "flet_app" / "main.py").read_text(encoding="utf-8")
     # Maqueta 2: pastilla flotante «? Ayuda», ya no en la barra superior.
     assert 'ft.TextButton("Ayuda"' not in fuente
-    assert "page.floating_action_button = ft.FloatingActionButton(" in fuente
+    # FloatingActionButton es un circulo fijo y recorta «? Ayuda»: no se usa.
+    assert "ft.FloatingActionButton(" not in fuente
+    assert "page.floating_action_button = None" in fuente
+    # Pastilla propia en overlay, abajo a la derecha, icono + texto completos.
+    assert "ayuda_pill = ft.Container(" in fuente
+    assert "page.overlay.append(ayuda_pill)" in fuente
+    assert "right=20" in fuente and "bottom=20" in fuente
+    assert "ft.Icons.HELP_OUTLINE" in fuente
+    assert 'ft.Text("Ayuda"' in fuente
+    assert "border_radius=999" in fuente
     assert 'tooltip="Ayuda · Manual"' in fuente
     assert "ayuda.abrir_ayuda(page, _colors())" in fuente
-    assert "floating_action_button.visible" not in fuente
+    assert "ayuda_pill.visible" not in fuente
     paint = fuente.split("def paint_session")[1].split("def after_login")[0]
     assert "Ayuda" not in paint

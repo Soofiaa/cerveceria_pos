@@ -3134,20 +3134,36 @@ def main(page: ft.Page, restore=None):
 
     # Ayuda como pastilla flotante abajo a la derecha (maqueta 2 de Sofia):
     # fuera de la barra de sesion, visible siempre para administrador y
-    # cajero en todas las paginas. El panel de total/Cobrar va arriba a la
-    # derecha, asi que abajo queda libre; los dialogos quedan encima.
-    page.floating_action_button = ft.FloatingActionButton(
-        content=ft.Row(
-            [ft.Text("?", size=17, weight=ft.FontWeight.W_800, color=PRIMARY_TEXT),
-             ft.Text("Ayuda", size=14.5, weight=ft.FontWeight.W_700, color=PRIMARY_TEXT)],
-            spacing=7, tight=True,
+    # cajero en todas las paginas. No se usa FloatingActionButton: en Flet
+    # 1.1.2 es un circulo fijo y recorta el texto «? Ayuda». Pastilla propia
+    # en overlay, ancho segun contenido; los dialogos se agregan despues y
+    # quedan encima. El panel de total/Cobrar va arriba a la derecha, asi
+    # que abajo queda libre.
+    page.floating_action_button = None
+    ayuda_pill = ft.Container(
+        content=ft.FilledButton(
+            content=ft.Row(
+                [ft.Icon(ft.Icons.HELP_OUTLINE, size=19, color=PRIMARY_TEXT),
+                 ft.Text("Ayuda", size=14.5, weight=ft.FontWeight.W_700, color=PRIMARY_TEXT)],
+                spacing=7, tight=True,
+            ),
+            style=ft.ButtonStyle(
+                shape=ft.RoundedRectangleBorder(radius=999),
+                bgcolor=PRIMARY,
+                color=PRIMARY_TEXT,
+                padding=ft.Padding.symmetric(horizontal=18, vertical=13),
+                elevation=0,
+            ),
+            tooltip="Ayuda · Manual",
+            on_click=lambda e: ayuda.abrir_ayuda(page, _colors()),
         ),
-        bgcolor=PRIMARY,
-        foreground_color=PRIMARY_TEXT,
-        shape=ft.RoundedRectangleBorder(radius=999),
-        tooltip="Ayuda · Manual",
-        on_click=lambda e: ayuda.abrir_ayuda(page, _colors()),
+        right=20,
+        bottom=20,
+        border_radius=999,
+        shadow=ft.BoxShadow(blur_radius=14, spread_radius=0, color="#330f1e2d",
+                            offset=ft.Offset(0, 4)),
     )
+    page.overlay.append(ayuda_pill)
 
     page.add(
         ft.Column(
