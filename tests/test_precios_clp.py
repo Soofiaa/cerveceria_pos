@@ -68,7 +68,7 @@ def test_cierre_de_turno_acepta_formato_y_muestra_montos_chilenos(temp_db):
     page = _Page()
     turnos_view.open_turn_dialog(page, lambda: None)
     page.overlay[-1].content.controls[1].value = "$1.500"
-    page.overlay[-1].actions[0].on_click(None)
+    page.overlay[-1].actions[-1].on_click(None)
     assert turno_service.get_open_turn(1, "Caja 1")["fondo_inicial"] == 1500
 
     turnos_view.close_turn_dialog(page, lambda: None)

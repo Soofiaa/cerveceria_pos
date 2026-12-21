@@ -1,0 +1,47 @@
+name: Instalador Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix-cancelar-abrir-turno]
+
+permissions:
+  contents: read
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Crear venv e instalar dependencias
+        shell: pwsh
+        run: |
+          python -m venv "$env:USERPROFILE\flet-venv-pos"
+          & "$env:USERPROFILE\flet-venv-pos\Scripts\python.exe" -m pip install --upgrade pip
+          & "$env:USERPROFILE\flet-venv-pos\Scripts\python.exe" -m pip install -r flet_app\requirements.txt qrcode==7.4.2 flet-cli
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path $iscc)) { throw "No se encontro ISCC.exe" }
+
+      - name: Generar instalador
+        shell: pwsh
+        run: pwsh -File scripts\build_windows.ps1
+
+      - name: Subir instalador como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiPOS-Setup
+          path: |
+            dist/MiPOS-Setup-*.exe
+            dist/MiPOS-Setup-*.exe.sha256
+          if-no-files-found: error
