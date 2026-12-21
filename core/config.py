@@ -18,7 +18,7 @@ DEFAULT_CONFIG = {
     "address": "",
     "phone": "",
     "logo_path": "",
-    "theme": "neutro",
+    "theme": "lila",
     # Modo mesas (restaurantes): apagado por defecto; "Mostrador" es fijo y no se lista.
     "tables_enabled": False,
     "tables": [f"Mesa {i}" for i in range(1, 7)],

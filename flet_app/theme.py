@@ -12,15 +12,6 @@ _WARN = {"warn_bg": "#fff4d6", "warn_text": "#6e4500", "warn_badge": "#f1c40f",
          "disabled_bg": "#d6d1db", "disabled_text": "#5f5966"}
 
 THEMES = {
-    "neutro": {
-        "dark": False,
-        "primary": "#2471a3", "primary_text": "#ffffff",
-        "secondary": "#4a5a6a", "background": "#f2f5f8", "text": "#1c2833",
-        "accent": "#aed6f1", "danger": "#c0392b", "warning": "#b9770e",
-        "success": "#1e8449", "surface": "#ffffff", "input_text": "#1c2833",
-        "surface2": "#e8f1f8", "border": "#c4dcee", "icon": "#34495e",
-        **_WARN,
-    },
     "cerveceria": {
         "dark": False,
         "primary": "#f2a72a", "primary_text": "#2b1d00",
@@ -28,15 +19,6 @@ THEMES = {
         "accent": "#f6c058", "danger": "#c0392b", "warning": "#b9770e",
         "success": "#1e8449", "surface": "#ffffff", "input_text": "#4a3e2c",
         "surface2": "#fdf1d6", "border": "#f6c058", "icon": "#4a3e2c",
-        **_WARN,
-    },
-    "oscuro": {
-        "dark": True,
-        "primary": "#2471a3", "primary_text": "#ffffff",
-        "secondary": "#a8b8c4", "background": "#18222e", "text": "#ecf0f1",
-        "accent": "#5dade2", "danger": "#e74c3c", "warning": "#f5b041",
-        "success": "#2ecc71", "surface": "#243242", "input_text": "#ecf0f1",
-        "surface2": "#2e4054", "border": "#42566b", "icon": "#ecf0f1",
         **_WARN,
     },
     "menta": {
@@ -55,15 +37,6 @@ THEMES = {
         "accent": "#d7bde2", "danger": "#a93226", "warning": "#b9770e",
         "success": "#1e8449", "surface": "#ffffff", "input_text": "#1c2833",
         "surface2": "#efe3f1", "border": "#e2d0e6", "icon": "#34495e",
-        **_WARN,
-    },
-    "grafito": {
-        "dark": True,
-        "primary": "#93a5bd", "primary_text": "#141a24",
-        "secondary": "#a0aec0", "background": "#2d3748", "text": "#e2e8f0",
-        "accent": "#a0aec0", "danger": "#fc8181", "warning": "#f6ad55",
-        "success": "#68d391", "surface": "#3a4658", "input_text": "#e2e8f0",
-        "surface2": "#4a5568", "border": "#4a5568", "icon": "#e2e8f0",
         **_WARN,
     },
     "rosa": {
@@ -100,6 +73,33 @@ THEMES = {
         "accent": "#c39bd3", "danger": "#e74c3c", "warning": "#f5b041",
         "success": "#2ecc71", "surface": "#33244a", "input_text": "#f0e8f5",
         "surface2": "#3f2d5c", "border": "#5d4a7a", "icon": "#f0e8f5",
+        **_WARN,
+    },
+    "supermercado": {
+        "dark": False,
+        "primary": "#2e8b3a", "primary_text": "#ffffff",
+        "secondary": "#4a6b50", "background": "#f2f9f0", "text": "#1e3a24",
+        "accent": "#b5ddb0", "danger": "#c0392b", "warning": "#b9770e",
+        "success": "#1e8449", "surface": "#ffffff", "input_text": "#1e3a24",
+        "surface2": "#dff0da", "border": "#b5ddb0", "icon": "#2e5a38",
+        **_WARN,
+    },
+    "minimarket": {
+        "dark": False,
+        "primary": "#d95f06", "primary_text": "#ffffff",
+        "secondary": "#8a5f3d", "background": "#fff6ee", "text": "#472d17",
+        "accent": "#ffc79a", "danger": "#c0392b", "warning": "#b9770e",
+        "success": "#1e8449", "surface": "#ffffff", "input_text": "#472d17",
+        "surface2": "#ffe7d2", "border": "#ffc79a", "icon": "#7a4a24",
+        **_WARN,
+    },
+    "carniceria": {
+        "dark": False,
+        "primary": "#b02a2a", "primary_text": "#ffffff",
+        "secondary": "#8a5a5a", "background": "#fdf3f3", "text": "#422222",
+        "accent": "#efb8b8", "danger": "#8e1f1f", "warning": "#b9770e",
+        "success": "#1e8449", "surface": "#ffffff", "input_text": "#422222",
+        "surface2": "#f8e0e0", "border": "#efb8b8", "icon": "#6b3535",
         **_WARN,
     },
 }
