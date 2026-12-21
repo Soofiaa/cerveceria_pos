@@ -36,8 +36,17 @@ def _close(page, dlg):
 
 
 def _pin_field(label="PIN"):
-    return ft.TextField(label=label, password=True, can_reveal_password=True, width=300,
-                        keyboard_type=ft.KeyboardType.NUMBER, max_length=6)
+    campo = ft.TextField(label=label, password=True, can_reveal_password=True, width=300,
+                         keyboard_type=ft.KeyboardType.NUMBER,
+                         input_filter=ft.InputFilter(allow=True, regex_string=r"[0-9]"))
+
+    def _tope(e):
+        if campo.value and len(campo.value) > 6:
+            campo.value = campo.value[:6]
+            campo.update()
+
+    campo.on_change = _tope
+    return campo
 
 
 def open_first_admin(page, on_done):
@@ -181,7 +190,7 @@ def open_users_admin(page):
                       options=[ft.DropdownOption(key="cajero", text="Cajero"),
                                ft.DropdownOption(key="admin", text="Admin")])
     pin = _pin_field()
-    pin.width = 120
+    pin.width = 150
 
     def show(text, ok):
         msg.value = text
