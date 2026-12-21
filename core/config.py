@@ -51,13 +51,19 @@ MOSTRADOR = "Mostrador"
 # No borran productos ni ventas; solo prenden/apagan funciones y pagina inicial.
 PERFILES_NEGOCIO = {
     "almacen": {"tables_enabled": False, "pagina_inicial": "productos",
-                "fiados_enabled": True, "inventario_enabled": True},
+                "fiados_enabled": True, "inventario_enabled": True,
+                "theme": "supermercado"},
+    "cerveceria": {"tables_enabled": False, "pagina_inicial": "productos",
+                   "fiados_enabled": True, "inventario_enabled": True,
+                   "theme": "cerveceria"},
     "restoran": {"tables_enabled": True, "pagina_inicial": "mesas",
-                 "fiados_enabled": True, "inventario_enabled": True},
+                 "fiados_enabled": True, "inventario_enabled": True,
+                 "theme": "cafe"},
     "otro": {},
 }
 ETIQUETAS_NEGOCIO = {
-    "almacen": "Cervecería, supermercado o almacén",
+    "almacen": "Supermercado, almacén o minimarket",
+    "cerveceria": "Cervecería o botillería",
     "restoran": "Restorán o cafetería",
     "otro": "Otro (configuro yo)",
 }

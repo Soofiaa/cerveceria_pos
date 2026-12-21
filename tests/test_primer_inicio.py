@@ -36,3 +36,11 @@ def test_perfil_no_muta_original():
     base = copy.deepcopy(config.DEFAULT_CONFIG)
     config.aplicar_perfil_negocio(base, "restoran")
     assert base["tables_enabled"] is False and base["tipo_negocio"] == ""
+
+
+def test_tema_segun_tipo():
+    base = copy.deepcopy(config.DEFAULT_CONFIG)
+    assert config.aplicar_perfil_negocio(base, "almacen")["theme"] == "supermercado"
+    assert config.aplicar_perfil_negocio(base, "cerveceria")["theme"] == "cerveceria"
+    assert config.aplicar_perfil_negocio(base, "restoran")["theme"] == "cafe"
+    assert config.aplicar_perfil_negocio(base, "otro")["theme"] == base["theme"]

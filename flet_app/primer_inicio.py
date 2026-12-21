@@ -11,6 +11,7 @@ from core import config as core_config
 
 DESCRIPCIONES = {
     "almacen": "Venta por mostrador, fiados e inventario activados, sin mesas.",
+    "cerveceria": "Venta por mostrador y por peso, fiados e inventario, sin mesas.",
     "restoran": "Mesas activadas y la app parte en el salón, para dividir cuentas.",
     "otro": "Sin cambios: configuras todo a tu manera en Configuración.",
 }
