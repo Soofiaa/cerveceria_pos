@@ -308,3 +308,25 @@ def test_licencia_json_corrupto(tmp_path):
     path.write_text("{roto", encoding="utf-8")
     r = licencia.leer_licencia_archivo(str(path))
     assert r["existe"] is True and r["valida"] is False
+
+
+# ---------- Pegar licencia en la app ----------
+def test_cargar_texto_valida_guarda_y_respalda_anterior(tmp_path, monkeypatch):
+    monkeypatch.setattr(licencia, "CLAVE_PUBLICA_PEM", PEM)
+    destino = tmp_path / "licencia.json"
+    destino.write_text("anterior", encoding="utf-8")
+    texto = json.dumps(_firmar(_payload(plan="perpetua", vence_en=None)), ensure_ascii=False)
+    r = licencia.cargar_licencia_texto(texto, str(destino))
+    assert r["valida"] is True and r["payload"]["plan"] == "perpetua"
+    assert json.loads(destino.read_text(encoding="utf-8"))["payload"]["plan"] == "perpetua"
+    assert (tmp_path / "licencia.json.bak").read_text(encoding="utf-8") == "anterior"
+
+
+@pytest.mark.parametrize("texto", ["", "   ", "{roto", '{"payload": {}, "firma": "x"}'])
+def test_cargar_texto_invalida_no_guarda(tmp_path, monkeypatch, texto):
+    monkeypatch.setattr(licencia, "CLAVE_PUBLICA_PEM", PEM)
+    destino = tmp_path / "licencia.json"
+    destino.write_text("anterior", encoding="utf-8")
+    r = licencia.cargar_licencia_texto(texto, str(destino))
+    assert r["valida"] is False
+    assert destino.read_text(encoding="utf-8") == "anterior"

@@ -371,6 +371,24 @@ def cargar_licencia(origen, destino=None):
     return resultado
 
 
+def cargar_licencia_texto(texto, destino=None):
+    """Igual que cargar_licencia pero desde texto pegado en la app (el contenido
+    completo del archivo .json). Verifica la firma antes de guardar; si no vale
+    no escribe nada. Nunca lanza."""
+    texto = (texto or "").strip()
+    if not texto:
+        return {"valida": False, "motivo": "No pegaste ninguna licencia.", "payload": None, "existe": False}
+    resultado = verificar_licencia(texto)
+    if resultado["valida"]:
+        try:
+            guardar_licencia(json.loads(texto), destino)
+        except OSError as exc:
+            return {"valida": False, "motivo": f"La licencia es válida pero no se pudo guardar: {exc}",
+                    "payload": None, "existe": False}
+    resultado["existe"] = resultado["valida"]
+    return resultado
+
+
 PLANES = {"mensual": "Mensual", "perpetua": "Perpetua"}
 
 
@@ -425,6 +443,14 @@ def guardar_licencia(datos, path=None):
     carpeta de datos de MiPOS, con escritura atómica. Devuelve la ruta."""
     path = path or LICENCIA_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path):  # respaldo de la licencia anterior, por si hay que volver
+        try:
+            with open(path, "rb") as f:
+                anterior = f.read()
+            with open(f"{path}.bak", "wb") as f:
+                f.write(anterior)
+        except OSError:
+            pass
     tmp = f"{path}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(datos, f, ensure_ascii=False, indent=2)

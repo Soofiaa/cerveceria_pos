@@ -92,6 +92,8 @@ class ConfigView(ft.Column):
         self.lic_picker = ft.FilePicker()  # servicio: se registra solo en la pagina
         self.btn_licencia = ft.OutlinedButton("Cargar archivo de licencia", icon=ft.Icons.UPLOAD_FILE,
                                               on_click=self._pick_licencia)
+        self.btn_licencia_pegar = ft.OutlinedButton("Pegar licencia", icon=ft.Icons.CONTENT_PASTE,
+                                                    on_click=self._pegar_licencia)
 
         cfg = core_config.load_config()
         _cfg, boleta_cfg, smtp_cfg = bol.load_settings()
@@ -376,7 +378,8 @@ class ConfigView(ft.Column):
 
         # Licencia (Fase T/U): modo de operacion (normal, solo_lectura, etc.)
         self.lic_box = ft.Column(
-            [_caps("Licencia", colors), self.lic_info, self.btn_licencia, self.lic_msg], tight=True,
+            [_caps("Licencia", colors), self.lic_info,
+             ft.Row([self.btn_licencia, self.btn_licencia_pegar], spacing=8), self.lic_msg], tight=True,
         )
         self._show_licencia(licencia if licencia is not None else core_licencia.leer_licencia_archivo())
 
@@ -618,16 +621,53 @@ class ConfigView(ft.Column):
             return
         self.cargar_licencia(files[0].path)
 
+    def _pegar_licencia(self, e=None):
+        """Pegar el contenido completo de la licencia (lo que trae el .json)."""
+        campo = ft.TextField(label="Contenido de la licencia", multiline=True, min_lines=6, max_lines=10,
+                             width=520, autofocus=True,
+                             helper="Pega aquí todo el texto de la licencia que te enviaron.")
+        error = ft.Text("", color=self.colors["danger"], size=12)
+
+        def verificar(ev):
+            r = core_licencia.cargar_licencia_texto(campo.value)
+            if not r["valida"]:
+                error.value = f"Licencia rechazada: {r['motivo']} No se guardó nada."
+                self._page.update()
+                return
+            dlg.open = False
+            self._page.update()
+            self._licencia_cargada(r)
+
+        dlg = ft.AlertDialog(
+            modal=True, title=ft.Text("Pegar licencia"),
+            content=ft.Column([ft.Text("La app verifica la firma antes de guardar. Si no es válida, "
+                                       "no se toca la licencia actual.", size=13), campo, error], tight=True),
+            actions=[ft.TextButton("Cancelar", on_click=lambda ev: (setattr(dlg, "open", False), self._page.update())),
+                     ft.FilledButton("Verificar y guardar", on_click=verificar)],
+        )
+        self._page.overlay.append(dlg)
+        dlg.open = True
+        self._page.update()
+
     def cargar_licencia(self, origen):
         """Verifica y guarda; si no vale, muestra el motivo y no toca licencia.json."""
         r = core_licencia.cargar_licencia(origen)
+        self._licencia_resultado(r)
+
+    def _licencia_resultado(self, r):
         if not r["valida"]:
             self._licencia_msg(f"Licencia rechazada: {r['motivo']} No se guardó nada.", ok=False)
             return
+        self._licencia_cargada(r)
+
+    def _licencia_cargada(self, r):
         self._show_licencia(r)
         if not self.is_remote:
             self._listar_cajas()  # Fase AQ: los cupos siguen a la licencia nueva
-        self._licencia_msg("Licencia cargada y guardada.", ok=True)
+        p = r.get("payload") or {}
+        plan = core_licencia.PLANES.get(p.get("plan"), p.get("plan") or "")
+        self._licencia_msg(f"Licencia válida y guardada: {plan}, {p.get('cajas', '')} cajas"
+                           f"{', no vence' if p.get('plan') == 'perpetua' else ''}.", ok=True)
         if self._on_licencia_change:
             # main() decide si la licencia nueva desbloquea (Fase U).
             self._on_licencia_change(r)
