@@ -371,17 +371,44 @@ def cargar_licencia(origen, destino=None):
     return resultado
 
 
+CODIGO_PREFIJO = "MIPOS1."
+
+
+def codificar_codigo(datos):
+    """Licencia firmada (dict payload+firma) como código pegable MIPOS1.<base64url>.
+
+    Es la misma licencia offline, sin adjuntar archivos: se manda por WhatsApp o
+    correo y se pega en Configuración. No acorta la firma; por eso es largo."""
+    crudo = json.dumps(datos, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return CODIGO_PREFIJO + base64.urlsafe_b64encode(crudo).decode("ascii").rstrip("=")
+
+
+def _texto_a_datos(texto):
+    """Texto pegado -> dict de licencia. Acepta el JSON completo o el código
+    MIPOS1. (con saltos de línea o espacios de por medio). Lanza ValueError."""
+    limpio = "".join(texto.split())
+    if limpio.upper().startswith(CODIGO_PREFIJO):
+        crudo = _b64url_decode(limpio[len(CODIGO_PREFIJO):])
+        return json.loads(crudo.decode("utf-8"))
+    return json.loads(texto)
+
+
 def cargar_licencia_texto(texto, destino=None):
-    """Igual que cargar_licencia pero desde texto pegado en la app (el contenido
-    completo del archivo .json). Verifica la firma antes de guardar; si no vale
-    no escribe nada. Nunca lanza."""
+    """Igual que cargar_licencia pero desde texto pegado en la app: el contenido
+    completo del archivo .json o el código MIPOS1. Verifica la firma antes de
+    guardar; si no vale no escribe nada. Nunca lanza."""
     texto = (texto or "").strip()
     if not texto:
         return {"valida": False, "motivo": "No pegaste ninguna licencia.", "payload": None, "existe": False}
-    resultado = verificar_licencia(texto)
+    try:
+        datos = _texto_a_datos(texto)
+    except (ValueError, UnicodeDecodeError):
+        return {"valida": False, "motivo": "Eso no es una licencia ni un código MIPOS1 válido.",
+                "payload": None, "existe": False}
+    resultado = verificar_licencia(datos)
     if resultado["valida"]:
         try:
-            guardar_licencia(json.loads(texto), destino)
+            guardar_licencia(datos, destino)
         except OSError as exc:
             return {"valida": False, "motivo": f"La licencia es válida pero no se pudo guardar: {exc}",
                     "payload": None, "existe": False}

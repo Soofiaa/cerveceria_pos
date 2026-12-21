@@ -330,3 +330,26 @@ def test_cargar_texto_invalida_no_guarda(tmp_path, monkeypatch, texto):
     r = licencia.cargar_licencia_texto(texto, str(destino))
     assert r["valida"] is False
     assert destino.read_text(encoding="utf-8") == "anterior"
+
+
+def test_codigo_mipos1_ida_y_vuelta(tmp_path, monkeypatch):
+    monkeypatch.setattr(licencia, "CLAVE_PUBLICA_PEM", PEM)
+    codigo = licencia.codificar_codigo(_firmar(_payload(plan="perpetua", vence_en=None, cajas=2)))
+    assert codigo.startswith("MIPOS1.")
+    destino = tmp_path / "licencia.json"
+    # con saltos de linea de por medio, como llega por WhatsApp
+    pegado = codigo[:40] + "\n" + codigo[40:]
+    r = licencia.cargar_licencia_texto(pegado, str(destino))
+    assert r["valida"] is True and r["payload"]["cajas"] == 2
+    assert json.loads(destino.read_text(encoding="utf-8"))["payload"]["plan"] == "perpetua"
+
+
+def test_codigo_mipos1_alterado_no_guarda(tmp_path, monkeypatch):
+    monkeypatch.setattr(licencia, "CLAVE_PUBLICA_PEM", PEM)
+    datos = _firmar(_payload())
+    datos["payload"]["cajas"] = 99  # alterado despues de firmar
+    destino = tmp_path / "licencia.json"
+    destino.write_text("anterior", encoding="utf-8")
+    r = licencia.cargar_licencia_texto(licencia.codificar_codigo(datos), str(destino))
+    assert r["valida"] is False
+    assert destino.read_text(encoding="utf-8") == "anterior"
