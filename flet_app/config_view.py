@@ -39,6 +39,10 @@ THEME_LABELS = {
     "menta": "Menta",
     "grafito": "Grafito",
     "lila": "Lila",
+    "rosa": "Rosa",
+    "oceano": "Océano",
+    "cafe": "Café",
+    "noche": "Noche lila",
 }
 PREFIXES = ("Ticket", "Mesa")
 MODE_LABELS = {
@@ -309,7 +313,7 @@ class ConfigView(ft.Column):
             tooltip="¿Qué caja es esta?",
             value=caja["mode"],
             options=[ft.DropdownOption(key=k, text=v) for k, v in MODE_LABELS.items()],
-            width=400, on_select=self._sync_caja_visibility,
+            width=560, on_select=self._sync_caja_visibility,
         )
         self.in_caja_name = self._field("Nombre de esta caja", cfg.get("caja_name") or "")
         self.in_caja_number = self._field("Número de caja", str(caja["caja_number"]), width=140)

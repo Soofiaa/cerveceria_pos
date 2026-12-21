@@ -108,8 +108,9 @@ def test_cada_tema_tiene_todas_las_claves_de_la_app(name):
     assert not missing, f"{name} sin claves: {missing}"
 
 
-def test_seis_temas_exactos():
-    assert set(THEMES) == {"neutro", "cerveceria", "oscuro", "menta", "grafito", "lila"}
+def test_temas_exactos():
+    assert set(THEMES) == {"neutro", "cerveceria", "oscuro", "menta", "grafito", "lila",
+                           "rosa", "oceano", "cafe", "noche"}
 
 
 def test_lila_conserva_los_valores_de_la_maqueta():

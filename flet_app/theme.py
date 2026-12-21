@@ -66,6 +66,42 @@ THEMES = {
         "surface2": "#4a5568", "border": "#4a5568", "icon": "#e2e8f0",
         **_WARN,
     },
+    "rosa": {
+        "dark": False,
+        "primary": "#b03060", "primary_text": "#ffffff",
+        "secondary": "#8a5a6b", "background": "#fdf2f5", "text": "#3d2430",
+        "accent": "#f3c6d3", "danger": "#c0392b", "warning": "#b9770e",
+        "success": "#1e8449", "surface": "#ffffff", "input_text": "#3d2430",
+        "surface2": "#fbe7ee", "border": "#f3c6d3", "icon": "#6b3a4d",
+        **_WARN,
+    },
+    "oceano": {
+        "dark": False,
+        "primary": "#0e7490", "primary_text": "#ffffff",
+        "secondary": "#4a7a8a", "background": "#eef7fa", "text": "#173a45",
+        "accent": "#a5d8e6", "danger": "#c0392b", "warning": "#b9770e",
+        "success": "#1e8449", "surface": "#ffffff", "input_text": "#173a45",
+        "surface2": "#e0f0f5", "border": "#a5d8e6", "icon": "#2c5a6b",
+        **_WARN,
+    },
+    "cafe": {
+        "dark": False,
+        "primary": "#7a4a2b", "primary_text": "#ffffff",
+        "secondary": "#8a6f5c", "background": "#faf5ef", "text": "#3d2b1f",
+        "accent": "#e0c9ae", "danger": "#c0392b", "warning": "#b9770e",
+        "success": "#1e8449", "surface": "#ffffff", "input_text": "#3d2b1f",
+        "surface2": "#f3e8da", "border": "#e0c9ae", "icon": "#5c4230",
+        **_WARN,
+    },
+    "noche": {
+        "dark": True,
+        "primary": "#9b59b6", "primary_text": "#ffffff",
+        "secondary": "#a58bb5", "background": "#241a2e", "text": "#f0e8f5",
+        "accent": "#c39bd3", "danger": "#e74c3c", "warning": "#f5b041",
+        "success": "#2ecc71", "surface": "#33244a", "input_text": "#f0e8f5",
+        "surface2": "#3f2d5c", "border": "#5d4a7a", "icon": "#f0e8f5",
+        **_WARN,
+    },
 }
 
 DEFAULT_THEME = "lila"
