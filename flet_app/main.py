@@ -3123,10 +3123,6 @@ def main(page: ft.Page, restore=None):
                 ft.Container(expand=True),
                 user_lbl,
                 users_btn,
-                # Ayuda: visible siempre, para administrador y cajero.
-                ft.TextButton("Ayuda", icon=ft.Icons.HELP_OUTLINE,
-                              on_click=lambda e: ayuda.abrir_ayuda(page, _colors()),
-                              style=ft.ButtonStyle(color=PRIMARY)),
                 ft.TextButton("Cambiar usuario", icon=ft.Icons.SWITCH_ACCOUNT, on_click=change_user,
                               style=ft.ButtonStyle(color=PRIMARY)),
                 lic_badge,
@@ -3134,6 +3130,23 @@ def main(page: ft.Page, restore=None):
             ],
             spacing=6,
         ),
+    )
+
+    # Ayuda como pastilla flotante abajo a la derecha (maqueta 2 de Sofia):
+    # fuera de la barra de sesion, visible siempre para administrador y
+    # cajero en todas las paginas. El panel de total/Cobrar va arriba a la
+    # derecha, asi que abajo queda libre; los dialogos quedan encima.
+    page.floating_action_button = ft.FloatingActionButton(
+        content=ft.Row(
+            [ft.Text("?", size=17, weight=ft.FontWeight.W_800, color=PRIMARY_TEXT),
+             ft.Text("Ayuda", size=14.5, weight=ft.FontWeight.W_700, color=PRIMARY_TEXT)],
+            spacing=7, tight=True,
+        ),
+        bgcolor=PRIMARY,
+        foreground_color=PRIMARY_TEXT,
+        shape=ft.RoundedRectangleBorder(radius=999),
+        tooltip="Ayuda · Manual",
+        on_click=lambda e: ayuda.abrir_ayuda(page, _colors()),
     )
 
     page.add(

@@ -91,10 +91,13 @@ def test_visor_abre_en_portada_con_indice_y_navegacion():
     assert imagen.width == ayuda.ANCHO_BASE
 
 
-def test_boton_ayuda_visible_para_admin_y_cajero():
+def test_pastilla_ayuda_flotante_visible_para_admin_y_cajero():
     fuente = (Path(__file__).parent.parent / "flet_app" / "main.py").read_text(encoding="utf-8")
-    assert 'ft.TextButton("Ayuda"' in fuente
+    # Maqueta 2: pastilla flotante «? Ayuda», ya no en la barra superior.
+    assert 'ft.TextButton("Ayuda"' not in fuente
+    assert "page.floating_action_button = ft.FloatingActionButton(" in fuente
+    assert 'tooltip="Ayuda · Manual"' in fuente
     assert "ayuda.abrir_ayuda(page, _colors())" in fuente
-    assert "ayuda_btn.visible" not in fuente
+    assert "floating_action_button.visible" not in fuente
     paint = fuente.split("def paint_session")[1].split("def after_login")[0]
     assert "Ayuda" not in paint
