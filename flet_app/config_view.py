@@ -635,7 +635,7 @@ class ConfigView(ft.Column):
         try:
             files = await self.lic_picker.pick_files(
                 dialog_title="Elegir archivo de licencia",
-                file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=["json", "lic"],
+                file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=["json", "lic", "txt"],
             )
         except Exception as exc:
             self._licencia_msg(f"No se pudo abrir el diálogo: {exc}", ok=False)
