@@ -9,7 +9,9 @@ texto_paginas.py se pega a mano en flet_app/ayuda.py (TEXTO_PAGINAS),
 porque el build prohíbe .json/.txt/.md dentro del paquete.
 """
 
+import base64
 import io
+import zipfile
 import shutil
 import sys
 from pathlib import Path
@@ -38,6 +40,17 @@ def main():
         textos.append(pagina.get_text())
         print(ruta.name, ruta.stat().st_size // 1024, "KB")
     shutil.copyfile(pdf, destino / "manual-mi-pos.pdf")
+    # En el repo solo viaja texto: manual.b64 = zip(páginas + PDF) en base64.
+    # La app lo extrae a ~/MiPOS/manual-ayuda al abrir Ayuda.
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for archivo in sorted(destino.iterdir()):
+            if archivo.suffix in (".webp", ".pdf"):
+                z.writestr(archivo.name, archivo.read_bytes())
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    (destino / "manual.b64").write_text(
+        "\n".join(b64[i:i+100] for i in range(0, len(b64), 100)) + "\n")
+    print("manual.b64", len(b64) // 1024, "KB")
     (destino / "texto_paginas.py").write_text(
         "TEXTO_PAGINAS = " + repr(textos) + "\n", encoding="utf-8")
     print(f"{len(doc)} páginas, imágenes {total // 1024} KB, "

@@ -16,14 +16,33 @@ def test_indice_cubre_las_24_paginas():
             "Si algo sale mal"} <= temas
 
 
-def test_assets_del_manual_existen_y_son_livianos():
+def test_manual_viaja_en_base64_y_se_extrae(tmp_path, monkeypatch):
+    # En el repo solo va texto: manual.b64 (zip con 24 WebP + PDF).
+    b64 = Path(ayuda._dir_manual()) / "manual.b64"
+    assert b64.exists()
+    b64.read_text(encoding="ascii")  # es texto, sube por la vía UTF-8
+    assert b64.stat().st_size < 3_500_000
+    # Sin binarios junto a la app, se extrae a la carpeta destino.
+    monkeypatch.setattr(ayuda, "_dir_manual", lambda: str(b64.parent))
+    destino = ayuda.materializar_manual(str(tmp_path / "cache"))
     total = 0
     for pag in range(1, 25):
-        ruta = ayuda.ruta_pagina(pag)
+        ruta = ayuda.ruta_pagina(pag, destino)
         assert os.path.exists(ruta), ruta
         total += os.path.getsize(ruta)
-    assert os.path.exists(ayuda.ruta_pdf())
+    assert os.path.exists(ayuda.ruta_pdf(destino))
     assert total < 2_500_000
+    # Segunda vez no re-extrae: mismo destino, marcador presente.
+    assert ayuda.materializar_manual(destino) == destino
+
+
+def test_manual_ausente_da_mensaje_claro(tmp_path, monkeypatch):
+    monkeypatch.setattr(ayuda, "_dir_manual", lambda: str(tmp_path))
+    try:
+        ayuda.materializar_manual(str(tmp_path / "cache"))
+        raise AssertionError("debió fallar")
+    except FileNotFoundError as exc:
+        assert "manual" in str(exc).lower()
 
 
 def test_buscador_salta_a_la_pagina_sin_tildes():
@@ -45,7 +64,7 @@ def _controles(dlg):
     indice_col, visor_col = dlg.content.controls
     buscador, lista = indice_col.controls
     barra, visor = visor_col.controls
-    imagen = visor.controls[0].controls[0]
+    imagen = visor.controls[1].controls[0]
     return buscador, lista, barra, imagen
 
 

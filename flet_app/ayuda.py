@@ -9,9 +9,13 @@ scripts/generar_manual_ayuda.py); el PDF original viaja al lado para
 abrirlo o imprimirlo desde el visor de Windows.
 """
 
+import base64
+import hashlib
+import io
 import os
 import unicodedata
 import webbrowser
+import zipfile
 
 import flet as ft
 
@@ -57,12 +61,64 @@ def _dir_manual():
     return os.path.join(raiz, "assets", "manual")
 
 
-def ruta_pagina(numero):
-    return os.path.join(_dir_manual(), f"pagina-{numero:02d}.webp")
+def _dir_cache():
+    """Carpeta de datos del usuario donde se extrae el manual."""
+    return os.environ.get(
+        "MIPOS_MANUAL_CACHE",
+        os.path.join(os.path.expanduser("~"), "MiPOS", "manual-ayuda"))
 
 
-def ruta_pdf():
-    return os.path.join(_dir_manual(), "manual-mi-pos.pdf")
+def materializar_manual(destino=None):
+    """Extrae las páginas desde manual.b64 si faltan. Devuelve la carpeta.
+
+    El repo guarda el manual como texto base64 (manual.b64: un zip con las
+    24 páginas WebP y el PDF) porque la vía de subida no acepta binarios.
+    Al abrir Ayuda se extrae a la carpeta de datos del usuario; un marcador
+    con la huella del .b64 evita re-extraer y detecta manuales nuevos.
+    Lanza OSError/ValueError con mensaje claro si no se puede.
+    """
+    destino = destino or _dir_cache()
+    b64_path = os.path.join(_dir_manual(), "manual.b64")
+    # Si los binarios ya viajan junto a la app, no hay nada que extraer.
+    if os.path.exists(os.path.join(_dir_manual(), "pagina-01.webp")):
+        return _dir_manual()
+    if not os.path.exists(b64_path):
+        raise FileNotFoundError(
+            "Falta el archivo del manual (assets/manual/manual.b64). "
+            "Actualiza Mi POS o pide ayuda a soporte.")
+    datos_b64 = open(b64_path, "rb").read()
+    huella = hashlib.sha256(datos_b64).hexdigest()
+    marcador = os.path.join(destino, ".huella")
+    if (os.path.exists(os.path.join(destino, "pagina-01.webp"))
+            and os.path.exists(marcador)
+            and open(marcador).read().strip() == huella):
+        return destino
+    try:
+        crudo = base64.b64decode(datos_b64, validate=False)
+        with zipfile.ZipFile(io.BytesIO(crudo)) as z:
+            nombres = [n for n in z.namelist()
+                       if n.startswith("pagina-") or n == "manual-mi-pos.pdf"]
+            if len(nombres) != TOTAL_PAGINAS + 1:
+                raise ValueError("manual incompleto")
+            os.makedirs(destino, exist_ok=True)
+            for nombre in nombres:
+                with open(os.path.join(destino, os.path.basename(nombre)), "wb") as f:
+                    f.write(z.read(nombre))
+    except Exception as exc:
+        raise ValueError(
+            "No se pudo preparar el manual. Actualiza Mi POS o pide "
+            f"ayuda a soporte. ({exc})") from exc
+    with open(marcador, "w") as f:
+        f.write(huella)
+    return destino
+
+
+def ruta_pagina(numero, destino=None):
+    return os.path.join(materializar_manual(destino), f"pagina-{numero:02d}.webp")
+
+
+def ruta_pdf(destino=None):
+    return os.path.join(materializar_manual(destino), "manual-mi-pos.pdf")
 
 
 def _normalizar(texto):
@@ -96,8 +152,14 @@ def abrir_ayuda(page, colors):
     """Visor del manual visual. Para admin y cajero; Esc lo cierra."""
     estado = {"pagina": 1, "zoom": 1.0}
     dlg = ft.AlertDialog(modal=False, bgcolor=colors["surface"])
+    try:
+        materializar_manual()
+        error_manual = ""
+    except Exception as exc:  # nunca blanco silencioso
+        error_manual = str(exc)
 
-    imagen = ft.Image(src=ruta_pagina(1), width=ANCHO_BASE,
+    imagen = ft.Image(src="" if error_manual else ruta_pagina(1),
+                      visible=not error_manual, width=ANCHO_BASE,
                       fit=ft.BoxFit.CONTAIN,
                       semantics_label="Página 1 del manual de Mi POS")
     etiqueta = ft.Text("", size=13, color=colors["text"])
@@ -112,7 +174,8 @@ def abrir_ayuda(page, colors):
 
     def pintar():
         pag = estado["pagina"]
-        imagen.src = ruta_pagina(pag)
+        if not error_manual:
+            imagen.src = ruta_pagina(pag)
         imagen.width = int(ANCHO_BASE * estado["zoom"])
         imagen.semantics_label = f"Página {pag} del manual de Mi POS"
         etiqueta.value = f"Página {pag} de {TOTAL_PAGINAS}"
@@ -173,8 +236,10 @@ def abrir_ayuda(page, colors):
          ft.TextButton("Ajustar al ancho", on_click=ajustar_ancho)],
         spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
+    aviso = ft.Text(error_manual, size=14, color=colors.get("danger", "#b00020"),
+                    visible=bool(error_manual))
     visor = ft.Column(
-        [ft.Row([imagen], alignment=ft.MainAxisAlignment.CENTER)],
+        [aviso, ft.Row([imagen], alignment=ft.MainAxisAlignment.CENTER)],
         scroll=ft.ScrollMode.AUTO, expand=True,
     )
     dlg.title = ft.Text("Manual de Mi POS", color=colors["text"])
