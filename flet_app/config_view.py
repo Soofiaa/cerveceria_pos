@@ -141,6 +141,13 @@ class ConfigView(ft.Column):
             color=colors["text"],
             on_select=self._on_prefix_select,
         )
+        # Encabezado de cuentas: en Modo local no menciona mesas.
+        self.cuentas_caps = _caps("Cuentas y mesas", colors)
+        self.cuentas_note = ft.Text(
+            "Las cuentas nuevas se llaman «Ticket N» o «Mesa N» con el número libre más bajo.",
+            size=12, color=colors["secondary"],
+        )
+        self.divider_tables = ft.Divider()
 
         # Mesas (modo restaurante). En una caja adicional se configuran en la Caja 1.
         self.sw_tables = ft.Switch(label="Atender mesas (restorán)", value=bool(cfg.get("tables_enabled")),
@@ -475,10 +482,8 @@ class ConfigView(ft.Column):
                 _caps("Tema visual", colors), self.theme_row,
             ], tight=True, spacing=10),
             "Venta": ft.Column([
-                _caps("Cuentas y mesas", colors), self.dd_prefix,
-                ft.Text("Las cuentas nuevas se llaman «Ticket N» o «Mesa N» con el número libre más bajo.",
-                        size=12, color=colors["secondary"]),
-                ft.Divider(), self.tables_box, ft.Divider(), self.fiados_box,
+                self.cuentas_caps, self.dd_prefix, self.cuentas_note,
+                self.divider_tables, self.tables_box, ft.Divider(), self.fiados_box,
                 self.inventario_box, ft.Divider(), self.propina_box, ft.Divider(), self.envases_box,
             ], tight=True, spacing=10, visible=False),
             "Cajas": ft.Column([
@@ -545,8 +550,34 @@ class ConfigView(ft.Column):
             return "restoran" if self._server_cfg.get("tables_enabled") else "local"
         return core_config.modo_de_config(core_config.load_config())
 
+    def _sync_modo_visibility(self, actual=None):
+        """Cada modo ve solo su configuración: en Modo local no se ven las
+        mesas (atender mesas, listado/editor, página inicial Mesas) ni la
+        propina, que son de restorán. No hay ajustes solo-local en
+        Configuración: fiados e inventario son comunes y se ven en ambos.
+        Sin modo elegido (o caja adicional sin conexión) se muestra todo,
+        para no esconder nada a ciegas. Solo visibilidad: datos intactos."""
+        if actual is None:
+            actual = self._modo_actual()
+        es_local = actual == "local"
+        self.tables_box.visible = not es_local
+        self.divider_tables.visible = not es_local
+        self.propina_box.visible = not es_local
+        self.cuentas_caps.value = "CUENTAS" if es_local else "CUENTAS Y MESAS"
+        self.cuentas_note.value = (
+            "Las cuentas nuevas se llaman «Ticket N» con el número libre más bajo."
+            if es_local else
+            "Las cuentas nuevas se llaman «Ticket N» o «Mesa N» con el número libre más bajo.")
+        # «Mesa» como nombre de cuenta es de restorán; el valor guardado no
+        # se toca aunque la opción no se ofrezca en Modo local.
+        self.dd_prefix.options = [
+            ft.DropdownOption(key=p, text=p) for p in PREFIXES
+            if not es_local or p != "Mesa"
+        ]
+
     def _paint_modo(self):
         actual = self._modo_actual()
+        self._sync_modo_visibility(actual)
         c = self.colors
         for modo, btn in self.modo_btns.items():
             elegido = modo == actual

@@ -90,7 +90,18 @@ def test_config_selector_modo_local_restoran(temp_db, tmp_path, monkeypatch):
                       backend=LocalBackend())
     assert set(view.modo_btns) == {"local", "restoran"}
     assert view._modo_actual() == "local"  # cervecería cuenta como local
+    # Modo local: no se ve config de restorán (mesas, propina, «Mesa»);
+    # lo común (fiados, inventario) se ve igual.
+    assert view.tables_box.visible is False and view.propina_box.visible is False
+    assert view.fiados_box.visible is True and view.inventario_box.visible is True
+    assert [o.key for o in view.dd_prefix.options] == ["Ticket"]
+    assert view.cuentas_caps.value == "CUENTAS"
     view.modo_btns["restoran"].on_click(None)
+    # Al cambiar, la visibilidad se actualiza al instante.
+    assert view.tables_box.visible is True and view.propina_box.visible is True
+    assert view.fiados_box.visible is True and view.inventario_box.visible is True
+    assert [o.key for o in view.dd_prefix.options] == ["Ticket", "Mesa"]
+    assert view.cuentas_caps.value == "CUENTAS Y MESAS"
     cfg = config.load_config()
     assert cfg["tables_enabled"] is True and cfg["pagina_inicial"] == "mesas"
     assert view.sw_tables.value is True and view.dd_pagina.value == "mesas"
@@ -98,6 +109,9 @@ def test_config_selector_modo_local_restoran(temp_db, tmp_path, monkeypatch):
     cfg = config.load_config()
     assert cfg["tables_enabled"] is False and cfg["pagina_inicial"] == "productos"
     assert view.sw_tables.value is False and view.dd_pagina.value == "productos"
+    assert view.tables_box.visible is False and view.propina_box.visible is False
+    # Datos intactos tras esconder: mesas y propina guardadas no se borran.
+    assert cfg["tables"] and "propina_enabled" in cfg
 
 
 def test_dialogo_primer_inicio_dos_modos(temp_db, tmp_path, monkeypatch):
