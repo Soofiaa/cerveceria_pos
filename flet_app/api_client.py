@@ -372,11 +372,25 @@ class ApiClient:
         return self._request("POST", f"/api/caja/movimientos/{int(mov_id)}/anular")
 
     # ---------- compras y kardex (Fase AD: viven en la Caja 1) ----------
-    def list_proveedores(self):
-        return self._request("GET", "/api/proveedores")
+    def list_proveedores(self, q="", incluir_inactivos=False):
+        return self._request("GET", "/api/proveedores",
+                             params={"q": q or "", "incluir_inactivos": 1 if incluir_inactivos else 0})
 
-    def create_proveedor(self, nombre, rut=None, telefono=None):
-        return self._request("POST", "/api/proveedores", json={"nombre": nombre, "rut": rut, "telefono": telefono})["id"]
+    def create_proveedor(self, nombre, rut=None, telefono=None, contacto=None, correo=None,
+                         sitio_web=None, direccion=None, notas=None):
+        return self._request("POST", "/api/proveedores", json={
+            "nombre": nombre, "rut": rut, "telefono": telefono, "contacto": contacto,
+            "correo": correo, "sitio_web": sitio_web, "direccion": direccion, "notas": notas})["id"]
+
+    def get_proveedor(self, proveedor_id):
+        return self._request("GET", f"/api/proveedores/{int(proveedor_id)}")
+
+    def update_proveedor(self, proveedor_id, nombre, rut=None, telefono=None, contacto=None,
+                         correo=None, sitio_web=None, direccion=None, notas=None, activo=True):
+        return self._request("PUT", f"/api/proveedores/{int(proveedor_id)}", json={
+            "nombre": nombre, "rut": rut, "telefono": telefono, "contacto": contacto,
+            "correo": correo, "sitio_web": sitio_web, "direccion": direccion, "notas": notas,
+            "activo": bool(activo)})
 
     def list_compras(self):
         return self._request("GET", "/api/compras")

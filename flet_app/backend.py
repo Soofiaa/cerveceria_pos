@@ -143,6 +143,8 @@ class LocalBackend:
     # compras y kardex (Fase AD)
     list_proveedores = staticmethod(cs.list_proveedores)
     create_proveedor = staticmethod(cs.create_proveedor)
+    update_proveedor = staticmethod(cs.update_proveedor)
+    get_proveedor = staticmethod(cs.get_proveedor)
     list_compras = staticmethod(cs.list_compras)
     registrar_compra = staticmethod(cs.registrar_compra)
     detalle_compra = staticmethod(cs.detalle_compra)

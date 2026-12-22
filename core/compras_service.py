@@ -11,6 +11,7 @@ promedio pondera por gramos y el total de linea usa el redondeo comercial.
 Solo admin compra, anula, ajusta y registra mermas (y ve costos y kardex).
 """
 
+import re
 from typing import Any, Dict, List, Optional
 
 from core import session
@@ -99,27 +100,122 @@ def _sin_pack(p):
 
 
 # ---------- proveedores ----------
-def list_proveedores(user_id: Optional[int] = None) -> List[Dict[str, Any]]:
+_CAMPOS_PROVEEDOR = ("nombre", "rut", "telefono", "contacto", "correo", "sitio_web", "direccion", "notas")
+_CORREO_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def url_sitio(sitio) -> Optional[str]:
+    """URL lista para abrir: antepone https:// si el sitio guardado no trae esquema."""
+    sitio = str(sitio or "").strip()
+    if not sitio:
+        return None
+    return sitio if re.match(r"^https?://", sitio, re.IGNORECASE) else f"https://{sitio}"
+
+
+def _datos_proveedor(nombre, rut, telefono, contacto, correo, sitio_web, direccion, notas):
+    datos = {k: (str(v).strip() or None if v is not None else None)
+             for k, v in zip(_CAMPOS_PROVEEDOR,
+                             (nombre, rut, telefono, contacto, correo, sitio_web, direccion, notas))}
+    if not datos["nombre"]:
+        raise ValueError("El nombre del proveedor es obligatorio.")
+    if datos["correo"] and not _CORREO_RE.match(datos["correo"]):
+        raise ValueError("El correo del proveedor no tiene un formato válido.")
+    sitio = datos["sitio_web"]
+    if sitio and (any(c.isspace() for c in sitio) or
+                  ("://" in sitio and not re.match(r"^https?://", sitio, re.IGNORECASE))):
+        raise ValueError("El sitio web del proveedor no tiene un formato válido.")
+    return datos
+
+
+def _proveedor_dict(r) -> Dict[str, Any]:
+    d = dict(zip(("id",) + _CAMPOS_PROVEEDOR + ("activo",), r))
+    d["activo"] = bool(d["activo"])
+    return d
+
+
+def list_proveedores(q: str = "", incluir_inactivos: bool = False,
+                     user_id: Optional[int] = None) -> List[Dict[str, Any]]:
     session.exigir_admin_de(user_id)
+    q = str(q or "").strip()
     with get_conn() as con:
-        rows = con.execute("SELECT id, nombre, rut, telefono FROM proveedores WHERE activo=1 "
-                           "ORDER BY nombre COLLATE NOCASE").fetchall()
-    return [{"id": r[0], "nombre": r[1], "rut": r[2], "telefono": r[3]} for r in rows]
+        rows = con.execute(
+            "SELECT id, nombre, rut, telefono, contacto, correo, sitio_web, direccion, notas, activo "
+            "FROM proveedores WHERE (? OR activo=1) AND (nombre LIKE ? OR contacto LIKE ? OR rut LIKE ? "
+            "OR telefono LIKE ? OR correo LIKE ? OR sitio_web LIKE ? OR direccion LIKE ? OR notas LIKE ?) "
+            "ORDER BY activo DESC, nombre COLLATE NOCASE",
+            (1 if incluir_inactivos else 0, *([f"%{q}%"] * 8))).fetchall()
+    return [_proveedor_dict(r) for r in rows]
 
 
-def create_proveedor(nombre, rut=None, telefono=None, user_id: Optional[int] = None) -> int:
+def create_proveedor(nombre, rut=None, telefono=None, contacto=None, correo=None, sitio_web=None,
+                     direccion=None, notas=None, user_id: Optional[int] = None) -> int:
     exigir_escritura()
     session.exigir_admin_de(user_id)
-    nombre = str(nombre or "").strip()
-    if not nombre:
-        raise ValueError("El nombre del proveedor es obligatorio.")
-    rut, telefono = (str(v).strip() or None if v is not None else None for v in (rut, telefono))
+    datos = _datos_proveedor(nombre, rut, telefono, contacto, correo, sitio_web, direccion, notas)
     with get_conn() as con:
-        if con.execute("SELECT 1 FROM proveedores WHERE nombre=? COLLATE NOCASE", (nombre,)).fetchone():
+        if con.execute("SELECT 1 FROM proveedores WHERE nombre=? COLLATE NOCASE", (datos["nombre"],)).fetchone():
             raise ValueError("Ya existe un proveedor con ese nombre.")
-        cur = con.execute("INSERT INTO proveedores (nombre, rut, telefono) VALUES (?, ?, ?)", (nombre, rut, telefono))
+        cur = con.execute(
+            "INSERT INTO proveedores (nombre, rut, telefono, contacto, correo, sitio_web, direccion, notas) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", tuple(datos[k] for k in _CAMPOS_PROVEEDOR))
         con.commit()
         return cur.lastrowid
+
+
+def update_proveedor(proveedor_id, nombre, rut=None, telefono=None, contacto=None, correo=None,
+                     sitio_web=None, direccion=None, notas=None, activo=True,
+                     user_id: Optional[int] = None) -> Dict[str, Any]:
+    exigir_escritura()
+    session.exigir_admin_de(user_id)
+    datos = _datos_proveedor(nombre, rut, telefono, contacto, correo, sitio_web, direccion, notas)
+    with get_conn() as con:
+        if not con.execute("SELECT 1 FROM proveedores WHERE id=?", (int(proveedor_id),)).fetchone():
+            raise ValueError("El proveedor no existe.")
+        if con.execute("SELECT 1 FROM proveedores WHERE nombre=? COLLATE NOCASE AND id<>?",
+                       (datos["nombre"], int(proveedor_id))).fetchone():
+            raise ValueError("Ya existe un proveedor con ese nombre.")
+        con.execute(
+            "UPDATE proveedores SET nombre=?, rut=?, telefono=?, contacto=?, correo=?, sitio_web=?, "
+            "direccion=?, notas=?, activo=? WHERE id=?",
+            (*[datos[k] for k in _CAMPOS_PROVEEDOR], 1 if activo else 0, int(proveedor_id)))
+        con.commit()
+    return get_proveedor(proveedor_id, user_id=user_id)
+
+
+def get_proveedor(proveedor_id, user_id: Optional[int] = None) -> Dict[str, Any]:
+    """Ficha + qué le compramos: último costo/fecha, anterior, veces y cantidad,
+    armado solo desde compras vigentes (sin lista manual de precios)."""
+    session.exigir_admin_de(user_id)
+    with get_conn() as con:
+        r = con.execute(
+            "SELECT id, nombre, rut, telefono, contacto, correo, sitio_web, direccion, notas, activo "
+            "FROM proveedores WHERE id=?", (int(proveedor_id),)).fetchone()
+        if not r:
+            raise ValueError("El proveedor no existe.")
+        filas = con.execute("""
+            SELECT ci.product_id, p.name, ci.sale_mode, ci.qty, ci.costo_unitario, c.creado_en, c.id
+            FROM compra_items ci
+            JOIN compras c ON c.id = ci.compra_id
+            JOIN products p ON p.id = ci.product_id
+            WHERE c.proveedor_id=? AND c.estado='vigente'
+            ORDER BY c.id DESC, ci.id DESC
+        """, (int(proveedor_id),)).fetchall()
+    productos = {}
+    for pid, nombre, modo, qty, costo, fecha, _compra in filas:
+        clave = (pid, modo)
+        if clave not in productos:
+            productos[clave] = {"product_id": pid, "product_name": nombre, "sale_mode": modo,
+                                "ultimo_costo": costo, "ultima_fecha": fecha,
+                                "costo_anterior": None, "fecha_anterior": None,
+                                "veces": 0, "cantidad_total": 0}
+        item = productos[clave]
+        if item["veces"] == 1:
+            item["costo_anterior"], item["fecha_anterior"] = costo, fecha
+        item["veces"] += 1
+        item["cantidad_total"] += qty
+    ficha = _proveedor_dict(r)
+    ficha["productos"] = sorted(productos.values(), key=lambda x: x["product_name"].lower())
+    return ficha
 
 
 # ---------- compras ----------

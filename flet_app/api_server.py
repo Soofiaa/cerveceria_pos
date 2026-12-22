@@ -687,20 +687,50 @@ def create_app():
         msg = str(exc)
         return _err(msg, 404 if "no existe" in msg else 409)
 
+    _CAMPOS_PROV = ("nombre", "rut", "telefono", "contacto", "correo", "sitio_web", "direccion", "notas")
+
+    def _body_proveedor():
+        body = _json_body()
+        if any(body.get(k) is not None and not isinstance(body.get(k), str) for k in _CAMPOS_PROV):
+            return None
+        return body
+
     @app.get("/api/proveedores")
     def proveedores_list():
-        return jsonify(compras.list_proveedores(user_id=_uid()))
+        return jsonify(compras.list_proveedores(
+            request.args.get("q", ""),
+            incluir_inactivos=request.args.get("incluir_inactivos") in ("1", "true"),
+            user_id=_uid()))
 
     @app.post("/api/proveedores")
     def proveedores_create():
-        body = _json_body()
-        if any(body.get(k) is not None and not isinstance(body.get(k), str) for k in ("nombre", "rut", "telefono")):
-            return _err("nombre, rut y telefono deben ser texto.", 400)
+        body = _body_proveedor()
+        if body is None:
+            return _err("Los datos del proveedor deben ser texto.", 400)
         try:
-            pid = compras.create_proveedor(body.get("nombre"), body.get("rut"), body.get("telefono"), user_id=_uid())
+            pid = compras.create_proveedor(*[body.get(k) for k in _CAMPOS_PROV], user_id=_uid())
         except ValueError as exc:
             return _err_valor(exc)
         return jsonify({"id": pid}), 201
+
+    @app.get("/api/proveedores/<int:proveedor_id>")
+    def proveedores_detalle(proveedor_id):
+        try:
+            return jsonify(compras.get_proveedor(proveedor_id, user_id=_uid()))
+        except ValueError as exc:
+            return _err_valor(exc)
+
+    @app.put("/api/proveedores/<int:proveedor_id>")
+    def proveedores_update(proveedor_id):
+        body = _body_proveedor()
+        if body is None or not isinstance(body.get("activo", True), bool):
+            return _err("Los datos del proveedor deben ser texto y activo verdadero/falso.", 400)
+        try:
+            return jsonify(compras.update_proveedor(
+                proveedor_id, *[body.get(k) for k in _CAMPOS_PROV],
+                activo=body.get("activo", True), user_id=_uid()))
+        except ValueError as exc:
+            return _err_valor(exc)
 
     @app.get("/api/compras")
     def compras_list():

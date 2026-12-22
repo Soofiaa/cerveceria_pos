@@ -191,7 +191,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 6  # 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina en sales
+SCHEMA_VERSION = 7  # 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: ficha de proveedores
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -679,6 +679,11 @@ def migrate_compras_ad():
               nombre TEXT NOT NULL UNIQUE COLLATE NOCASE,
               rut TEXT,
               telefono TEXT,
+              contacto TEXT,
+              correo TEXT,
+              sitio_web TEXT,
+              direccion TEXT,
+              notas TEXT,
               activo INTEGER NOT NULL DEFAULT 1
             )""")
         con.execute("""
@@ -763,6 +768,15 @@ def migrate_propina():
     with get_conn() as con:
         if not _column_exists(con, "sales", "propina"):
             con.execute("ALTER TABLE sales ADD COLUMN propina INTEGER NOT NULL DEFAULT 0")
+        con.commit()
+
+
+def migrate_proveedores_ficha():
+    """Ficha de proveedores: contacto, correo, sitio, dirección y notas. Idempotente."""
+    with get_conn() as con:
+        for columna in ("contacto", "correo", "sitio_web", "direccion", "notas"):
+            if not _column_exists(con, "proveedores", columna):
+                con.execute(f"ALTER TABLE proveedores ADD COLUMN {columna} TEXT")
         con.commit()
 
 
@@ -1114,6 +1128,7 @@ def migrar():
     migrate_envases_as()
     migrate_packs_at()
     migrate_propina()
+    migrate_proveedores_ficha()
 
     ensure_common_product_exists()
     with get_conn() as con:
