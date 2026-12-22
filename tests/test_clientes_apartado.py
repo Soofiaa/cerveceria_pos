@@ -220,3 +220,96 @@ def test_deudores_en_rojo_primero_y_pastillas(temp_db, tmp_path, monkeypatch):
     assert "Debe $9.000" in _textos(page.controls)
     _boton(page.controls, "Quitar").on_click(None)
     assert "Debe $9.000" not in _textos(page.controls)
+
+
+def _lupa(controles):
+    return next(c for c in _recorrer(controles)
+                if isinstance(c, ft.IconButton) and c.tooltip == "Buscar cliente")
+
+
+def test_lupa_en_venta_busca_y_elige(temp_db, tmp_path, monkeypatch):
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    ana = fs.create_cliente("Ana", "+56 9 1111 2222", "Prefiere pan amasado")
+    fs.create_cliente("Bruno", "+56 9 3333 4444", "Sin sal")
+    _vender(ana, 5000, "fiado")
+    page = FakePage()
+    pos_main.main(page)
+    (ticket,) = ts.list_open_tickets()
+
+    _lupa(page.controls).on_click(None)
+    (dlg,) = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open]
+    assert dlg.title.value == "Buscar cliente"
+    buscar, lista, _error = dlg.content.controls
+    assert buscar.autofocus is True
+    # Deudores primero, con pastilla roja «Debe $X».
+    assert [f.title.value for f in lista.controls] == ["Ana", "Bruno"]
+    assert lista.controls[0].trailing.content.value == "Debe $5.000"
+
+    for texto, esperado in (("bruno", ["Bruno"]), ("3333", ["Bruno"]),
+                            ("amasado", ["Ana"])):  # nombre, teléfono, nota
+        buscar.value = texto
+        buscar.on_change(None)
+        assert [f.title.value for f in lista.controls] == esperado
+
+    buscar.value = "zzz"
+    buscar.on_change(None)
+    assert lista.controls[0].value == "No se encontró ningún cliente con ese texto"
+
+    # Cancelar no cambia nada.
+    _boton(dlg.actions, "Cancelar").on_click(None)
+    assert dlg.open is False
+    assert ts.get_ticket(ticket["id"])["cliente_fiado_id"] is None
+
+    # Elegir desde la lupa deja el cliente en el ticket.
+    _lupa(page.controls).on_click(None)
+    (dlg,) = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open]
+    buscar, lista, _error = dlg.content.controls
+    buscar.value = "ana"
+    buscar.on_change(None)
+    lista.controls[0].on_click(None)
+    assert dlg.open is False
+    assert ts.get_ticket(ticket["id"])["cliente_fiado_id"] == ana
+    assert "Ana" in _textos(page.controls) and "Debe $5.000" in _textos(page.controls)
+
+
+def test_lupa_en_fiado_elige_existente(temp_db, tmp_path, monkeypatch):
+    from tests.test_usuarios_w import _main
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    ana = fs.create_cliente("Ana", "+56 9 1111 2222", "Pan amasado")
+    _vender(ana, 4000, "fiado")
+    pid = ps.create_product("Prod lupa", 2500, stock=10)
+    page = _main()
+    (actual,) = ts.list_open_tickets()
+    ts.add_item(actual["id"], pid, 1, 2500)
+
+    cobrar = next(c for c in _recorrer(page.controls)
+                  if str(getattr(c, "content", "")).startswith("Cobrar")
+                  or str(getattr(getattr(c, "content", None), "value", "")).startswith("Cobrar"))
+    cobrar.on_click(None)
+    (dlg,) = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open]
+    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
+    metodo.value = "fiado"
+    asyncio.run(metodo.on_change(None))
+    fiado_box = dlg.content.controls[dlg.content.controls.index(metodo) + 2]
+    _titulo, bloque_existente, _sep, bloque_nuevo = fiado_box.content.controls
+    existente = bloque_existente.content.controls[1]
+    _tit, nuevo, tel = bloque_nuevo.content.controls
+    nuevo.value, tel.value = "Escrito", "+56900000000"
+    nuevo.on_change(None)
+    assert existente.value is None
+
+    _lupa([fiado_box]).on_click(None)
+    abiertos = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open]
+    buscador = abiertos[-1]
+    assert buscador.title.value == "Buscar cliente"
+    buscar, lista, _error = buscador.content.controls
+    buscar.value = "amasado"
+    buscar.on_change(None)
+    assert [f.title.value for f in lista.controls] == ["Ana"]
+    assert lista.controls[0].trailing.content.value == "Debe $4.000"
+    lista.controls[0].on_click(None)
+    assert buscador.open is False and dlg.open is True
+    assert existente.value == str(ana)
+    assert nuevo.value == "" and tel.value == ""  # exclusión mutua
+    assert bloque_nuevo.opacity < 1 and bloque_existente.opacity == 1
+    assert dlg.actions[0].disabled is False

@@ -280,7 +280,9 @@ def test_ui_cobro_fiado_crea_cliente_ahi_mismo(temp_db, tmp_path, monkeypatch):
     fiado_box = dlg.content.controls[dlg.content.controls.index(metodo) + 2]
     titulo, bloque_existente, separador, bloque_nuevo = fiado_box.content.controls
     assert titulo.value == "Cliente del fiado"
-    assert bloque_existente.content.controls[0].value == "Elegir cliente existente"
+    fila_existente = bloque_existente.content.controls[0]
+    assert fila_existente.controls[0].value == "Elegir cliente existente"
+    assert fila_existente.controls[1].tooltip == "Buscar cliente"  # lupa
     assert [c.value for c in separador.controls if getattr(c, "value", None)] == ["o"]
     assert bloque_nuevo.content.controls[0].value == "Crear cliente nuevo"
     existente = bloque_existente.content.controls[1]

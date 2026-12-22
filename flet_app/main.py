@@ -898,6 +898,8 @@ def main(page: ft.Page, restore=None):
         padding=ft.Padding.symmetric(horizontal=8, vertical=2), visible=False)
     cliente_elegir_btn = ft.OutlinedButton("Elegir cliente", icon=ft.Icons.PERSON_SEARCH,
                                            on_click=lambda e: open_elegir_cliente())
+    cliente_buscar_btn = ft.IconButton(ft.Icons.SEARCH, tooltip="Buscar cliente",
+                                       on_click=lambda e: open_elegir_cliente())
     cliente_nuevo_btn = ft.OutlinedButton("+ Nuevo", icon=ft.Icons.PERSON_ADD,
                                           on_click=lambda e: open_cliente_form())
     cliente_quitar_btn = ft.TextButton("Quitar", icon=ft.Icons.PERSON_REMOVE,
@@ -912,8 +914,10 @@ def main(page: ft.Page, restore=None):
         cliente_deuda_txt.value = f"Debe {fmt_money(saldo)}" if saldo > 0 else ""
         cliente_deuda_pill.visible = saldo > 0
         cliente_elegir_btn.visible = cliente_nuevo_btn.visible = cliente is None
+        cliente_buscar_btn.visible = cliente is None
         cliente_quitar_btn.visible = cliente is not None
         cliente_elegir_btn.disabled = cliente_nuevo_btn.disabled = sin_escribir
+        cliente_buscar_btn.disabled = sin_escribir
         cliente_quitar_btn.disabled = sin_escribir
 
     def refresh_cliente_card(ticket=None):
@@ -946,26 +950,18 @@ def main(page: ft.Page, restore=None):
             return
         refresh_ui()
 
-    def open_elegir_cliente():
-        if blocked():
-            return
-        tid = ensure_ticket()
-        if tid is None:
-            return
+    def open_buscar_cliente(on_elegir):
+        """Dialogo «Buscar cliente»: filtra en vivo por nombre, telefono o
+        nota, deudores primero con pastilla «Debe $X». Elegir un resultado
+        cierra y avisa on_elegir(cliente_id); Cancelar no cambia nada."""
         buscar = ft.TextField(label="Buscar por nombre, teléfono o nota", autofocus=True, color=TEXT,
                               bgcolor=WHITE, border=_outline())
         lista = ft.Column(spacing=4, tight=True, scroll=ft.ScrollMode.AUTO, height=260)
         error = ft.Text("", color=ERROR)
 
         def elegir(cliente_id):
-            try:
-                backend.set_ticket_cliente(tid, cliente_id)
-            except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
-                error.value = str(exc)
-                page.update()
-                return
             close_dialog(dlg)
-            refresh_ui()
+            on_elegir(cliente_id)
 
         def cargar(e=None):
             try:
@@ -986,18 +982,37 @@ def main(page: ft.Page, restore=None):
                     padding=ft.Padding.symmetric(horizontal=9, vertical=3))
                     if c.get("saldo", 0) > 0 else None),
                 data=c["id"], on_click=lambda e, cid=c["id"]: elegir(cid)) for c in clientes] or [
-                ft.Text("No hay clientes. Crea uno con «Nuevo».", color=MUTED)]
+                ft.Text("No se encontró ningún cliente con ese texto"
+                        if (buscar.value or "").strip()
+                        else "No hay clientes. Crea uno con «Nuevo».", color=MUTED)]
             page.update()
 
         buscar.on_change = cargar
         dlg = ft.AlertDialog(
-            modal=True, title=ft.Text("Elegir cliente", color=TEXT), bgcolor=WHITE,
+            modal=True, title=ft.Text("Buscar cliente", color=TEXT), bgcolor=WHITE,
             content=ft.Column([buscar, lista, error], tight=True, width=380),
             actions=[ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg),
                                    style=ft.ButtonStyle(color=PRIMARY))],
         )
         cargar()
         open_dialog(dlg)
+
+    def open_elegir_cliente():
+        if blocked():
+            return
+        tid = ensure_ticket()
+        if tid is None:
+            return
+
+        def elegir(cliente_id):
+            try:
+                backend.set_ticket_cliente(tid, cliente_id)
+            except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
+                _cliente_error(exc)
+                return
+            refresh_ui()
+
+        open_buscar_cliente(elegir)
 
     def open_cliente_form(cliente=None):
         if blocked():
@@ -2301,10 +2316,13 @@ def main(page: ft.Page, restore=None):
             fiado_tel = ft.TextField(label="Teléfono (opcional)", color=TEXT, bgcolor=WHITE,
                                      label_style=ft.TextStyle(color=MUTED), border=_outline(),
                                      keyboard_type=ft.KeyboardType.PHONE)
+            fiado_buscar_btn = ft.IconButton(ft.Icons.SEARCH, tooltip="Buscar cliente")
             bloque_existente = ft.Container(
                 content=ft.Column([
-                    ft.Text("Elegir cliente existente", size=14,
-                            weight=ft.FontWeight.BOLD, color=TEXT),
+                    ft.Row([ft.Text("Elegir cliente existente", size=14,
+                                    weight=ft.FontWeight.BOLD, color=TEXT),
+                            fiado_buscar_btn], spacing=2,
+                           vertical_alignment=ft.CrossAxisAlignment.CENTER),
                     fiado_cliente,
                 ], tight=True, spacing=6),
                 border=ft.Border.all(1.2, BORDER), border_radius=12,
@@ -2580,6 +2598,15 @@ def main(page: ft.Page, restore=None):
                     fiado_cliente.value = None
                 update_charge_state()
 
+            def buscar_cliente_fiado(e=None):
+                def elegir(cliente_id):
+                    load_fiado_clientes()
+                    fiado_cliente.value = str(cliente_id)
+                    elegir_existente()
+
+                open_buscar_cliente(elegir)
+
+            fiado_buscar_btn.on_click = buscar_cliente_fiado
             metodo.on_change = on_method_change
             recibido.on_change = lambda e: update_charge_state()
             fiado_cliente.on_select = elegir_existente
@@ -3113,7 +3140,8 @@ def main(page: ft.Page, restore=None):
     cliente_row = ft.Container(
         content=ft.Row(
             [ft.Text("Cliente:", color=MUTED, size=13.5, weight=ft.FontWeight.W_600),
-             cliente_nombre, cliente_deuda_pill, cliente_elegir_btn, cliente_nuevo_btn, cliente_quitar_btn],
+             cliente_nombre, cliente_deuda_pill, cliente_elegir_btn, cliente_buscar_btn,
+             cliente_nuevo_btn, cliente_quitar_btn],
             spacing=6, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         width=270, padding=ft.Padding.symmetric(horizontal=2, vertical=2),
     )
