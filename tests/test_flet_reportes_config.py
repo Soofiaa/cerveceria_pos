@@ -20,7 +20,7 @@ from core import product_service as ps
 from core import db_manager
 from flet_app import main as pos_main
 from flet_app import reportes_view as rv
-from flet_app.config_view import ConfigView, PREFIXES
+from flet_app.config_view import ConfigView
 from flet_app.reportes_view import ReportesView, parse_range
 from flet_app.theme import THEMES, get_theme
 
@@ -150,10 +150,6 @@ def test_guardar_y_cargar_config_con_mesa_y_oscuro(cfg_file):
     assert back["ticket_prefix"] == "Mesa"
     assert back["theme"] == "noche"
     assert json.loads(cfg_file.read_text(encoding="utf-8"))["theme"] == "noche"
-
-
-def test_prefijos_validos():
-    assert PREFIXES == ("Ticket", "Mesa")
 
 
 def test_arranque_sin_theme_usa_lila(temp_db, cfg_file):
@@ -351,7 +347,6 @@ def test_datepicker_se_abre_con_show_dialog(temp_db, cfg_file):
 
 def test_dropdowns_de_configuracion_usan_on_select(temp_db, cfg_file):
     view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None)
-    assert view.dd_prefix.on_select is not None
     assert view.dd_mode.on_select is not None
 
 
@@ -436,13 +431,23 @@ def test_boton_nuevo_ticket_crea_mesa(temp_db, cfg_file):
     assert "Mesa 2" in nombres
 
 
-# ---------- 9. M1: el selector de prefijo tiene nombre accesible ----------
-def test_selector_de_prefijo_tiene_nombre_accesible(temp_db, cfg_file):
+# ---------- 9. Venta sin sección Cuentas ----------
+def test_venta_no_tiene_seccion_cuentas(temp_db, cfg_file):
     view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None)
-    # Flet publica `tooltip` como etiqueta de accesibilidad del desplegable:
-    # sin el, el lector de pantalla ve un boton sin nombre.
-    assert view.dd_prefix.tooltip == "Cómo se llaman las cuentas"
-    assert view.dd_prefix.label == "Cómo se llaman las cuentas"
+    assert not hasattr(view, "dd_prefix")
+    textos = []
+    def juntar(control):
+        valor = getattr(control, "value", None)
+        if isinstance(valor, str):
+            textos.append(valor)
+        for hijo in getattr(control, "controls", []) or []:
+            juntar(hijo)
+        contenido = getattr(control, "content", None)
+        if contenido is not None and not isinstance(contenido, str):
+            juntar(contenido)
+    juntar(view._secciones["Venta"])
+    assert "CUENTAS" not in textos
+    assert "Cómo se llaman las cuentas" not in textos
 
 
 # ---------- 10. M2: fecha invalida = aviso amigable, sin error crudo ----------

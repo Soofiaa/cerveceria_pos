@@ -110,6 +110,8 @@ def aplicar_modo(cfg, modo):
     else:
         tipo = "restoran"
     nueva = aplicar_perfil_negocio(cfg, tipo)
+    # Sin selector en Configuración: el nombre de las cuentas sigue al modo.
+    nueva["ticket_prefix"] = "Mesa" if modo == "restoran" else "Ticket"
     if tipo_actual:
         nueva["theme"] = cfg.get("theme", nueva.get("theme"))
     return nueva

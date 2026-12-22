@@ -51,9 +51,11 @@ def test_modo_local_y_restoran():
     local = config.aplicar_modo(base, "local")
     assert config.modo_de_config(local) == "local"
     assert local["tables_enabled"] is False and config.pagina_inicial(local) == "productos"
+    assert local["ticket_prefix"] == "Ticket"
     restoran = config.aplicar_modo(local, "restoran")
     assert config.modo_de_config(restoran) == "restoran"
     assert restoran["tables_enabled"] is True and config.pagina_inicial(restoran) == "mesas"
+    assert restoran["ticket_prefix"] == "Mesa"
     # Cambiar de vuelta no borra otros ajustes ni el tema elegido.
     restoran["theme"] = "rosa"
     vuelta = config.aplicar_modo(restoran, "local")
@@ -90,19 +92,22 @@ def test_config_selector_modo_local_restoran(temp_db, tmp_path, monkeypatch):
                       backend=LocalBackend())
     assert set(view.modo_btns) == {"local", "restoran"}
     assert view._modo_actual() == "local"  # cervecería cuenta como local
-    # Modo local: no se ve config de restorán (mesas, propina, «Mesa»);
-    # lo común (fiados, inventario) se ve igual.
+    # Modo local: no se ve config de restorán (mesas ni propina) ni sus
+    # separadores; lo común (fiados, inventario) se ve igual. La sección
+    # Cuentas ya no existe en Venta: el nombre sigue al modo.
     assert view.tables_box.visible is False and view.propina_box.visible is False
+    assert view.divider_mesas.visible is False and view.divider_propina.visible is False
+    assert view.divider_envases.visible is False  # envases escondidos
     assert view.fiados_box.visible is True and view.inventario_box.visible is True
-    assert [o.key for o in view.dd_prefix.options] == ["Ticket"]
-    assert view.cuentas_caps.value == "CUENTAS"
+    assert not hasattr(view, "dd_prefix")
     view.modo_btns["restoran"].on_click(None)
     # Al cambiar, la visibilidad se actualiza al instante.
     assert view.tables_box.visible is True and view.propina_box.visible is True
+    assert view.divider_mesas.visible is True and view.divider_propina.visible is True
+    assert view.divider_envases.visible is False  # envases escondidos
     assert view.fiados_box.visible is True and view.inventario_box.visible is True
-    assert [o.key for o in view.dd_prefix.options] == ["Ticket", "Mesa"]
-    assert view.cuentas_caps.value == "CUENTAS Y MESAS"
     cfg = config.load_config()
+    assert cfg["ticket_prefix"] == "Mesa"
     assert cfg["tables_enabled"] is True and cfg["pagina_inicial"] == "mesas"
     assert view.sw_tables.value is True and view.dd_pagina.value == "mesas"
     view.modo_btns["local"].on_click(None)
@@ -110,6 +115,8 @@ def test_config_selector_modo_local_restoran(temp_db, tmp_path, monkeypatch):
     assert cfg["tables_enabled"] is False and cfg["pagina_inicial"] == "productos"
     assert view.sw_tables.value is False and view.dd_pagina.value == "productos"
     assert view.tables_box.visible is False and view.propina_box.visible is False
+    assert view.divider_mesas.visible is False and view.divider_propina.visible is False
+    assert cfg["ticket_prefix"] == "Ticket"
     # Datos intactos tras esconder: mesas y propina guardadas no se borran.
     assert cfg["tables"] and "propina_enabled" in cfg
 

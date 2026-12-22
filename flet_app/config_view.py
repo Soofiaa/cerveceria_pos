@@ -1,7 +1,7 @@
 """Mi POS en Flet - Vista Configuracion (Fase 3).
 
 Datos del negocio (nombre, RUT, direccion, telefono, logo_path como texto),
-prefijo de ticket (Ticket/Mesa), selector de 6 temas e "Impresora y correo"
+selector de temas e "Impresora y correo"
 (lo que antes era el dialogo de Configuracion de la fase 2: impresora de
 boletas y correo SMTP opcional, con la misma persistencia de flet_app.boletas).
 
@@ -43,7 +43,6 @@ THEME_LABELS = {
     "minimarket": "Naranjo de barrio",
     "carniceria": "Rojo mercado",
 }
-PREFIXES = ("Ticket", "Mesa")
 MODE_LABELS = {
     "standalone": "La única caja del local",
     "server": "La caja principal (las demás se conectan a esta)",
@@ -129,25 +128,6 @@ class ConfigView(ft.Column):
         self.btn_logo = ft.OutlinedButton("Elegir imagen", icon=ft.Icons.IMAGE_OUTLINED,
                                           disabled=self.is_remote, on_click=self._pick_logo)
         self.business_note = ft.Text(business_note, size=12, color=colors["secondary"], visible=self.is_remote)
-
-        prefix = cfg.get("ticket_prefix", "Ticket")
-        self.dd_prefix = ft.Dropdown(
-            label="Cómo se llaman las cuentas",
-            # Sin tooltip el lector de pantalla ve un boton sin nombre.
-            tooltip="Cómo se llaman las cuentas",
-            value=prefix if prefix in PREFIXES else "Ticket",
-            options=[ft.DropdownOption(key=p, text=p) for p in PREFIXES],
-            width=240,
-            color=colors["text"],
-            on_select=self._on_prefix_select,
-        )
-        # Encabezado de cuentas: en Modo local no menciona mesas.
-        self.cuentas_caps = _caps("Cuentas y mesas", colors)
-        self.cuentas_note = ft.Text(
-            "Las cuentas nuevas se llaman «Ticket N» o «Mesa N» con el número libre más bajo.",
-            size=12, color=colors["secondary"],
-        )
-        self.divider_tables = ft.Divider()
 
         # Mesas (modo restaurante). En una caja adicional se configuran en la Caja 1.
         self.sw_tables = ft.Switch(label="Atender mesas (restorán)", value=bool(cfg.get("tables_enabled")),
@@ -446,6 +426,11 @@ class ConfigView(ft.Column):
             [_caps("Envases retornables", colors),
              ft.Text("Los envases se configuran en la Caja 1.", size=12, color=colors["secondary"])], tight=True)
         self.envases_box.visible = MOSTRAR_ENVASES
+        # Separadores de Venta con nombre: se esconden junto a su sección,
+        # para que no queden líneas huérfanas cuando el modo las oculta.
+        self.divider_mesas = ft.Divider()
+        self.divider_propina = ft.Divider()
+        self.divider_envases = ft.Divider(visible=MOSTRAR_ENVASES)
 
         # Modo de trabajo: Modo local / Modo restorán, cambiable sin borrar datos.
         self.modo_btns = {}
@@ -482,9 +467,9 @@ class ConfigView(ft.Column):
                 _caps("Tema visual", colors), self.theme_row,
             ], tight=True, spacing=10),
             "Venta": ft.Column([
-                self.cuentas_caps, self.dd_prefix, self.cuentas_note,
-                self.divider_tables, self.tables_box, ft.Divider(), self.fiados_box,
-                self.inventario_box, ft.Divider(), self.propina_box, ft.Divider(), self.envases_box,
+                self.tables_box, self.divider_mesas, self.fiados_box,
+                self.inventario_box, self.divider_propina, self.propina_box,
+                self.divider_envases, self.envases_box,
             ], tight=True, spacing=10, visible=False),
             "Cajas": ft.Column([
                 _caps("Las cajas del local", colors),
@@ -561,20 +546,10 @@ class ConfigView(ft.Column):
             actual = self._modo_actual()
         es_local = actual == "local"
         self.tables_box.visible = not es_local
-        self.divider_tables.visible = not es_local
+        self.divider_mesas.visible = not es_local
         self.propina_box.visible = not es_local
-        self.cuentas_caps.value = "CUENTAS" if es_local else "CUENTAS Y MESAS"
-        self.cuentas_note.value = (
-            "Las cuentas nuevas se llaman «Ticket N» con el número libre más bajo."
-            if es_local else
-            "Las cuentas nuevas se llaman «Ticket N» o «Mesa N» con el número libre más bajo.")
-        # «Mesa» como nombre de cuenta es de restorán; el valor guardado no
-        # se toca aunque la opción no se ofrezca en Modo local.
-        self.dd_prefix.options = [
-            ft.DropdownOption(key=p, text=p) for p in PREFIXES
-            if not es_local or p != "Mesa"
-        ]
-
+        self.divider_propina.visible = not es_local
+        self.divider_envases.visible = MOSTRAR_ENVASES
     def _paint_modo(self):
         actual = self._modo_actual()
         self._sync_modo_visibility(actual)
@@ -1007,9 +982,6 @@ class ConfigView(ft.Column):
         if e is not None:
             self._page.update()
 
-    def _on_prefix_select(self, e):
-        pass  # se guarda al pulsar Guardar
-
     # ---------- Inventario (Fase AN) ----------
     AVISO_APAGAR = ("Al apagar el inventario, las ventas dejan de descontar stock y se esconden Compras, "
                     "kardex, stock y la lista de compras. Los datos quedan guardados: stock, stock mínimo, "
@@ -1098,7 +1070,8 @@ class ConfigView(ft.Column):
             # generada al arrancar); el campo de la caja adicional esta oculto y vacio.
             "api_token": (self.in_api_token.value or "").strip() if mode == "client"
             else str(cfg.get("api_token") or "").strip(),
-            "ticket_prefix": self.dd_prefix.value or "Ticket",
+            # Sin selector: se conserva el que dejó el modo aplicado.
+            "ticket_prefix": cfg.get("ticket_prefix") if cfg.get("ticket_prefix") in ("Ticket", "Mesa") else "Ticket",
             "theme": self.theme_active,
         }
         if not self.is_remote:
@@ -1158,7 +1131,7 @@ class ConfigView(ft.Column):
                "in_caja_name", "in_caja_number", "in_server_url", "in_api_token",
                "in_smtp_host", "in_smtp_port", "in_smtp_user", "in_smtp_pass", "in_tables",
                "in_of_apikey", "in_dte_giro", "in_dte_comuna", "in_dte_sucur", "in_dte_acteco")
-    _DROPS = ("dd_prefix", "dd_mode", "dd_printer", "dd_paper", "dd_smtp_sec", "dd_caja_mode",
+    _DROPS = ("dd_mode", "dd_printer", "dd_paper", "dd_smtp_sec", "dd_caja_mode",
               "dd_dte_proveedor", "dd_dte_ambiente", "dd_pagina")
 
     def snapshot(self):
