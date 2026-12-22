@@ -96,15 +96,13 @@ def test_cobro_con_deposito_2000_mas_300_es_2300_en_pantalla_y_venta(temp_db):
 def test_descuento_10_por_ciento_solo_productos_200_total_2100(temp_db):
     """El descuento 10% se calcula SOBRE los $2.000 de productos, no sobre $2.300."""
     _b, page = _escenario()
+    # El descuento se elige en la tarjeta, antes de cobrar.
+    chip = [c for c in _walk(page) if getattr(getattr(c, "content", None), "value", None) == "10%"][0]
+    chip.on_click(None)
     dlg = _abrir_cobro(page)
-    # 1) seleccionar tipo "porcentaje" hace visible el campo valor
-    tipo = [c for c in _walk(dlg) if isinstance(c, ft.Dropdown)][0]
-    tipo.value = "porcentaje"
-    tipo.on_select(None)
-    # 2) escribir valor y se actualiza el resumen
-    valor = _campo(dlg, "Valor")
-    valor.value = "10"
-    valor.on_change(None)
+    # En el cuadro no hay descuento editable, solo la linea resumen.
+    assert not [c for c in _walk(dlg) if getattr(c, "label", None) in
+                ("Descuento", "Valor", "Motivo (opcional)", "PIN de administrador")]
     resumen = " ".join(_textos(page))
     # 3) descuento $200 (10% de $2000), no $230 (10% de $2300)
     assert "Descuento -$200" in resumen and "Descuento -$230" not in resumen

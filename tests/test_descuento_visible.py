@@ -60,6 +60,15 @@ def _textos(page):
     return [c.value for c in _recorrer(page.controls) if isinstance(getattr(c, "value", None), str)]
 
 
+def _sin_controles_descuento(dlg):
+    """En el cuadro de cobrar no hay descuento editable: solo la linea resumen."""
+    controles = list(_recorrer([dlg.content]))
+    assert not [c for c in controles if isinstance(c, ft.Dropdown) and c.label == "Descuento"]
+    assert not [c for c in controles if isinstance(c, ft.TextField)
+                and c.label in ("Valor", "Motivo (opcional)", "PIN de administrador")]
+    return [c.value for c in controles if isinstance(getattr(c, "value", None), str)]
+
+
 def _venta():
     with db_manager.get_conn() as con:
         return con.execute(
@@ -163,11 +172,9 @@ def test_cobro_hereda_sin_duplicar_y_limpia_tras_venta(temp_db, tmp_path, monkey
 
     _cobrar(page).on_click(None)
     dlg = _dialogs(page)[-1]
-    tipo = next(c for c in _recorrer([dlg.content])
-                if isinstance(c, ft.Dropdown) and c.label == "Descuento")
-    valor = next(c for c in _recorrer([dlg.content])
-                 if isinstance(c, ft.TextField) and c.label == "Valor")
-    assert (tipo.value, valor.value) == ("porcentaje", "10")
+    textos = _sin_controles_descuento(dlg)
+    assert any("Subtotal $3.000" in t and "Descuento -$300" in t and "Total $2.700" in t
+               for t in textos)
     recibido = next(c for c in dlg.content.controls if isinstance(c, ft.TextField)
                     and c.label == "Monto recibido")
     recibido.value = "2.700"
@@ -180,19 +187,18 @@ def test_cobro_hereda_sin_duplicar_y_limpia_tras_venta(temp_db, tmp_path, monkey
     assert _cobrar(page).content.value == "Cobrar"
 
 
-def test_cancelar_cobro_sincroniza_la_tarjeta(temp_db, tmp_path, monkeypatch):
+def test_cancelar_cobro_no_cambia_la_tarjeta(temp_db, tmp_path, monkeypatch):
+    # Cambiar el descuento se hace en la tarjeta, antes de cobrar: en el
+    # cuadro no hay controles y cancelar deja todo como estaba.
     _ticket()
     page = _abrir(tmp_path, monkeypatch)
     _chip(page, "10%").on_click(None)
     _cobrar(page).on_click(None)
     dlg = _dialogs(page)[-1]
-    valor = next(c for c in _recorrer([dlg.content])
-                 if isinstance(c, ft.TextField) and c.label == "Valor")
-    valor.value = "15"
-    valor.on_change(None)
+    _sin_controles_descuento(dlg)
     dlg.actions[1].on_click(None)  # Cancelar
-    assert _total(page).value == "$2.550"
-    assert "−15%" in _textos(page)
+    assert _total(page).value == "$2.700"
+    assert "−10%" in _textos(page)
 
 
 def test_cajero_sin_pin_no_cobra_y_con_pin_autoriza(temp_db, tmp_path, monkeypatch):
@@ -211,6 +217,7 @@ def test_cajero_sin_pin_no_cobra_y_con_pin_autoriza(temp_db, tmp_path, monkeypat
     assert _cobrar(page).disabled is False
     _cobrar(page).on_click(None)
     dlg = _dialogs(page)[-1]
+    _sin_controles_descuento(dlg)  # el PIN ya va en la tarjeta, no en el cuadro
     recibido = next(c for c in dlg.content.controls if isinstance(c, ft.TextField)
                     and c.label == "Monto recibido")
     recibido.value = "2.700"
@@ -227,9 +234,8 @@ def test_dividir_por_monto_hereda_sin_duplicar(temp_db, tmp_path, monkeypatch):
     dividir = next(c for c in _recorrer(page.controls) if getattr(c, "content", None) == "Dividir cuenta")
     dividir.on_click(None)
     dlg = _dialogs(page)[-1]
-    tipo = next(c for c in _recorrer([dlg.content])
-                if isinstance(c, ft.Dropdown) and c.label == "Descuento")
-    assert tipo.value == "porcentaje"
+    textos = _sin_controles_descuento(dlg)
+    assert any("Subtotal $3.000" in t and "Descuento -$300" in t for t in textos)
     montos = [c for c in _recorrer([dlg.content])
               if isinstance(c, ft.TextField) and c.label == "Monto"]
     assert len(montos) == 2
@@ -265,9 +271,8 @@ def test_dividir_por_consumo_monto_fijo_no_se_aplica_dos_veces(temp_db, tmp_path
                      if isinstance(c, ft.FilledButton) and c.content == "Cobrar subcuenta")
     subcuenta.on_click(None)
     cobro = _dialogs(page)[-1]
-    tipo = next(c for c in _recorrer([cobro.content])
-                if isinstance(c, ft.Dropdown) and c.label == "Descuento")
-    assert tipo.value == "monto"
+    textos = _sin_controles_descuento(cobro)
+    assert any("Descuento -$500" in t for t in textos)
     recibido = next(c for c in cobro.content.controls if isinstance(c, ft.TextField)
                     and c.label == "Monto recibido")
     recibido.value = "2.500"
@@ -276,3 +281,46 @@ def test_dividir_por_consumo_monto_fijo_no_se_aplica_dos_veces(temp_db, tmp_path
     assert _venta()[:3] == (3000, 2500, 500)
     # El resto ($1.000) ya no lleva el monto fijo otra vez.
     assert _total(page).value == "$1.000"
+
+
+def test_cajero_sin_pin_cuadro_bloqueado_con_mensaje(temp_db, tmp_path, monkeypatch):
+    us.create_user("Jefa", "admin", "2468")
+    cajero = us.create_user("Cajero", "cajero", "1357")
+    _ticket()
+    turno_service.open_turn(cajero, "Caja 1", 0)
+    session.iniciar(us.get_user(cajero))
+    page = _abrir(tmp_path, monkeypatch)
+    _chip(page, "10%").on_click(None)
+    assert _cobrar(page).disabled is True  # sin PIN ni se abre desde la pantalla
+    _cobrar(page).on_click(None)  # igual: el cuadro no deja confirmar
+    dlg = _dialogs(page)[-1]
+    textos = _sin_controles_descuento(dlg)
+    assert any("tarjeta Descuento" in t for t in textos)
+    recibido = next(c for c in dlg.content.controls if isinstance(c, ft.TextField)
+                    and c.label == "Monto recibido")
+    recibido.value = "2.700"
+    recibido.on_change(None)
+    assert dlg.actions[0].disabled is True
+
+
+def test_cajero_sin_pin_dividir_por_monto_bloqueado(temp_db, tmp_path, monkeypatch):
+    us.create_user("Jefa", "admin", "2468")
+    cajero = us.create_user("Cajero", "cajero", "1357")
+    _ticket()
+    turno_service.open_turn(cajero, "Caja 1", 0)
+    session.iniciar(us.get_user(cajero))
+    page = _abrir(tmp_path, monkeypatch)
+    _chip(page, "10%").on_click(None)
+    dividir = next(c for c in _recorrer(page.controls) if getattr(c, "content", None) == "Dividir cuenta")
+    dividir.on_click(None)
+    dlg = _dialogs(page)[-1]
+    textos = _sin_controles_descuento(dlg)
+    assert any("tarjeta Descuento" in t for t in textos)
+    montos = [c for c in _recorrer([dlg.content])
+              if isinstance(c, ft.TextField) and c.label == "Monto"]
+    for campo in montos:
+        campo.value = "1.350"
+        campo.on_change(None)
+    cobrar = next(c for c in _recorrer([dlg.content])
+                  if isinstance(c, ft.FilledButton) and c.content == "Cobrar")
+    assert cobrar.disabled is True

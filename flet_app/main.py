@@ -871,29 +871,6 @@ def main(page: ft.Page, restore=None):
     desc_motivo_card.on_change = lambda e: _desc_campo_cambio(desc_motivo_card, "motivo")
     desc_pin_card.on_change = lambda e: _desc_campo_cambio(desc_pin_card, "pin")
 
-    def sincronizar_descuento_dialogo(tid, desc_tipo, desc_valor, desc_motivo, desc_pin, subtotal):
-        """El dialogo de cobro/dividir manda al cancelar: la tarjeta queda con
-        lo ultimo valido que se dejo ahi. Si quedo invalido, no se pisa."""
-        descuento, _msg = descuento_preview(subtotal, desc_tipo.value or "", desc_valor.value)
-        if descuento is None or tid is None:
-            return
-        tipo = desc_tipo.value or ""
-        valor = (desc_valor.value or "").strip()
-        if not tipo:
-            chip = "sin"
-        elif tipo == "monto":
-            chip = "monto"
-        elif valor.rstrip("%").strip() in ("5", "10", "15"):
-            chip = valor.rstrip("%").strip()
-        else:
-            chip = "otro"
-        descuentos_ticket[tid] = {
-            "chip": chip,
-            "valor": valor if chip in ("otro", "monto") else "",
-            "motivo": desc_motivo.value or "",
-            "pin": desc_pin.value or "",
-        }
-
     def refresh_hoy():
         """Total y N° de ventas de hoy (las anuladas ya no cuentan). Nunca bloquea la venta."""
         # Fase W: el resumen trae ganancia, solo admin lo pide.
@@ -2239,44 +2216,24 @@ def main(page: ft.Page, restore=None):
         dlg.actions = actions
         open_dialog(dlg)
 
-    def descuento_controls(estado=None):
-        """Fase AH: descuento al total. Un cajero necesita el PIN de un admin.
-        Devuelve (caja, tipo, valor, motivo, pin, resumen); lo usan el cobro y dividir por monto.
-        Con `estado` (la tarjeta Descuento del ticket) viene puesto, sin duplicar."""
-        tipo0, valor0 = _desc_tipo_valor(estado or {})
-        desc_tipo = ft.Dropdown(
-            label="Descuento", value=tipo0, width=180, color=TEXT, label_style=ft.TextStyle(color=MUTED),
-            options=[ft.DropdownOption(key="", text="Sin descuento"),
-                     ft.DropdownOption(key="porcentaje", text="Porcentaje (%)"),
-                     ft.DropdownOption(key="monto", text="Monto ($)")],
-        )
-        desc_valor = ft.TextField(label="Valor", value=valor0, width=150, color=TEXT, bgcolor=WHITE,
-                                  visible=bool(tipo0),
-                                  label_style=ft.TextStyle(color=MUTED), border=_outline(),
-                                  keyboard_type=ft.KeyboardType.NUMBER)
-        desc_motivo = ft.TextField(label="Motivo (opcional)", value=(estado or {}).get("motivo") or "",
-                                   color=TEXT, bgcolor=WHITE, visible=bool(tipo0),
-                                   label_style=ft.TextStyle(color=MUTED), border=_outline())
-        desc_pin = ft.TextField(label="PIN de administrador", value=(estado or {}).get("pin") or "",
-                                password=True, color=TEXT, bgcolor=WHITE,
-                                visible=bool(tipo0) and not core_session.es_admin(),
-                                label_style=ft.TextStyle(color=MUTED), border=_outline(),
-                                keyboard_type=ft.KeyboardType.NUMBER)
-        desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
-        desc_box = ft.Column([ft.Row([desc_tipo, desc_valor], spacing=10), desc_motivo, desc_pin, desc_resumen],
-                             tight=True)
-        return desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen
+    MSG_PIN_DESCUENTO = ("Falta el PIN de administrador: cancela y ponlo en la "
+                         "tarjeta Descuento antes de cobrar.")
 
-    def descuento_kwargs(descuento, desc_tipo, desc_valor, desc_motivo, desc_pin):
+    def _desc_pin_falta(descuento, estado):
+        return bool(descuento) and not core_session.es_admin() and not (estado.get("pin") or "").strip()
+
+    def descuento_kwargs(descuento, estado):
+        """Kwargs de venta desde la tarjeta Descuento del ticket (sin controles
+        en el cuadro de cobrar: ahi solo se ve la linea resumen)."""
         if not descuento:
             return {}
-        t = desc_tipo.value
+        tipo, valor = _desc_tipo_valor(estado)
         return dict(
-            descuento_tipo=t,
-            descuento_valor=(int(desc_valor.value.strip().rstrip("%").strip()) if t == "porcentaje"
-                             else parse_price(desc_valor.value)),
-            descuento_motivo=(desc_motivo.value or "").strip() or None,
-            pin_admin=(desc_pin.value or "").strip() or None)
+            descuento_tipo=tipo,
+            descuento_valor=(int(str(valor).strip().rstrip("%").strip()) if tipo == "porcentaje"
+                             else parse_price(valor)),
+            descuento_motivo=(estado.get("motivo") or "").strip() or None,
+            pin_admin=(estado.get("pin") or "").strip() or None)
 
     def open_charge_dialog(e, seleccion=None, sub_total=None):
         """Cobro normal. Con `seleccion` (Fase AM) cobra solo esa subcuenta de `sub_total`."""
@@ -2346,8 +2303,8 @@ def main(page: ft.Page, restore=None):
                 label_style=ft.TextStyle(color=MUTED), border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
             )
 
-            desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen = descuento_controls(
-                _desc_estado(tid))
+            estado_desc = _desc_estado(tid)
+            desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
             propina_on = backend_propina_enabled(backend)
             propina_campo = ft.TextField(
                 label="Propina (sugerida 10%, editable)", visible=propina_on,
@@ -2358,8 +2315,10 @@ def main(page: ft.Page, restore=None):
             total_lbl = ft.Text(fmt_money(total), color=TEXT, size=30, weight=ft.FontWeight.BOLD, font_family=MONO)
 
             def descuento_actual():
-                # Fase AS: el descuento solo mira los productos, nunca los envases.
-                return descuento_preview(subtotal_productos, desc_tipo.value or "", desc_valor.value)
+                # El descuento viene de la tarjeta del ticket; solo mira los
+                # productos, nunca los envases.
+                descuento, msg, _estado = _desc_actual(subtotal_productos, tid)
+                return descuento, msg
 
             def load_fiado_clientes():
                 fiado_cliente.options = [
@@ -2385,12 +2344,9 @@ def main(page: ft.Page, restore=None):
                         border_radius=8,
                     )
                 )
-            content += [desc_box, metodo, recibido, fiado_box, mixto_efectivo, status_lbl, propina_campo]
+            content += [desc_resumen, metodo, recibido, fiado_box, mixto_efectivo, status_lbl, propina_campo]
 
             def update_charge_state():
-                con_desc = bool(desc_tipo.value)
-                desc_valor.visible = desc_motivo.visible = con_desc
-                desc_pin.visible = con_desc and not core_session.es_admin()
                 descuento, desc_msg = descuento_actual()
                 _neto_prod, neto = totales_cobro(subtotal_productos, descuento or 0, env_neto)
                 propina = parse_price(propina_campo.value) if propina_on and metodo.value != "fiado" else 0
@@ -2413,7 +2369,11 @@ def main(page: ft.Page, restore=None):
                 else:
                     desc_resumen.value = desc_msg
                     desc_resumen.color = ERROR
-                desc_ok = descuento is not None and (not desc_pin.visible or bool((desc_pin.value or "").strip()))
+                if _desc_pin_falta(descuento, estado_desc):
+                    desc_resumen.value = ((desc_resumen.value + " · ") if desc_resumen.value else "") + MSG_PIN_DESCUENTO
+                    desc_resumen.color = ERROR
+                desc_resumen.visible = bool(desc_resumen.value)
+                desc_ok = descuento is not None and not _desc_pin_falta(descuento, estado_desc)
                 propina_campo.visible = propina_on and metodo.value != "fiado"
                 fiado_box.visible = metodo.value == "fiado"
                 mixto_efectivo.visible = metodo.value == "mixto"
@@ -2510,7 +2470,7 @@ def main(page: ft.Page, restore=None):
                             backend.set_ticket_cliente(tid, cliente_id)
                     # expected_total es el total mostrado al abrir el dialogo;
                     # si el ticket cambio, cobrar_ticket lanza ValueError.
-                    desc_kw = descuento_kwargs(descuento, desc_tipo, desc_valor, desc_motivo, desc_pin)
+                    desc_kw = descuento_kwargs(descuento, estado_desc)
                     if seleccion is not None:
                         desc_kw["seleccion"] = seleccion  # Fase AM: solo la subcuenta
                     sale_id, sale_warnings = backend.cobrar(
@@ -2531,7 +2491,7 @@ def main(page: ft.Page, restore=None):
                     return
                 except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
                     state["charging"] = False
-                    desc_pin.value = ""  # el PIN no queda escrito tras un rechazo
+                    estado_desc["pin"] = ""  # el PIN no queda escrito tras un rechazo
                     update_charge_state()
                     if isinstance(exc, PermissionError):  # Fase W: sin sesion no se vende
                         show_message(getattr(exc, "mensaje", None) or str(exc))
@@ -2545,8 +2505,6 @@ def main(page: ft.Page, restore=None):
                 if seleccion is not None and backend.get_ticket(tid) is not None:
                     # El resto conserva su descuento: el porcentaje se recalcula
                     # solo; de un monto fijo queda solo lo no aplicado todavia.
-                    sincronizar_descuento_dialogo(tid, desc_tipo, desc_valor, desc_motivo, desc_pin,
-                                                  subtotal_productos)
                     estado = _desc_estado(tid)
                     if estado.get("chip") == "monto" and descuento:
                         resto = parse_price(estado.get("valor")) - descuento
@@ -2570,16 +2528,12 @@ def main(page: ft.Page, restore=None):
             fiado_nuevo.on_change = lambda e: update_charge_state()
             mixto_efectivo.on_change = lambda e: update_charge_state()
             propina_campo.on_change = lambda e: update_charge_state()
-            desc_tipo.on_select = lambda e: update_charge_state()
-            desc_valor.on_change = lambda e: update_charge_state()
-            desc_pin.on_change = lambda e: update_charge_state()
             mixto_efectivo.on_submit = confirmar
             recibido.on_submit = confirmar
             confirmar_btn.on_click = confirmar
 
             def cancelar_cobro(e):
-                sincronizar_descuento_dialogo(tid, desc_tipo, desc_valor, desc_motivo, desc_pin,
-                                              subtotal_productos)
+                # Cambiar el descuento se hace en la tarjeta, antes de cobrar.
                 close_dialog(dlg)
                 refresh_ui()
 
@@ -2752,8 +2706,8 @@ def main(page: ft.Page, restore=None):
 
         # --- Por monto ---
         state = {"charging": False}
-        desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen = descuento_controls(
-            _desc_estado(tid))
+        estado_desc = _desc_estado(tid)
+        desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
         neto_lbl = ft.Text(fmt_money(total), color=TEXT, size=24, weight=ft.FontWeight.BOLD, font_family=MONO)
         pagadores = []  # [(dropdown medio, campo monto, fila)]
         pagadores_col = ft.Column(spacing=8, tight=True)
@@ -2762,16 +2716,13 @@ def main(page: ft.Page, restore=None):
 
         def neto_actual():
             # Fase AS: descuento solo sobre productos; lo que se reparte es el neto con envases.
-            descuento, msg = descuento_preview(subtotal_productos, desc_tipo.value or "", desc_valor.value)
+            descuento, msg, _estado = _desc_actual(subtotal_productos, tid)
             if descuento is None:
                 return None, None, msg
             _neto_prod, neto = totales_cobro(subtotal_productos, descuento, env_neto)
             return neto, descuento, msg
 
         def update_monto(e=None):
-            con_desc = bool(desc_tipo.value)
-            desc_valor.visible = desc_motivo.visible = con_desc
-            desc_pin.visible = con_desc and not core_session.es_admin()
             neto, descuento, desc_msg = neto_actual()
             if descuento or env_neto:
                 partes = [f"Subtotal {fmt_money(subtotal_productos)}"]
@@ -2794,7 +2745,11 @@ def main(page: ft.Page, restore=None):
                 pagos, msg, _r = monto_preview(neto, [(m.value, c.value) for m, c, _f in pagadores])
                 monto_lbl.value, ok = msg, pagos is not None
             monto_lbl.color = PRIMARY if ok else ERROR
-            pin_ok = not desc_pin.visible or bool((desc_pin.value or "").strip())
+            if _desc_pin_falta(descuento, estado_desc):
+                desc_resumen.value = ((desc_resumen.value + " · ") if desc_resumen.value else "") + MSG_PIN_DESCUENTO
+                desc_resumen.color = ERROR
+            desc_resumen.visible = bool(desc_resumen.value)
+            pin_ok = not _desc_pin_falta(descuento, estado_desc)
             monto_btn.disabled = state["charging"] or not ok or not pin_ok
             page.update()
 
@@ -2844,7 +2799,7 @@ def main(page: ft.Page, restore=None):
             try:
                 sale_id, sale_warnings = backend.cobrar_por_monto(
                     tid, pagos, expected_total=subtotal_productos,
-                    **descuento_kwargs(descuento, desc_tipo, desc_valor, desc_motivo, desc_pin))
+                    **descuento_kwargs(descuento, estado_desc))
             except SinConexion:
                 close_dialog(dlg)
                 set_offline()
@@ -2854,7 +2809,7 @@ def main(page: ft.Page, restore=None):
                 return
             except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
                 state["charging"] = False
-                desc_pin.value = ""
+                estado_desc["pin"] = ""
                 update_monto()
                 if isinstance(exc, PermissionError):
                     show_message(getattr(exc, "mensaje", None) or str(exc))
@@ -2869,12 +2824,9 @@ def main(page: ft.Page, restore=None):
 
         agregar(refrescar=False)
         agregar(refrescar=False)
-        for c in (desc_valor, desc_pin):
-            c.on_change = update_monto
-        desc_tipo.on_select = update_monto
         monto_btn.on_click = cobrar_monto
         tab_monto = ft.Column(
-            [_caps("Total a repartir"), neto_lbl, desc_box,
+            [_caps("Total a repartir"), neto_lbl, desc_resumen,
              ft.Text("Cada pagador: efectivo, crédito, débito o transferencia.", color=MUTED),
              pagadores_col,
              ft.Row([ft.TextButton("Agregar pagador", icon=ft.Icons.PERSON_ADD, height=48, on_click=agregar,
@@ -2893,8 +2845,6 @@ def main(page: ft.Page, restore=None):
             ], expand=True)),
         )
         def cancelar_dividir(e):
-            sincronizar_descuento_dialogo(tid, desc_tipo, desc_valor, desc_motivo, desc_pin,
-                                          subtotal_productos)
             close_dialog(dlg)
             refresh_ui()
 
