@@ -106,7 +106,7 @@ CREATE TABLE IF NOT EXISTS open_ticket_items (
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   nombre TEXT NOT NULL UNIQUE,
-  rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero')),
+  rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero', 'developer')),
   pin_hash TEXT NOT NULL,
   activo INTEGER NOT NULL DEFAULT 1
 );
@@ -191,7 +191,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 8  # 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas
+SCHEMA_VERSION = 9  # 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -792,6 +792,33 @@ def migrate_clientes_notas_ticket():
         con.commit()
 
 
+def migrate_users_rol_developer():
+    """Rol developer (solo Boleta electrónica): las bases anteriores tienen el
+    CHECK de roles sin él; se reconstruye users conservando ids y datos."""
+    with get_conn() as con:
+        fila = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
+        if fila and "'developer'" not in (fila[0] or ""):
+            con.execute("PRAGMA foreign_keys=OFF;")
+            con.executescript("""
+            BEGIN IMMEDIATE;
+            CREATE TABLE users_new (
+              id INTEGER PRIMARY KEY,
+              nombre TEXT NOT NULL UNIQUE,
+              rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero', 'developer')),
+              pin_hash TEXT NOT NULL,
+              activo INTEGER NOT NULL DEFAULT 1
+            );
+            INSERT INTO users_new (id, nombre, rol, pin_hash, activo)
+              SELECT id, nombre, rol, pin_hash, activo FROM users;
+            DROP TABLE users;
+            ALTER TABLE users_new RENAME TO users;
+            COMMIT;
+            """)
+            con.execute("PRAGMA foreign_keys=ON;")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_users_nombre ON users (nombre)")
+        con.commit()
+
+
 def migrate_envases_as():
     """Fase AS: envases retornables (tipos, deposito en tickets/ventas y devoluciones). Idempotente."""
     with get_conn() as con:
@@ -1085,7 +1112,7 @@ def migrar():
             CREATE TABLE IF NOT EXISTS users (
               id INTEGER PRIMARY KEY,
               nombre TEXT NOT NULL UNIQUE,
-              rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero')),
+              rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero', 'developer')),
               pin_hash TEXT NOT NULL,
               activo INTEGER NOT NULL DEFAULT 1
             );
@@ -1143,6 +1170,7 @@ def migrar():
     migrate_propina()
     migrate_proveedores_ficha()
     migrate_clientes_notas_ticket()
+    migrate_users_rol_developer()
 
     ensure_common_product_exists()
     with get_conn() as con:

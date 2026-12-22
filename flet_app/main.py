@@ -2989,6 +2989,7 @@ def main(page: ft.Page, restore=None):
         except (SinConexion, ApiError):
             con_deuda = []
         nav_fia_btn.visible = bool(con_deuda)
+    fiados_visible_inicial = nav_fia_btn.visible
 
     def paint_tabs(active):
         for btn, name, label, icon in tabs:
@@ -3034,6 +3035,8 @@ def main(page: ft.Page, restore=None):
 
     def on_config_saved(cfg):
         """Tras Guardar en Configuracion: nombre del negocio en la barra."""
+        if core_session.es_developer():
+            return
         new_name = (cfg.get("business_name") or "Mi POS").strip() or "Mi POS"
         brand_name.value = new_name
         brand_initial.value = (new_name[:1] or "M").upper()
@@ -3127,16 +3130,36 @@ def main(page: ft.Page, restore=None):
         """Fase W: pestañas y botones segun el rol de la sesion."""
         u = core_session.actual()
         admin = core_session.es_admin()
+        dev = core_session.es_developer()
         user_lbl.value = f'{u["nombre"]} · {u["rol"]}' if u else "Sin sesión"
-        nav_rep_btn.visible = admin  # Reportes trae ganancia y margen
-        nav_cfg_btn.visible = admin
-        nav_com_btn.visible = admin and inventario_on()  # Fase AD: compras solo admin; Fase AN: con inventario
+        # Developer: sin permiso a nada más que Boleta electrónica.
+        for btn, *_ in tabs:
+            btn.visible = not dev
+        if backend.is_remote:
+            nav_prod_btn.visible = False
+        nav_rep_btn.visible = admin and not dev  # Reportes trae ganancia y margen
+        nav_cfg_btn.visible = admin and not dev
+        nav_com_btn.visible = admin and not dev and inventario_on()  # Fase AD: compras solo admin; Fase AN: con inventario
+        nav_mes_btn.visible = (not dev) and tables_mode_on()
+        nav_fia_btn.visible = (not dev) and fiados_visible_inicial
         users_btn.visible = admin and not backend.is_remote  # los usuarios viven en la Caja 1
+        ayuda_pill.visible = not dev
+        paint_licencia_badge()
+        if dev:
+            lic_badge.visible = False
         productos_view.set_read_only(read_only() or not admin)  # cajero: ver productos y stock
-        if not admin and current_view["name"] in ("reportes", "config", "compras"):
+        config_view.refresh_boleta_session()
+        if dev:
+            apply_view("config")
+        elif not admin and current_view["name"] in ("reportes", "config", "compras"):
             apply_view("pos")
 
     def after_login():
+        if core_session.es_developer():
+            # Directo a Boleta electrónica: sin turno, sin stock, sin primer inicio.
+            paint_session()
+            page.update()
+            return
         if backend.is_remote and not conn["online"]:
             retry_connection()  # la conexion pudo corregirse desde el login
         paint_session()
@@ -3198,10 +3221,14 @@ def main(page: ft.Page, restore=None):
 
     def apply_view(name):
         """Muestra la vista `name` en el area central (sin foco)."""
+        if core_session.es_developer():
+            name = "config"  # Developer: solo Boleta electrónica
         if backend.is_remote and name == "productos":
             name = "pos"
-        if name in ("reportes", "config", "compras") and not core_session.es_admin():
-            name = "pos"  # Fase W: solo admin (ganancia, configuracion, licencia); Fase AD: compras
+        if name in ("reportes", "compras") and not core_session.es_admin():
+            name = "pos"  # Fase W: solo admin (ganancia, licencia); Fase AD: compras
+        if name == "config" and not (core_session.es_admin() or core_session.es_developer()):
+            name = "pos"
         if name == "mesas" and not tables_mode_on():
             name = "pos"
         nav_com_btn.visible = core_session.es_admin() and inventario_on(refrescar=True)
@@ -3385,8 +3412,10 @@ def main(page: ft.Page, restore=None):
 
     # Si la Caja 1 esta apagada al abrir, la caja cliente abre igual y muestra
     # "sin conexion" (no hay modo offline: espera y deja reintentar).
+    _dev_inicio = core_session.es_developer()
     try:
-        ensure_ticket()
+        if not _dev_inicio:
+            ensure_ticket()
     except SinConexion:
         set_offline()
     except ApiError as exc:
@@ -3394,10 +3423,11 @@ def main(page: ft.Page, restore=None):
             raise
         set_offline(str(exc))
     search_input.value = restore.get("search", "")
-    refresh_grid()
-    refresh_hoy()
-    refresh_ui()
-    if not backend.is_remote:
+    if not _dev_inicio:
+        refresh_grid()
+        refresh_hoy()
+        refresh_ui()
+    if not backend.is_remote and not _dev_inicio:
         # Productos y Reportes leen la base local directo: en una caja cliente
         # no se cargan (llegan por API en la Fase 5.2).
         productos_view.load_data()

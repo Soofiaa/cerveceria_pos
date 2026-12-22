@@ -161,6 +161,12 @@ def create_app():
         if not token or not hmac.compare_digest(sent.encode("utf-8"), token.encode("utf-8")):
             _registrar_intento_fallido(request)
             return _err("Clave de la Caja 1 incorrecta o ausente.", 401)
+        # Developer es solo local en Caja 1: su id no opera por API.
+        uid = _user_id()
+        if uid is not None:
+            u = user_service.get_user(uid)
+            if u and u.get("rol") == "developer":
+                return _err("El usuario Developer solo puede configurar la boleta electrónica en la Caja 1.", 403)
         # Fase AQ: con la clave valida, la caja cliente necesita su id y un cupo de la licencia.
         # 401 como la clave mala: la caja cliente muestra el motivo y deja de vender sin reintentar sola.
         try:
@@ -546,6 +552,8 @@ def create_app():
         """
         body = _json_body()
         user = user_service.authenticate(body.get("nombre"), body.get("pin"))
+        if user is not None and user.get("rol") == "developer":
+            user = None  # Developer no entra en caja adicional
         if user is None:
             return _err("Usuario o PIN incorrecto, o usuario desactivado.", 403)
         return jsonify(user)

@@ -10,6 +10,7 @@ from core import db_manager
 from core import dte_service as dte
 from core import product_service as ps
 from core import report_service as rs
+from core import session, user_service as us
 from core import ticket_service as ts
 from flet_app import boletas as bol
 from flet_app.api_server import create_app
@@ -210,7 +211,9 @@ def _textos(box):
     return [c.value for c in box.controls if isinstance(c, ft.Text)]
 
 
-def test_bloque_dte_en_modo_servidor(cfg_file, monkeypatch):
+def test_bloque_dte_en_modo_servidor(temp_db, cfg_file, monkeypatch):
+    # Solo el Developer ve/edita la boleta electrónica.
+    session.iniciar(us.get_user(us.crear_developer("2468")))
     monkeypatch.setattr(bol, "list_windows_printers", lambda: [])
     view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None, backend=LocalBackend())
     assert view.sw_dte in view.dte_box.controls and view.sw_dte.label == "Emitir boleta electrónica"
@@ -236,5 +239,7 @@ def test_bloque_dte_en_modo_cliente_solo_informa(cfg_file, monkeypatch):
 
     monkeypatch.setattr(bol, "list_windows_printers", lambda: [])
     view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None, backend=Remoto())
-    assert _textos(view.dte_box) == ["BOLETA ELECTRÓNICA", "La boleta electrónica se configura en la Caja 1."]
-    assert view.sw_dte not in view.dte_box.controls
+    # En caja adicional (y para admin) se ve bloqueada, sin campos poblados.
+    assert view.dte_locked_box.visible is True and view.dte_box.visible is False
+    assert "Bloqueado" in view.dte_locked_box.controls[1].controls[1].value
+    assert view.sw_dte.value is False and view._of_apikey == ""

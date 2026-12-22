@@ -282,7 +282,7 @@ def test_caja_rechazada_ve_el_motivo_en_el_login_y_no_pierde_config(caja1, tmp_p
     page = FakePage()
     usuarios_view.open_login(page, remoto, lambda u: None)
     dlg = next(c for c in page.overlay if isinstance(c, ft.AlertDialog))
-    error = dlg.content.controls[2].value
+    error = dlg.content.controls[4].value
     assert "no tiene cupo" in error and "libera un cupo" in error
     assert core_config.load_config()["api_token"] == TOKEN  # nada se borro
     assert _filas() == []

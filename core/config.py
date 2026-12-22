@@ -305,3 +305,38 @@ def save_config(config, config_path=None, interno=False):
     with open(tmp_path, 'w', encoding='utf-8') as f:
         json.dump(config, f, indent=4, ensure_ascii=False)
     os.replace(tmp_path, config_path)
+
+
+CLAVES_BOLETA_ELECTRONICA = (
+    "dte_enabled", "dte_proveedor", "dte_ambiente", "openfactura_apikey",
+    "dte_giro", "dte_comuna", "dte_cdg_sii_sucur", "dte_acteco",
+)
+
+
+def guardar_boleta_electronica(datos):
+    """Único guardado del Developer: solo boleta electrónica, nada más.
+
+    Preserva todo el resto de config.json. Admin no puede usar esta ruta y
+    el Developer no puede usar save_config (que exige admin). En solo
+    lectura tampoco escribe."""
+    from core.licencia import exigir_escritura
+    from core import session
+    session.exigir_developer()
+    exigir_escritura()
+    datos = datos or {}
+    desconocidas = set(datos) - set(CLAVES_BOLETA_ELECTRONICA)
+    if desconocidas:
+        raise ValueError("Solo se puede guardar la configuración de boleta electrónica.")
+    cfg = load_config()
+    if "dte_enabled" in datos:
+        cfg["dte_enabled"] = bool(datos["dte_enabled"])
+    if "dte_proveedor" in datos:
+        cfg["dte_proveedor"] = "openfactura" if datos["dte_proveedor"] == "openfactura" else ""
+    if "dte_ambiente" in datos:
+        cfg["dte_ambiente"] = "produccion" if datos["dte_ambiente"] == "produccion" else "sandbox"
+    for clave in ("openfactura_apikey", "dte_giro", "dte_comuna",
+                  "dte_cdg_sii_sucur", "dte_acteco"):
+        if clave in datos:
+            cfg[clave] = str(datos[clave] or "").strip()
+    save_config(cfg, interno=True)  # ya se exigió developer + escritura arriba
+    return cfg

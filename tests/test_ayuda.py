@@ -112,6 +112,6 @@ def test_pastilla_ayuda_flotante_visible_para_admin_y_cajero():
     assert "RoundedRectangleBorder(radius=999)" in fuente
     assert 'tooltip="Ayuda · Manual"' in fuente
     assert "ayuda.abrir_ayuda(page, _colors())" in fuente
-    assert "ayuda_pill.visible" not in fuente
+    assert "ayuda_pill.visible = not dev" in fuente  # admin/cajero la ven; Developer no
     paint = fuente.split("def paint_session")[1].split("def after_login")[0]
     assert "Ayuda" not in paint

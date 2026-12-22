@@ -74,6 +74,7 @@ def update_cliente(cliente_id: int, nombre: str, telefono: Optional[str] = None,
 
 
 def get_cliente(cliente_id: int) -> Optional[Dict[str, Any]]:
+    session.exigir_no_developer()
     with get_conn() as con:
         row = con.execute(_SALDO_SQL + " WHERE c.id = ?", (int(cliente_id),)).fetchone()
         return _cliente(row) if row else None
@@ -81,6 +82,7 @@ def get_cliente(cliente_id: int) -> Optional[Dict[str, Any]]:
 
 def list_clientes(q: str = "", solo_con_deuda: bool = False) -> List[Dict[str, Any]]:
     """Clientes activos, ordenados por saldo descendente y luego por nombre."""
+    session.exigir_no_developer()
     q = str(q or "").strip()
     with get_conn() as con:
         rows = con.execute(
@@ -130,6 +132,7 @@ def registrar_abono(cliente_id: int, monto: int, medio: str, user_id: Optional[i
 
 
 def historial(cliente_id: int) -> Dict[str, Any]:
+    session.exigir_no_developer()
     """Cliente con saldo, sus compras fiadas (incluidas anuladas) y sus abonos, mas nuevos primero."""
     cliente = get_cliente(cliente_id)
     if cliente is None:
@@ -164,5 +167,6 @@ def historial(cliente_id: int) -> Dict[str, Any]:
 
 
 def hay_saldos_pendientes() -> bool:
+    session.exigir_no_developer()
     """True si algún cliente activo debe plata (para no esconder la pestaña)."""
     return bool(list_clientes(solo_con_deuda=True))

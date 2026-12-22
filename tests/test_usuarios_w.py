@@ -317,7 +317,7 @@ def test_login_de_caja_cliente_permite_corregir_la_conexion(api, tmp_path, monke
     assert cfg["server_url"] == "http://caja1-nueva:8780" and cfg["api_token"] == TOKEN
     assert cfg["mode"] == "client" and cfg["business_name"] == core_config.DEFAULT_CONFIG["business_name"]
     (login2,) = _abiertos(page)
-    elegido, pin = login2.content.controls[0], login2.content.controls[1]
+    elegido, pin = login2.content.controls[0], login2.content.controls[2]
     assert sorted([o.key for o in elegido.options]) == ["AdminTest", "Remota"]  # ya conecta con la Caja 1 nueva
     elegido.value, pin.value = "Remota", "2468"
     _boton(login2, "Entrar").on_click(None)
@@ -408,7 +408,7 @@ def test_ui_login_cierra_el_dialogo(temp_db, tmp_path, monkeypatch):
     session.cerrar()
     page = _main()
     (dlg,) = _abiertos(page)
-    elegido, pin = dlg.content.controls[0], dlg.content.controls[1]
+    elegido, pin = dlg.content.controls[0], dlg.content.controls[2]
     elegido.value, pin.value = "Caja", "1111"
     _boton(dlg, "Entrar").on_click(None)
     assert session.actual()["nombre"] == "Caja"

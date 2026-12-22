@@ -24,6 +24,8 @@ from core import cajas_service
 from core import config as core_config
 from core import licencia as core_licencia
 from core import respaldo_service
+from core import session as core_session
+from core import user_service as us
 from core.utils_format import fmt_fecha_hora
 from flet_app import boletas as bol
 from flet_app import multicaja
@@ -191,37 +193,40 @@ class ConfigView(ft.Column):
             tight=True,
         )
 
-        # Boleta electronica (Fase S). En una caja adicional se configura en la Caja 1.
-        self.sw_dte = ft.Switch(label="Emitir boleta electrónica", value=bool(cfg.get("dte_enabled")),
+        # Boleta electrónica: SOLO el Developer la ve/edita. Los controles
+        # parten vacíos y se pueblan recién en su sesión (refresh_boleta_session):
+        # para admin/cajero ni los valores ni la clave quedan en la pantalla.
+        self._boleta_cargada_para = None
+        self.sw_dte = ft.Switch(label="Emitir boleta electrónica", value=False,
                                 on_change=self._sync_dte_warning)
         self.dte_warning = ft.Text(
-            "Faltan los datos del negocio: completa el nombre y el RUT del local en esta misma pantalla.",
+            "Faltan nombre o RUT del negocio: debe completarlos el administrador en Configuración → Negocio.",
             size=12, color=colors.get("warning", colors["danger"]),
         )
         # Fase AA: proveedor real (OpenFactura) o simulacion; sandbox por defecto.
         self.dd_dte_proveedor = ft.Dropdown(
             label="Proveedor", tooltip="Proveedor de boleta electrónica",
-            value="openfactura" if cfg.get("dte_proveedor") == "openfactura" else "simulacion",
+            value="simulacion",
             options=[ft.DropdownOption(key="simulacion", text="Simulación (sin valor tributario)"),
                      ft.DropdownOption(key="openfactura", text="OpenFactura (Haulmer)")],
             width=380, on_select=self._sync_dte_warning,
         )
         self.dd_dte_ambiente = ft.Dropdown(
             label="¿Pruebas o boletas de verdad?", tooltip="Ambiente de OpenFactura",
-            value="produccion" if cfg.get("dte_ambiente") == "produccion" else "sandbox",
+            value="sandbox",
             options=[ft.DropdownOption(key="sandbox", text="Solo pruebas (no vale ante el SII)"),
                      ft.DropdownOption(key="produccion", text="Boletas de verdad (van al SII)")],
             width=380, on_select=self._sync_dte_warning,
         )
         self.in_of_apikey = ft.TextField(
             label="Clave de OpenFactura", value="", width=380, password=True, can_reveal_password=True,
-            color=colors["text"], hint_text="Guardada" if cfg.get("openfactura_apikey") else "",
+            color=colors["text"], hint_text="",
         )
-        self._of_apikey = str(cfg.get("openfactura_apikey") or "")
-        self.in_dte_giro = self._field("Giro del negocio (como en el SII)", cfg.get("dte_giro", ""))
-        self.in_dte_comuna = self._field("Comuna", cfg.get("dte_comuna", ""), width=240)
-        self.in_dte_sucur = self._field("Código sucursal SII (opcional)", cfg.get("dte_cdg_sii_sucur", ""), width=240)
-        self.in_dte_acteco = self._field("Código de actividad (opcional)", cfg.get("dte_acteco", ""), width=240)
+        self._of_apikey = ""
+        self.in_dte_giro = self._field("Giro del negocio (como en el SII)", "")
+        self.in_dte_comuna = self._field("Comuna", "", width=240)
+        self.in_dte_sucur = self._field("Código sucursal SII (opcional)", "", width=240)
+        self.in_dte_acteco = self._field("Código de actividad (opcional)", "", width=240)
         self.dte_prod_warning = ft.Text(
             "Producción: cada venta emite una boleta real ante el SII.",
             size=12, color=colors["danger"], weight=ft.FontWeight.BOLD,
@@ -237,12 +242,19 @@ class ConfigView(ft.Column):
             "La simulación es interna, sin valor tributario: ningún documento sale de la aplicación.",
             size=12, color=colors["secondary"],
         )
+        self.btn_cambiar_pin_dev = ft.TextButton(
+            "Cambiar mi PIN", icon=ft.Icons.PIN, on_click=self._cambiar_pin_developer,
+            style=ft.ButtonStyle(color=colors["primary"]))
         self.dte_box = ft.Column(
-            [_caps("Boleta electrónica", colors)]
-            + ([ft.Text("La boleta electrónica se configura en la Caja 1.", size=12, color=colors["secondary"])]
-               if self.is_remote else [
-                   self.sw_dte, self.dd_dte_proveedor, self.dte_sim_note, self.of_box, self.dte_warning,
-               ]),
+            [_caps("Boleta electrónica", colors), self.sw_dte, self.dd_dte_proveedor,
+             self.dte_sim_note, self.of_box, self.dte_warning, self.btn_cambiar_pin_dev],
+            tight=True, visible=False,
+        )
+        self.dte_locked_box = ft.Column(
+            [_caps("Boleta electrónica", colors),
+             ft.Row([ft.Icon(ft.Icons.LOCK_OUTLINE, size=20, color=colors["secondary"]),
+                     ft.Text("Bloqueado. Esta configuración la hace el soporte de Mi POS.",
+                             size=13, color=colors["secondary"])], spacing=8)],
             tight=True,
         )
         self._sync_dte_warning()
@@ -489,7 +501,8 @@ class ConfigView(ft.Column):
             "Licencia": ft.Column([
                 self.lic_box, ft.Divider(), self.cajas_box, self.resp_box,
             ], tight=True, spacing=10, visible=False),
-            "Boleta": ft.Column([self.dte_box], tight=True, spacing=10, visible=False),
+            "Boleta electrónica": ft.Column([self.dte_locked_box, self.dte_box],
+                                             tight=True, spacing=10, visible=False),
         }
         self._tab_btns = {}
         tab_row = ft.Row(wrap=True, spacing=8)
@@ -510,8 +523,87 @@ class ConfigView(ft.Column):
         ]
         self._pintar_tabs()
         self.apply_colors(colors)
+        self.refresh_boleta_session()
+
+    # ---------- Boleta electrónica: solo Developer ----------
+    def _es_developer(self):
+        return core_session.es_developer() and not self.is_remote
+
+    def refresh_boleta_session(self):
+        """Puebla la boleta solo en sesión Developer; para el resto la limpia
+        y muestra el candado. Developer ve solo esa pestaña."""
+        dev = self._es_developer()
+        uid = core_session.user_id() if dev else None
+        if dev and self._boleta_cargada_para != uid:
+            cfg = core_config.load_config()
+            self.sw_dte.value = bool(cfg.get("dte_enabled"))
+            self.dd_dte_proveedor.value = "openfactura" if cfg.get("dte_proveedor") == "openfactura" else "simulacion"
+            self.dd_dte_ambiente.value = "produccion" if cfg.get("dte_ambiente") == "produccion" else "sandbox"
+            self.in_of_apikey.value = ""
+            self.in_of_apikey.hint_text = "Guardada" if cfg.get("openfactura_apikey") else ""
+            self._of_apikey = str(cfg.get("openfactura_apikey") or "")
+            self.in_dte_giro.value = cfg.get("dte_giro", "")
+            self.in_dte_comuna.value = cfg.get("dte_comuna", "")
+            self.in_dte_sucur.value = cfg.get("dte_cdg_sii_sucur", "")
+            self.in_dte_acteco.value = cfg.get("dte_acteco", "")
+            self._boleta_cargada_para = uid
+        elif not dev:
+            self.sw_dte.value = False
+            self.dd_dte_proveedor.value = "simulacion"
+            self.dd_dte_ambiente.value = "sandbox"
+            self.in_of_apikey.value = ""
+            self.in_of_apikey.hint_text = ""
+            self._of_apikey = ""
+            self.in_dte_giro.value = self.in_dte_comuna.value = ""
+            self.in_dte_sucur.value = self.in_dte_acteco.value = ""
+            self._boleta_cargada_para = None
+        self.dte_box.visible = dev
+        self.dte_locked_box.visible = not dev
+        for nombre, btn in self._tab_btns.items():
+            btn.visible = (nombre == "Boleta electrónica") if dev else True
+            if nombre == "Boleta electrónica":
+                btn.icon = None if dev else ft.Icons.LOCK_OUTLINE
+        if dev:
+            self._seccion_actual = "Boleta electrónica"
+            for n, seccion in self._secciones.items():
+                seccion.visible = n == "Boleta electrónica"
+        self._sync_dte_warning()
+        self._pintar_tabs()
+
+    def _cambiar_pin_developer(self, e=None):
+        if not self._es_developer():
+            return
+        def campo(label):
+            return ft.TextField(label=label, password=True, can_reveal_password=True, width=300,
+                                keyboard_type=ft.KeyboardType.NUMBER,
+                                input_filter=ft.InputFilter(allow=True, regex_string=r"[0-9]"))
+        actual, nuevo, nuevo2 = campo("PIN actual"), campo("PIN nuevo (4 a 6 dígitos)"), campo("Repite el PIN nuevo")
+        error = ft.Text("", color=self.colors["danger"], size=12)
+        dlg = ft.AlertDialog(modal=True, title=ft.Text("Cambiar mi PIN", color=self.colors["text"]),
+                             content=ft.Column([actual, nuevo, nuevo2, error], tight=True, width=320),
+                             bgcolor=self.colors["surface"])
+        def guardar(e2=None):
+            if (nuevo.value or "") != (nuevo2.value or ""):
+                error.value = "Los PIN no coinciden."
+                self._page.update()
+                return
+            try:
+                us.cambiar_pin_developer(actual.value, nuevo.value)
+            except (ValueError, PermissionError) as exc:
+                error.value = getattr(exc, "mensaje", None) or str(exc)
+                self._page.update()
+                return
+            dlg.open = False
+            self.msg.value = "PIN cambiado."
+            self.msg.color = self.colors["primary"]
+            self._page.update()
+        dlg.actions = [ft.TextButton("Cancelar", on_click=lambda e2: setattr(dlg, "open", False) or self._page.update()),
+                       ft.FilledButton("Guardar", on_click=guardar)]
+        self._open_message(dlg)
 
     def _mostrar_seccion(self, nombre):
+        if self._es_developer():
+            nombre = "Boleta electrónica"  # sin permiso a nada más
         self._seccion_actual = nombre
         for n, seccion in self._secciones.items():
             seccion.visible = n == nombre
@@ -564,7 +656,7 @@ class ConfigView(ft.Column):
             )
 
     def _aplicar_modo(self, modo):
-        if self.is_remote:
+        if self.is_remote or self._es_developer():
             return
         try:
             cfg = core_config.aplicar_modo(core_config.load_config(), modo)
@@ -615,6 +707,8 @@ class ConfigView(ft.Column):
         ]
 
     def _select_theme(self, name):
+        if self._es_developer():
+            return
         self.theme_active = name
         self._paint_theme_buttons()
         # El tema se guarda al elegirlo (el brief: se aplica y se guarda).
@@ -1046,7 +1140,43 @@ class ConfigView(ft.Column):
         ]
         self._open_message(dlg)
 
+    def _save_boleta_developer(self):
+        """Ruta separada: solo dte_*, preserva todo el resto de config.json
+        y no toca ajustes de impresora/correo."""
+        if core_licencia.solo_lectura():
+            self.msg.value = core_licencia.get_aviso() or core_licencia.MENSAJE_SOLO_LECTURA
+            self.msg.color = self.colors["danger"]
+            self._page.update()
+            return
+        datos = {
+            "dte_enabled": bool(self.sw_dte.value),
+            "dte_proveedor": "openfactura" if self.dd_dte_proveedor.value == "openfactura" else "",
+            "dte_ambiente": "produccion" if self.dd_dte_ambiente.value == "produccion" else "sandbox",
+            # Campo vacío = conservar la guardada (nunca se muestra).
+            "openfactura_apikey": (self.in_of_apikey.value or "").strip() or self._of_apikey,
+            "dte_giro": (self.in_dte_giro.value or "").strip(),
+            "dte_comuna": (self.in_dte_comuna.value or "").strip(),
+            "dte_cdg_sii_sucur": (self.in_dte_sucur.value or "").strip(),
+            "dte_acteco": (self.in_dte_acteco.value or "").strip(),
+        }
+        try:
+            cfg = core_config.guardar_boleta_electronica(datos)
+        except (ValueError, PermissionError) as exc:
+            self.msg.value = getattr(exc, "mensaje", None) or str(exc)
+            self.msg.color = self.colors["danger"]
+            self._page.update()
+            return
+        self._of_apikey = str(cfg.get("openfactura_apikey") or "")
+        self.in_of_apikey.value = ""
+        self.in_of_apikey.hint_text = "Guardada" if self._of_apikey else ""
+        self.msg.value = "Boleta electrónica guardada."
+        self.msg.color = self.colors["primary"]
+        self._page.update()
+
     def _save(self):
+        if self._es_developer():
+            self._save_boleta_developer()
+            return
         if core_licencia.solo_lectura():
             self.msg.value = core_licencia.get_aviso() or core_licencia.MENSAJE_SOLO_LECTURA
             self.msg.color = self.colors["danger"]
@@ -1083,19 +1213,12 @@ class ConfigView(ft.Column):
                 "logo_path": (self.in_logo.value or "").strip(),
                 "tables_enabled": bool(self.sw_tables.value),
                 "pagina_inicial": "mesas" if self.dd_pagina.value == "mesas" else "productos",
-                "dte_enabled": bool(self.sw_dte.value),
+                # Boleta electrónica NO se toca aquí: es solo del Developer y
+                # los dte_* guardados se preservan tal cual.
                 "fiados_enabled": bool(self.sw_fiados.value),
                 "inventario_enabled": bool(self.sw_inventario.value),
                 "propina_enabled": bool(self.sw_propina.value),
                 "tables": core_config.clean_table_names((self.in_tables.value or "").splitlines()),
-                "dte_proveedor": "openfactura" if self.dd_dte_proveedor.value == "openfactura" else "",
-                "dte_ambiente": "produccion" if self.dd_dte_ambiente.value == "produccion" else "sandbox",
-                # Campo vacio = conservar la guardada (no se muestra nunca).
-                "openfactura_apikey": (self.in_of_apikey.value or "").strip() or self._of_apikey,
-                "dte_giro": (self.in_dte_giro.value or "").strip(),
-                "dte_comuna": (self.in_dte_comuna.value or "").strip(),
-                "dte_cdg_sii_sucur": (self.in_dte_sucur.value or "").strip(),
-                "dte_acteco": (self.in_dte_acteco.value or "").strip(),
             })
         cfg.update(cfg_data)
         core_config.save_config(cfg)
@@ -1129,17 +1252,19 @@ class ConfigView(ft.Column):
     # ---------- Estado al reconstruir la interfaz por cambio de tema ----------
     _FIELDS = ("in_name", "in_rut", "in_address", "in_phone", "in_logo", "in_host", "in_port",
                "in_caja_name", "in_caja_number", "in_server_url", "in_api_token",
-               "in_smtp_host", "in_smtp_port", "in_smtp_user", "in_smtp_pass", "in_tables",
-               "in_of_apikey", "in_dte_giro", "in_dte_comuna", "in_dte_sucur", "in_dte_acteco")
-    _DROPS = ("dd_mode", "dd_printer", "dd_paper", "dd_smtp_sec", "dd_caja_mode",
-              "dd_dte_proveedor", "dd_dte_ambiente", "dd_pagina")
+               "in_smtp_host", "in_smtp_port", "in_smtp_user", "in_smtp_pass", "in_tables")
+    _DROPS = ("dd_mode", "dd_printer", "dd_paper", "dd_smtp_sec", "dd_caja_mode", "dd_pagina")
+    _DTE_FIELDS = ("in_of_apikey", "in_dte_giro", "in_dte_comuna", "in_dte_sucur", "in_dte_acteco")
+    _DTE_DROPS = ("dd_dte_proveedor", "dd_dte_ambiente")
 
     def snapshot(self):
         """Lo escrito (aun sin guardar), para no perderlo al cambiar de tema."""
         data = {n: getattr(self, n).value for n in self._FIELDS + self._DROPS}
+        if self._es_developer():  # la boleta solo viaja en sesión Developer
+            data.update({n: getattr(self, n).value for n in self._DTE_FIELDS + self._DTE_DROPS})
+            data["sw_dte"] = self.sw_dte.value
         data["chk_email"] = self.chk_email.value
         data["sw_tables"] = self.sw_tables.value
-        data["sw_dte"] = self.sw_dte.value
         data["sw_fiados"] = self.sw_fiados.value
         data["sw_inventario"] = self.sw_inventario.value
         return data
@@ -1150,9 +1275,13 @@ class ConfigView(ft.Column):
         for n in self._FIELDS + self._DROPS:
             if n in data:
                 getattr(self, n).value = data[n]
+        if self._es_developer():
+            for n in self._DTE_FIELDS + self._DTE_DROPS:
+                if n in data:
+                    getattr(self, n).value = data[n]
+            self.sw_dte.value = data.get("sw_dte", self.sw_dte.value)
         self.chk_email.value = data.get("chk_email", self.chk_email.value)
         self.sw_tables.value = data.get("sw_tables", self.sw_tables.value)
-        self.sw_dte.value = data.get("sw_dte", self.sw_dte.value)
         self.sw_fiados.value = data.get("sw_fiados", self.sw_fiados.value)
         self.sw_inventario.value = data.get("sw_inventario", self.sw_inventario.value)
         self._sync_dte_warning()

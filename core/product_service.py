@@ -119,6 +119,7 @@ def update_product(product_id: int, **fields) -> int:
 
 
 def get_product(product_id: int) -> Optional[Dict[str, Any]]:
+    session.exigir_no_developer()
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
@@ -155,6 +156,7 @@ def get_product(product_id: int) -> Optional[Dict[str, Any]]:
 
 
 def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str, Any]]:
+    session.exigir_no_developer()
     """
     Lista productos, ordenados por nombre.
     Por defecto solo devuelve productos activos (is_active=1); usa
@@ -211,6 +213,7 @@ def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str
 
 
 def find_product_by_exact_code_or_name(q: str) -> Optional[Dict[str, Any]]:
+    session.exigir_no_developer()
     """Busca coincidencia exacta por barcode o por nombre."""
     q = (q or "").strip()
     if not q:
@@ -244,6 +247,7 @@ def adjust_stock(product_id: int, delta: int) -> None:
 
 
 def list_low_stock_products() -> List[Dict[str, Any]]:
+    session.exigir_no_developer()
     """
     Productos activos cuyo stock actual está en o por debajo de su alerta
     mínima. Excluye productos inactivos (dados de baja: no tiene sentido
@@ -275,6 +279,7 @@ def list_low_stock_products() -> List[Dict[str, Any]]:
 
 
 def shopping_list() -> List[Dict[str, Any]]:
+    session.exigir_no_developer()
     """
     Lista de compras para reabastecer productos con stock crítico (bajo o igual a alerta mínima).
     Retorna productos ordenados primero por agotados (menor stock primero), luego por mayor déficit.
@@ -318,6 +323,7 @@ def shopping_list() -> List[Dict[str, Any]]:
 
 
 def inventory_snapshot() -> Dict[str, Any]:
+    session.exigir_no_developer()
     """Foto de solo lectura para el teléfono: faltantes + inventario completo.
 
     El inventario son los productos activos sin 'Producto común', por nombre de

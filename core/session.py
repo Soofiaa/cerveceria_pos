@@ -8,7 +8,7 @@ Los permisos se revisan aqui y en los servicios de core/, no solo en los
 botones: asi la API y la UI quedan cubiertas por la misma regla.
 """
 
-ROLES = ("admin", "cajero")
+ROLES = ("admin", "cajero", "developer")
 
 # Usuario de la sesion, o None sin sesion iniciada.
 _actual = {"user": None}
@@ -70,10 +70,30 @@ def es_admin():
     return rol() == "admin"
 
 
+def es_developer():
+    return rol() == "developer"
+
+
+def exigir_no_developer():
+    """El Developer solo configura boleta electrónica: nada de negocio."""
+    if es_developer():
+        raise SinPermisoError("El usuario Developer solo puede configurar la boleta electrónica.")
+
+
 def exigir_sesion():
-    """Lanza SinSesionError si no hay sesion iniciada (sin sesion no se vende)."""
+    """Sesión operativa (admin/cajero). Developer no vende ni opera la caja."""
     if _actual["user"] is None:
         raise SinSesionError()
+    exigir_no_developer()
+    return _actual["user"]
+
+
+def exigir_developer():
+    """Solo la sesión Developer local, para boleta electrónica y su propio PIN."""
+    if _actual["user"] is None:
+        raise SinSesionError()
+    if not es_developer():
+        raise SinPermisoError("Solo el usuario Developer puede configurar la boleta electrónica.")
     return _actual["user"]
 
 
@@ -93,6 +113,8 @@ def exigir_sesion_de(uid=None):
     u = user_service.get_user(int(uid))
     if not u or not u.get("activo"):
         raise SinSesionError("Usuario inválido o desactivado.")
+    if u.get("rol") == "developer":
+        raise SinPermisoError("El usuario Developer solo puede configurar la boleta electrónica.")
     return u
 
 

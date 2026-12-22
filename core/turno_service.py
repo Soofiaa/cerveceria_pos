@@ -49,6 +49,7 @@ def get_open_turn(user_id: int, caja: str = "Caja 1", caja_id: Optional[str] = N
 
 
 def open_turn(user_id: int, caja: str, fondo_inicial: int, caja_id: Optional[str] = None) -> int:
+    session.exigir_sesion_de(user_id)  # Developer no abre turnos
     exigir_escritura()
     with get_conn() as con:
         cur = con.cursor()
@@ -108,6 +109,7 @@ def get_expected_cash(turno_id: int) -> int:
         return fondo + ventas
 
 def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int) -> Dict[str, Any]:
+    session.exigir_sesion_de(cerrado_por)  # Developer no cierra turnos
     exigir_escritura()
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 

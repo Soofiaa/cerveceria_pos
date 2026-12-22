@@ -7,6 +7,8 @@ from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
 
+DEVELOPER_NOMBRE = "Developer"
+
 
 def _hash_pin(pin: str, salt: bytes = None) -> str:
     if salt is None:
@@ -54,6 +56,8 @@ def create_user(nombre: str, rol: str, pin: str, activo: int = 1) -> int:
     nombre = str(nombre or "").strip()
     if not nombre:
         raise ValueError("El nombre de usuario no puede estar vacío.")
+    if nombre.casefold() == DEVELOPER_NOMBRE.casefold():
+        raise ValueError("Ese nombre está reservado.")
     if rol not in ("admin", "cajero"):
         raise ValueError("Rol inválido.")
     pin = validate_pin_format(pin)
@@ -79,11 +83,18 @@ def authenticate(nombre: str, pin: str) -> Optional[Dict[str, Any]]:
         return None
     with get_conn() as con:
         cur = con.cursor()
-        cur.execute("""
-            SELECT id, nombre, rol, pin_hash, activo
-            FROM users
-            WHERE nombre = ? AND activo = 1
-        """, (nombre,))
+        if nombre.casefold() == DEVELOPER_NOMBRE.casefold():
+            cur.execute("""
+                SELECT id, nombre, rol, pin_hash, activo
+                FROM users
+                WHERE rol = 'developer' AND activo = 1
+            """)
+        else:
+            cur.execute("""
+                SELECT id, nombre, rol, pin_hash, activo
+                FROM users
+                WHERE nombre = ? AND activo = 1 AND rol <> 'developer'
+            """, (nombre,))
         row = cur.fetchone()
         if not row:
             return None
@@ -120,9 +131,10 @@ def get_user(user_id: int) -> Optional[Dict[str, Any]]:
 def list_users(solo_activos: bool = False) -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
-        query = "SELECT id, nombre, rol, activo FROM users "
+        # Developer es oculto: nunca sale en login ni en gestión de usuarios.
+        query = "SELECT id, nombre, rol, activo FROM users WHERE rol <> 'developer' "
         if solo_activos:
-            query += "WHERE activo = 1 "
+            query += "AND activo = 1 "
         # Admins primero, y alfabetico por nombre dentro de cada grupo.
         query += "ORDER BY (rol <> 'admin'), nombre COLLATE NOCASE"
         cur.execute(query)
@@ -132,9 +144,52 @@ def list_users(solo_activos: bool = False) -> List[Dict[str, Any]]:
         ]
 
 
+def existe_developer() -> bool:
+    with get_conn() as con:
+        return con.execute("SELECT 1 FROM users WHERE rol = 'developer'").fetchone() is not None
+
+
+def crear_developer(pin: str) -> int:
+    """Crea el único Developer oculto. Solo local (lo llama el login de Caja 1),
+    después del primer admin y con PIN elegido en el momento: nada en el código."""
+    if not has_admin():
+        raise ValueError("Primero debe existir el administrador del local.")
+    if existe_developer():
+        raise ValueError("El usuario Developer ya existe.")
+    exigir_escritura()
+    pin = validate_pin_format(pin)
+    with get_conn() as con:
+        cur = con.execute(
+            "INSERT INTO users (nombre, rol, pin_hash, activo) VALUES (?, 'developer', ?, 1)",
+            (DEVELOPER_NOMBRE, _hash_pin(pin)))
+        con.commit()
+        return cur.lastrowid
+
+
+def cambiar_pin_developer(pin_actual: str, pin_nuevo: str) -> None:
+    """El Developer cambia su propio PIN pidiendo el actual. Nadie más."""
+    user = session.exigir_developer()
+    exigir_escritura()
+    pin_nuevo = validate_pin_format(pin_nuevo)
+    with get_conn() as con:
+        row = con.execute("SELECT pin_hash FROM users WHERE id = ? AND rol = 'developer'",
+                          (user["id"],)).fetchone()
+        if not row or not verify_pin(str(pin_actual or "").strip(), row[0]):
+            raise ValueError("El PIN actual no es correcto.")
+        con.execute("UPDATE users SET pin_hash = ? WHERE id = ?", (_hash_pin(pin_nuevo), user["id"]))
+        con.commit()
+
+
+def _exigir_no_developer(user_id: int) -> None:
+    u = get_user(int(user_id))
+    if u and u.get("rol") == "developer":
+        raise session.SinPermisoError("Ese usuario no se puede modificar desde Usuarios.")
+
+
 def update_user_pin(user_id: int, new_pin: str) -> None:
     exigir_escritura()
     session.exigir_admin()
+    _exigir_no_developer(user_id)
     new_pin = validate_pin_format(new_pin)
     pin_hash = _hash_pin(new_pin)
     with get_conn() as con:
@@ -148,6 +203,7 @@ def update_user_pin(user_id: int, new_pin: str) -> None:
 def update_user_status(user_id: int, activo: int) -> None:
     exigir_escritura()
     session.exigir_admin()
+    _exigir_no_developer(user_id)
     activo = int(bool(activo))
     with get_conn() as con:
         cur = con.cursor()
@@ -168,6 +224,7 @@ def update_user_status(user_id: int, activo: int) -> None:
 def update_user_role(user_id: int, rol: str) -> None:
     exigir_escritura()
     session.exigir_admin()
+    _exigir_no_developer(user_id)
     if rol not in ("admin", "cajero"):
         raise ValueError("Rol inválido.")
     with get_conn() as con:

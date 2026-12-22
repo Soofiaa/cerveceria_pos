@@ -466,6 +466,8 @@ ETIQUETAS = {
 def guardar_licencia(datos, path=None):
     """Guarda `datos` (ya verificados por quien llama) como licencia.json en la
     carpeta de datos de MiPOS, con escritura atómica. Devuelve la ruta."""
+    from core import session
+    session.exigir_no_developer()
     path = path or LICENCIA_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):  # respaldo de la licencia anterior, por si hay que volver

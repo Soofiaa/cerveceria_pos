@@ -41,7 +41,7 @@ def test_migracion_notas_y_cliente_en_ticket(temp_db):
         cols_t = {r[1] for r in con.execute("PRAGMA table_info(open_tickets)")}
         version = con.execute("PRAGMA user_version").fetchone()[0]
     assert "notas" in cols_c and "cliente_fiado_id" in cols_t
-    assert db_manager.SCHEMA_VERSION == 8 and version == 8
+    assert db_manager.SCHEMA_VERSION == 9 and version == 9
     db_manager.migrate_clientes_notas_ticket()
     db_manager.migrate_clientes_notas_ticket()
 
