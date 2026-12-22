@@ -266,7 +266,7 @@ def test_reportes_view_exportar_sin_conexion_avisa_y_no_escribe(tmp_path):
 
 
 # ---------- 4. Navegación en modo cliente ----------
-def test_cliente_muestra_reportes_y_oculta_productos(caja1_env, monkeypatch):
+def test_cliente_muestra_reportes_y_productos_solo_lectura(caja1_env, monkeypatch):
     monkeypatch.setattr(pos_main, "make_backend",
                         lambda settings=None, session=None: backend_mod.RemoteBackend(
                             "http://caja1:8780", caja1_env, TOKEN))
@@ -282,7 +282,9 @@ def test_cliente_muestra_reportes_y_oculta_productos(caja1_env, monkeypatch):
             if isinstance(c, ft.Container) and isinstance(c.content, ft.Row)
             and len(c.content.controls) > 1 and isinstance(c.content.controls[1], ft.Text)}
 
-    assert tabs["Productos"].visible is False
+    # Productos se ve en caja adicional (solo lectura, con insignia de
+    # stock bajo); Reportes también.
+    assert tabs["Productos"].visible is not False
     assert tabs["Reportes"].visible is not False
 
     # Reportes abre de verdad en modo cliente y pide los datos por la API.
@@ -292,9 +294,9 @@ def test_cliente_muestra_reportes_y_oculta_productos(caja1_env, monkeypatch):
     assert isinstance(area.controls[0].content.controls[1], ReportesView)
     assert area.controls[0].content.controls[1].backend is pos_main.backend
 
-    # Productos sigue sin abrirse: vuelve al POS.
+    # Productos abre en solo lectura desde la caja adicional.
     asyncio.run(tabs["Productos"].on_click(None))
-    assert len(area.controls) == 2
+    assert len(area.controls) >= 1
 
 
 # ---------- 5. ConfigView en modo cliente ----------

@@ -362,11 +362,15 @@ def test_ui_neto_negativo_bloquea_fiado_tarjeta_y_dividir(temp_db, monkeypatch):
     from tests.test_modo_cliente import _cobrar_btn
     _cobrar_btn(page).on_click(None)
     cobro = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open][-1]
-    radios = {r.value: r for r in _walk(cobro) if isinstance(r, ft.Radio)}
-    assert radios["efectivo"].disabled is False
+    from flet_app.pagos_view import SelectorPagos
+    selector = next(c for c in _walk(cobro) if isinstance(c, SelectorPagos))
+    assert "efectivo" not in selector.deshabilitados
+    assert selector.tarjetas["efectivo"].on_click is not None
     for medio in ("fiado", "debito", "credito", "mixto"):
-        if medio in radios:
-            assert radios[medio].disabled is True and "bloqueado" in radios[medio].label
+        if medio in selector.tarjetas:
+            assert medio in selector.deshabilitados
+            assert selector.tarjetas[medio].on_click is None
+            assert "Bloqueado" in (selector.tarjetas[medio].tooltip or "")
     assert "-$350" in _textos(page)
 
 

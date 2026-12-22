@@ -186,7 +186,10 @@ def test_ui_selector_compacto_sin_nota_ni_deuda_y_cambio_de_ticket(temp_db, tmp_
     assert "Juana Secreta" in textos and "Quitar" in textos
     assert "Alergia al maní" not in textos
     assert not any("1111 2222" in t for t in textos)
-    assert not any(isinstance(c, ft.IconButton) and "cliente" in (c.tooltip or "")
+    # Sin ojito de privacidad; la lupa «Buscar cliente» sí está.
+    assert not any(isinstance(c, ft.IconButton)
+                   and any(p in (c.tooltip or "").lower()
+                           for p in ("ocultar", "mostrar", "privacidad"))
                    for c in _recorrer(page.controls))
     tocar_ticket("Ticket B")
     textos = _textos(page)
