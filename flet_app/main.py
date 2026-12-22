@@ -593,6 +593,9 @@ def main(page: ft.Page, restore=None):
         page.window.height = 720
         page.window.min_width = 1000
         page.window.min_height = 650
+        # Parte en pantalla completa (maximizada, con barra de Windows y
+        # botones de ventana; no kiosco). Al restaurar vuelve a 1280x720.
+        page.window.maximized = True
         # Icono de la ventana (assets/icon.ico). En el paquete de `flet build`
         # el icono del ejecutable sale de assets/icon.png automaticamente.
         icon_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.ico")
@@ -3415,6 +3418,14 @@ def main(page: ft.Page, restore=None):
         page.update()
 
     async def show_view(name):
+        # Salir de Configuración con cambios sin guardar pregunta antes:
+        # Guardar / Descartar / Seguir editando (lo resuelve ConfigView).
+        if (current_view["name"] == "config" and name != "config"
+                and config_view.hay_cambios_pendientes()):
+            async def salir():
+                await show_view(name)
+            config_view.confirmar_salida(salir)
+            return
         apply_view(name)
         if name == "productos":
             await productos_view.focus_search()

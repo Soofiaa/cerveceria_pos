@@ -468,6 +468,21 @@ class ConfigView(ft.Column):
 
         self.msg = ft.Text("", color=colors["secondary"])
         self.btn_guardar = ft.FilledButton("Guardar", on_click=self._ask_save)
+        # Aviso llamativo de cambios sin guardar (pedido de Sofia): banner
+        # ámbar arriba y botón Guardar destacado mientras haya pendientes.
+        self._pendiente = False
+        self.banner_pendiente = ft.Container(
+            content=ft.Row([
+                ft.Icon(ft.Icons.WARNING_AMBER, size=24, color=colors.get("warn_text", colors["warning"])),
+                ft.Text("Tienes cambios sin guardar. Toca Guardar para aplicarlos; "
+                        "si sales sin guardar, se perderán.",
+                        size=15, weight=ft.FontWeight.BOLD, expand=True,
+                        color=colors.get("warn_text", colors["warning"])),
+            ], spacing=10),
+            bgcolor=colors.get("warn_bg", colors["surface2"]),
+            border=ft.Border.all(2, colors.get("warn_badge", colors["warning"])),
+            border_radius=12, padding=14, visible=False,
+        )
 
         # Pestanas: una cosa a la vez, para que Configuracion no abrume.
         self._secciones = {
@@ -514,6 +529,7 @@ class ConfigView(ft.Column):
         self._seccion_actual = "Negocio"
         self.controls = [
             ft.Text("Configuración", size=22, weight=ft.FontWeight.BOLD),
+            self.banner_pendiente,
             tab_row,
             ft.Divider(),
             *self._secciones.values(),
@@ -524,6 +540,12 @@ class ConfigView(ft.Column):
         self._pintar_tabs()
         self.apply_colors(colors)
         self.refresh_boleta_session()
+        # Línea base guardada para detectar cambios sin guardar. Quedan
+        # fuera lo que aplica al tiro: modo local/restorán, tema, licencia
+        # cargada/pegada, respaldos, cupos, envases y la boleta Developer.
+        self._instalar_seguimiento()
+        self._base_guardada = self._valores_guardables()
+        self._refrescar_aviso_pendientes()
 
     # ---------- Boleta electrónica: solo Developer ----------
     def _es_developer(self):
@@ -619,6 +641,108 @@ class ConfigView(ft.Column):
                 color=c["primary_text"] if activa else c["text"],
             )
 
+    # ---------- Cambios sin guardar ----------
+    _GUARDABLES = ("in_name", "in_rut", "in_address", "in_phone", "in_logo",
+                   "sw_tables", "in_tables", "dd_pagina", "sw_fiados",
+                   "sw_inventario", "sw_propina",
+                   "dd_caja_mode", "in_caja_name", "in_caja_number",
+                   "in_server_url", "in_api_token",
+                   "dd_mode", "dd_printer", "dd_paper", "in_host", "in_port",
+                   "chk_email", "in_smtp_host", "in_smtp_port", "dd_smtp_sec",
+                   "in_smtp_user", "in_smtp_pass")
+
+    def _valores_guardables(self):
+        return {n: getattr(self, n).value for n in self._GUARDABLES}
+
+    def hay_cambios_pendientes(self):
+        if self._es_developer():
+            return False  # la boleta tiene su propio guardado, sin aviso
+        base = getattr(self, "_base_guardada", None)
+        return base is not None and self._valores_guardables() != base
+
+    def _instalar_seguimiento(self):
+        for nombre in self._GUARDABLES:
+            control = getattr(self, nombre)
+            attr = "on_select" if isinstance(control, ft.Dropdown) else "on_change"
+            original = getattr(control, attr, None)
+
+            def handler(e=None, original=original):
+                resultado = original(e) if original is not None else None
+                self._refrescar_aviso_pendientes()
+                return resultado
+
+            setattr(control, attr, handler)
+
+    def _refrescar_aviso_pendientes(self):
+        pendiente = self.hay_cambios_pendientes()
+        cambio = pendiente != getattr(self, "_pendiente", False)
+        self._pendiente = pendiente
+        if hasattr(self, "banner_pendiente"):
+            self.banner_pendiente.visible = pendiente
+        c = self.colors
+        self.btn_guardar.content = "Guardar cambios" if pendiente else "Guardar"
+        self.btn_guardar.icon = ft.Icons.WARNING_AMBER if pendiente else None
+        self.btn_guardar.style = ft.ButtonStyle(
+            bgcolor=c.get("warn_badge", c["warning"]) if pendiente else c["primary"],
+            color="#ffffff" if pendiente else c["primary_text"],
+        )
+        if cambio:
+            self._page.update()
+
+    def _marcar_base(self, nombres=None):
+        """Tras guardar (o aplicar modo): lo actual pasa a ser lo guardado."""
+        valores = self._valores_guardables()
+        if nombres is None:
+            self._base_guardada = valores
+        else:
+            for n in nombres:
+                self._base_guardada[n] = valores[n]
+        self._refrescar_aviso_pendientes()
+
+    def descartar_cambios(self):
+        for n, v in getattr(self, "_base_guardada", {}).items():
+            getattr(self, n).value = v
+        self._sync_printer_visibility()
+        self._sync_caja_visibility()
+        self._refrescar_aviso_pendientes()
+        self._page.update()
+
+    def confirmar_salida(self, al_salir):
+        """Salir de Configuración con pendientes: Guardar/Descartar/Seguir."""
+        dlg = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Cambios sin guardar", color=self.colors["text"]),
+            content=ft.Text("Tienes cambios sin guardar en Configuración. "
+                            "Si sales sin guardar, se perderán.",
+                            color=self.colors["text"]),
+            bgcolor=self.colors["surface"],
+        )
+
+        async def guardar(e=None):
+            dlg.open = False
+            self._page.update()
+            if self._save():
+                await al_salir()
+
+        async def descartar(e=None):
+            dlg.open = False
+            self.descartar_cambios()
+            await al_salir()
+
+        def seguir(e=None):
+            dlg.open = False
+            self._page.update()
+
+        dlg.actions = [
+            ft.FilledButton("Guardar", on_click=guardar, height=48,
+                            style=ft.ButtonStyle(bgcolor=self.colors["primary"],
+                                                 color=self.colors["primary_text"])),
+            ft.OutlinedButton("Descartar", on_click=descartar, height=48),
+            ft.TextButton("Seguir editando", on_click=seguir, height=48,
+                          style=ft.ButtonStyle(color=self.colors["primary"])),
+        ]
+        self._open_message(dlg)
+
     def _modo_actual(self):
         if self.is_remote:
             # La caja adicional no elige: muestra el modo de la Caja 1 (mesas on/off).
@@ -672,6 +796,10 @@ class ConfigView(ft.Column):
         self.dd_pagina.value = cfg.get("pagina_inicial") or "productos"
         self.sw_fiados.value = bool(cfg.get("fiados_enabled", True))
         self.sw_inventario.value = core_config.inventario_enabled(cfg)
+        # El modo ya se guardó al tiro: esos controles no quedan pendientes
+        # (otros cambios sin guardar que hubiera siguen pendientes).
+        if hasattr(self, "_base_guardada"):
+            self._marcar_base(("sw_tables", "dd_pagina", "sw_fiados", "sw_inventario"))
         self._paint_modo()
         self.msg.value = (f"{core_config.MODOS[modo]['etiqueta']} aplicado. "
                           "Revisa la pestaña Venta.")
@@ -825,6 +953,7 @@ class ConfigView(ft.Column):
         if not files or not files[0].path:
             return
         self.in_logo.value = files[0].path
+        self._refrescar_aviso_pendientes()
         self._page.update()
 
     # ---------- Licencia ----------
@@ -1103,11 +1232,13 @@ class ConfigView(ft.Column):
             dlg.open = False
             self.msg.value = "Pulsa Guardar para aplicar el cambio del inventario."
             self.msg.color = self.colors["primary"]
+            self._refrescar_aviso_pendientes()
             self._page.update()
 
         def no(e2):
             dlg.open = False
             self.sw_inventario.value = not nuevo  # Cancelar deja el switch como estaba
+            self._refrescar_aviso_pendientes()
             self._page.update()
 
         dlg.actions = [
@@ -1141,13 +1272,14 @@ class ConfigView(ft.Column):
         self._open_message(dlg)
 
     def _save_boleta_developer(self):
+        # Devuelve True si guardó (para salir de Configuración tras Guardar).
         """Ruta separada: solo dte_*, preserva todo el resto de config.json
         y no toca ajustes de impresora/correo."""
         if core_licencia.solo_lectura():
             self.msg.value = core_licencia.get_aviso() or core_licencia.MENSAJE_SOLO_LECTURA
             self.msg.color = self.colors["danger"]
             self._page.update()
-            return
+            return False
         datos = {
             "dte_enabled": bool(self.sw_dte.value),
             "dte_proveedor": "openfactura" if self.dd_dte_proveedor.value == "openfactura" else "",
@@ -1165,23 +1297,24 @@ class ConfigView(ft.Column):
             self.msg.value = getattr(exc, "mensaje", None) or str(exc)
             self.msg.color = self.colors["danger"]
             self._page.update()
-            return
+            return False
         self._of_apikey = str(cfg.get("openfactura_apikey") or "")
         self.in_of_apikey.value = ""
         self.in_of_apikey.hint_text = "Guardada" if self._of_apikey else ""
         self.msg.value = "Boleta electrónica guardada."
         self.msg.color = self.colors["primary"]
         self._page.update()
+        return True
 
     def _save(self):
+        """Guarda; True si quedó guardado, False si se rechazó."""
         if self._es_developer():
-            self._save_boleta_developer()
-            return
+            return self._save_boleta_developer()
         if core_licencia.solo_lectura():
             self.msg.value = core_licencia.get_aviso() or core_licencia.MENSAJE_SOLO_LECTURA
             self.msg.color = self.colors["danger"]
             self._page.update()
-            return
+            return False
         mode = self.dd_caja_mode.value or multicaja.DEFAULT_MODE
         if mode == "client":
             error = multicaja.validate_client_url(self.in_server_url.value)
@@ -1189,7 +1322,7 @@ class ConfigView(ft.Column):
                 self.msg.value = error
                 self.msg.color = self.colors["danger"]
                 self._page.update()
-                return
+                return False
         cfg = dict(core_config.load_config())  # copia: no mutar DEFAULT_CONFIG
         cfg_data = {
             "mode": mode,
@@ -1245,9 +1378,12 @@ class ConfigView(ft.Column):
         bol.save_settings(boleta=new_boleta, smtp=new_smtp)
 
         self._on_saved(cfg)
+        self.in_smtp_pass.value = ""  # ya quedó guardada; no se muestra
+        self._marcar_base()
         self.msg.value = "Configuración guardada."
         self.msg.color = self.colors["primary"]
         self._page.update()
+        return True
 
     # ---------- Estado al reconstruir la interfaz por cambio de tema ----------
     _FIELDS = ("in_name", "in_rut", "in_address", "in_phone", "in_logo", "in_host", "in_port",
@@ -1267,6 +1403,7 @@ class ConfigView(ft.Column):
         data["sw_tables"] = self.sw_tables.value
         data["sw_fiados"] = self.sw_fiados.value
         data["sw_inventario"] = self.sw_inventario.value
+        data["sw_propina"] = self.sw_propina.value
         return data
 
     def restore(self, data):
@@ -1284,10 +1421,13 @@ class ConfigView(ft.Column):
         self.sw_tables.value = data.get("sw_tables", self.sw_tables.value)
         self.sw_fiados.value = data.get("sw_fiados", self.sw_fiados.value)
         self.sw_inventario.value = data.get("sw_inventario", self.sw_inventario.value)
+        self.sw_propina.value = data.get("sw_propina", self.sw_propina.value)
         self._sync_dte_warning()
         self._sync_printer_visibility()
         self._sync_caja_visibility()
         self._armar_inv_url()
+        # Lo restaurado sin guardar sigue pendiente tras cambiar de tema.
+        self._refrescar_aviso_pendientes()
 
     # ---------- Repintado al cambiar de tema ----------
     def apply_colors(self, colors):
@@ -1304,7 +1444,14 @@ class ConfigView(ft.Column):
                    self.in_dte_acteco):
             tf.color = colors["text"]
         self.no_printers.color = colors["danger"]
-        self.btn_guardar.style = ft.ButtonStyle(bgcolor=colors["primary"], color=colors["primary_text"])
+        if hasattr(self, "banner_pendiente"):
+            self.banner_pendiente.bgcolor = colors.get("warn_bg", colors["surface2"])
+            self.banner_pendiente.border = ft.Border.all(
+                2, colors.get("warn_badge", colors["warning"]))
+            fila = self.banner_pendiente.content
+            fila.controls[0].color = colors.get("warn_text", colors["warning"])
+            fila.controls[1].color = colors.get("warn_text", colors["warning"])
+        self._refrescar_aviso_pendientes()
 
     # ---------- Avisos ----------
     def _open_message(self, dlg):

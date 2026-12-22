@@ -373,11 +373,17 @@ def test_cambio_de_tema_conserva_busqueda_ticket_y_vista(temp_db, cfg_file):
     new_view = _area(page).controls[0].content
     assert isinstance(new_view, ConfigView) and new_view is not view
     assert new_view.in_name.value == "Escrito sin guardar"
+    # Lo sin guardar sigue marcado pendiente tras el cambio de tema.
+    assert new_view.banner_pendiente.visible is True
     # El ticket no se toco en la base.
     assert [t["id"] for t in ts.list_open_tickets()] == [tid]
     assert len(ts.list_items(tid)) == 1
-    # La busqueda sigue escrita en el POS nuevo.
+    # Salir pregunta por los cambios sin guardar; descartando se sale.
     asyncio.run(_pestanas(page)["POS"].on_click(None))
+    dlg = page.overlay[-1]
+    assert dlg.title.value == "Cambios sin guardar"
+    asyncio.run(next(b for b in dlg.actions if b.content == "Descartar").on_click(None))
+    # La busqueda sigue escrita en el POS nuevo.
     assert _search_input(page).value == "rub"
 
 
@@ -554,7 +560,8 @@ def test_primer_arranque_fija_tamano_inicial_de_la_ventana(temp_db, cfg_file):
     pos_main.main(page)
     w = page.window
     assert (w.width, w.height, w.min_width, w.min_height) == (1280, 720, 1000, 650)
-    assert w.maximized is False
+    # Parte en pantalla completa (maximizada); 1280x720 es el tamaño al restaurar.
+    assert w.maximized is True
 
 
 def test_cambio_de_tema_conserva_ventana_maximizada(temp_db, cfg_file):
@@ -575,6 +582,7 @@ def test_cambio_de_tema_conserva_ventana_maximizada(temp_db, cfg_file):
 def test_cambio_de_tema_conserva_el_tamano_que_puso_la_cajera(temp_db, cfg_file):
     page = FakePage()
     pos_main.main(page)
+    page.window.maximized = False       # la cajera restaura la ventana
     page.window.width, page.window.height = 1500, 860   # redimensionada a mano
     page.window.writes.clear()
 
