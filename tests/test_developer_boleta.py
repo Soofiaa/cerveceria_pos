@@ -45,8 +45,12 @@ def test_creacion_solo_despues_del_admin_y_oculto(temp_db):
     with pytest.raises(ValueError):
         us.crear_developer("2468")  # todavía no hay admin del local
     admin = us.create_user("Ana", "admin", "1234")
+    # El código ya creó el Developer oculto, sin PIN utilizable todavía.
+    assert us.existe_developer() and us.developer_pin_pendiente()
+    assert us.authenticate("Developer", "2468") is None
     session.iniciar(us.get_user(admin))
     dev = us.crear_developer("2468")
+    assert not us.developer_pin_pendiente()
     assert us.existe_developer()
     with pytest.raises(ValueError):
         us.crear_developer("1357")  # uno solo
@@ -211,10 +215,10 @@ def test_login_escribiendo_nombre_crea_developer(temp_db, cfg_file):
     manual.value = "Developer"
     next(b for b in dlg.actions if getattr(b, "content", None) == "Entrar").on_click(None)
     (crear,) = _abiertos(page)
-    assert crear.title.value == "Crear usuario Developer"
+    assert crear.title.value == "PIN de soporte Developer"
     _, pin1, pin2, _ = crear.content.controls
     pin1.value = pin2.value = "2468"
-    next(b for b in crear.actions if getattr(b, "content", None) == "Crear y entrar").on_click(None)
+    next(b for b in crear.actions if getattr(b, "content", None) == "Guardar y entrar").on_click(None)
     assert entrados and entrados[0]["rol"] == "developer"
 
 
@@ -270,8 +274,93 @@ def test_migracion_base_antigua_acepta_rol_developer(tmp_path, monkeypatch):
     monkeypatch.setattr(db_manager, "DB_PATH", str(path))
     db_manager.migrate_users_rol_developer()
     db_manager.migrate_users_rol_developer()  # idempotente
+    db_manager.migrate_developer_oculto()  # base existente con admin: se crea solo
+    db_manager.migrate_developer_oculto()  # idempotente, no duplica
     with db_manager.get_conn() as con:
-        con.execute("INSERT INTO users (nombre, rol, pin_hash) VALUES ('Developer', 'developer', 'h')")
+        assert con.execute("SELECT nombre, rol, activo, pin_pendiente FROM users ORDER BY id").fetchall() == [
+            ("Ana", "admin", 1, 0), ("Developer", "developer", 0, 1)]
+
+
+def test_bootstrap_crea_developer_oculto_sin_pin_una_sola_vez(temp_db):
+    db_manager.bootstrap()  # base existente con admin: aparece solo
+    with db_manager.get_conn() as con:
+        filas = con.execute(
+            "SELECT id, pin_hash, activo, pin_pendiente FROM users WHERE rol = 'developer'").fetchall()
+    assert len(filas) == 1
+    dev_id, pin_hash, activo, pendiente = filas[0]
+    assert activo == 0 and pendiente == 1
+    assert us.developer_pin_pendiente()
+    for pin in ("0000", "1234", "2468", "999999"):
+        assert us.authenticate("Developer", pin) is None  # sin PIN utilizable
+    assert "Developer" not in [u["nombre"] for u in us.list_users()]
+    assert us.has_admin()  # no cuenta como admin ni lo reemplaza
+    db_manager.bootstrap()  # idempotente: misma fila, mismo hash
+    with db_manager.get_conn() as con:
+        assert con.execute(
+            "SELECT id, pin_hash FROM users WHERE rol = 'developer'").fetchall() == [(dev_id, pin_hash)]
+    # Definir el PIN activa esa misma fila, no crea otra.
+    assert us.crear_developer("2468") == dev_id
+    assert us.authenticate("Developer", "2468")["id"] == dev_id
+    db_manager.bootstrap()  # ya activado: no se pisa
+    assert us.authenticate("Developer", "2468")["id"] == dev_id
+    with pytest.raises(ValueError):
+        us.crear_developer("1357")
+
+
+def _sin_usuarios():
+    with db_manager.get_conn() as con:
+        con.execute("DELETE FROM turnos")
+        con.execute("DELETE FROM users")
         con.commit()
-        assert con.execute("SELECT nombre, rol FROM users ORDER BY id").fetchall() == [
-            ("Ana", "admin"), ("Developer", "developer")]
+    session.cerrar()
+
+
+def test_primer_admin_pide_pin_soporte_y_saltar_deja_pendiente(temp_db, cfg_file):
+    from flet_app import usuarios_view
+    _sin_usuarios()
+    page, entrados = FakePage(), []
+    usuarios_view.open_first_admin(page, entrados.append)
+    (dlg,) = _abiertos(page)
+    _, nombre, pin, pin2, _ = dlg.content.controls
+    nombre.value, pin.value, pin2.value = "Ana", "1234", "1234"
+    next(b for b in dlg.actions if getattr(b, "content", None) == "Crear y entrar").on_click(None)
+    (soporte,) = _abiertos(page)
+    assert soporte.title.value == "PIN de soporte Developer"
+    assert entrados == []  # todavía en la instalación
+    next(b for b in soporte.actions if getattr(b, "content", None) == "Ahora no").on_click(None)
+    assert entrados and entrados[0]["rol"] == "admin"  # saltar no bloquea
+    assert us.developer_pin_pendiente()
+    # Después se define entrando con otro nombre -> Developer.
+    session.cerrar()
+    page2, entrados2 = FakePage(), []
+    usuarios_view.open_login(page2, LocalBackend(), entrados2.append)
+    (login,) = _abiertos(page2)
+    _, manual, _pin, btn_otro = login.content.controls[:4]
+    btn_otro.on_click(None)
+    manual.value = "Developer"
+    next(b for b in login.actions if getattr(b, "content", None) == "Entrar").on_click(None)
+    (definir,) = _abiertos(page2)
+    assert definir.title.value == "PIN de soporte Developer"
+    _, pin1, pin2, _ = definir.content.controls
+    pin1.value = pin2.value = "2468"
+    next(b for b in definir.actions if getattr(b, "content", None) == "Guardar y entrar").on_click(None)
+    assert entrados2 and entrados2[0]["rol"] == "developer"
+    assert not us.developer_pin_pendiente()
+
+
+def test_primer_admin_define_pin_soporte_al_instalar(temp_db, cfg_file):
+    from flet_app import usuarios_view
+    _sin_usuarios()
+    page, entrados = FakePage(), []
+    usuarios_view.open_first_admin(page, entrados.append)
+    (dlg,) = _abiertos(page)
+    _, nombre, pin, pin2, _ = dlg.content.controls
+    nombre.value, pin.value, pin2.value = "Ana", "1234", "1234"
+    next(b for b in dlg.actions if getattr(b, "content", None) == "Crear y entrar").on_click(None)
+    (soporte,) = _abiertos(page)
+    _, pin1, pin2, _ = soporte.content.controls
+    pin1.value = pin2.value = "2468"
+    next(b for b in soporte.actions if getattr(b, "content", None) == "Guardar PIN").on_click(None)
+    # Sigue entrando el admin recién creado, no el Developer.
+    assert entrados and entrados[0]["nombre"] == "Ana" and entrados[0]["rol"] == "admin"
+    assert us.authenticate("Developer", "2468")["rol"] == "developer"

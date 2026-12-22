@@ -3,6 +3,7 @@ import hashlib
 import os
 import sqlite3
 from typing import List, Dict, Optional, Any
+from core import db_manager
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
@@ -71,9 +72,14 @@ def create_user(nombre: str, rol: str, pin: str, activo: int = 1) -> int:
                 VALUES (?, ?, ?, ?)
             """, (nombre, rol, pin_hash, int(bool(activo))))
             con.commit()
-            return cur.lastrowid
+            uid = cur.lastrowid
         except sqlite3.IntegrityError:
             raise ValueError("Ya existe un usuario con ese nombre.")
+    if rol == "admin":
+        # Instalación: el código crea solo el Developer oculto, con el PIN
+        # pendiente para que lo defina soporte al instalar.
+        db_manager.migrate_developer_oculto()
+    return uid
 
 
 def authenticate(nombre: str, pin: str) -> Optional[Dict[str, Any]]:
@@ -87,7 +93,7 @@ def authenticate(nombre: str, pin: str) -> Optional[Dict[str, Any]]:
             cur.execute("""
                 SELECT id, nombre, rol, pin_hash, activo
                 FROM users
-                WHERE rol = 'developer' AND activo = 1
+                WHERE rol = 'developer' AND activo = 1 AND pin_pendiente = 0
             """)
         else:
             cur.execute("""
@@ -113,7 +119,7 @@ def get_user(user_id: int) -> Optional[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT id, nombre, rol, activo
+            SELECT id, nombre, rol, activo, pin_pendiente
             FROM users
             WHERE id = ?
         """, (user_id,))
@@ -125,6 +131,7 @@ def get_user(user_id: int) -> Optional[Dict[str, Any]]:
             "nombre": row[1],
             "rol": row[2],
             "activo": row[3],
+            "pin_pendiente": row[4],
         }
 
 
@@ -149,18 +156,38 @@ def existe_developer() -> bool:
         return con.execute("SELECT 1 FROM users WHERE rol = 'developer'").fetchone() is not None
 
 
+def developer_pin_pendiente() -> bool:
+    """True si el Developer oculto existe pero soporte aún no define su PIN."""
+    with get_conn() as con:
+        return con.execute(
+            "SELECT 1 FROM users WHERE rol = 'developer' AND pin_pendiente = 1"
+        ).fetchone() is not None
+
+
 def crear_developer(pin: str) -> int:
-    """Crea el único Developer oculto. Solo local (lo llama el login de Caja 1),
-    después del primer admin y con PIN elegido en el momento: nada en el código."""
+    """Define el PIN del Developer oculto y lo activa. La fila la crea solo
+    el código (migrate_developer_oculto) sin PIN utilizable; aquí soporte
+    pone el suyo al instalar o al entrar por primera vez. Solo local (lo
+    llama el login de Caja 1), después del primer admin: nada en el código."""
     if not has_admin():
         raise ValueError("Primero debe existir el administrador del local.")
-    if existe_developer():
-        raise ValueError("El usuario Developer ya existe.")
     exigir_escritura()
     pin = validate_pin_format(pin)
+    db_manager.migrate_developer_oculto()  # por si la fila aún no se creó
     with get_conn() as con:
+        row = con.execute(
+            "SELECT id, pin_pendiente FROM users WHERE rol = 'developer'").fetchone()
+        if row and not row[1]:
+            raise ValueError("El usuario Developer ya existe.")
+        if row:
+            con.execute(
+                "UPDATE users SET pin_hash = ?, activo = 1, pin_pendiente = 0 WHERE id = ?",
+                (_hash_pin(pin), row[0]))
+            con.commit()
+            return row[0]
         cur = con.execute(
-            "INSERT INTO users (nombre, rol, pin_hash, activo) VALUES (?, 'developer', ?, 1)",
+            "INSERT INTO users (nombre, rol, pin_hash, activo, pin_pendiente) "
+            "VALUES (?, 'developer', ?, 1, 0)",
             (DEVELOPER_NOMBRE, _hash_pin(pin)))
         con.commit()
         return cur.lastrowid
@@ -176,7 +203,8 @@ def cambiar_pin_developer(pin_actual: str, pin_nuevo: str) -> None:
                           (user["id"],)).fetchone()
         if not row or not verify_pin(str(pin_actual or "").strip(), row[0]):
             raise ValueError("El PIN actual no es correcto.")
-        con.execute("UPDATE users SET pin_hash = ? WHERE id = ?", (_hash_pin(pin_nuevo), user["id"]))
+        con.execute("UPDATE users SET pin_hash = ?, pin_pendiente = 0 WHERE id = ?",
+                    (_hash_pin(pin_nuevo), user["id"]))
         con.commit()
 
 

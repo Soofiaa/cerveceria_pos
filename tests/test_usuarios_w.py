@@ -391,6 +391,11 @@ def test_ui_crear_administrador_cierra_el_dialogo(sin_usuarios, tmp_path, monkey
     _, nombre, pin, pin2, _ = dlg.content.controls
     nombre.value, pin.value, pin2.value = "Ana", "1234", "1234"
     dlg.actions[0].on_click(None)
+    # Instalación: el Developer se creó solo y se pide su PIN de soporte;
+    # saltarlo no bloquea y recién ahí entra el admin.
+    (soporte,) = _abiertos(page)
+    assert soporte.title.value == "PIN de soporte Developer"
+    next(b for b in soporte.actions if getattr(b, "content", None) == "Ahora no").on_click(None)
     assert session.actual()["nombre"] == "Ana"
     # Fase Y: tras crear el admin se cierra ese dialogo y queda el de apertura de turno.
     assert dlg.open is False
