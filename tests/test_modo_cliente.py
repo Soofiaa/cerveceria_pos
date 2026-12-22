@@ -105,7 +105,7 @@ def _summary(page):
 
 
 def _cobrar_btn(page):
-    return _summary(page).controls[5]
+    return _area(page).controls[1].controls[3]  # Cobrar, bajo Descuento y Cliente
 
 
 def _search_input(page):

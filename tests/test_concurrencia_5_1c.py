@@ -388,8 +388,7 @@ def test_modo_cliente_tras_cobro_ticket_activo_es_nuevo_aunque_haya_vacio(temp_d
     asyncio.run(search.on_submit(None))
 
     # Cobrar mediante el botón Cobrar de la app (dispara after_charge)
-    summary = page.controls[0].controls[1].controls[1].content.controls[1].controls[0].content
-    cobrar_btn = summary.controls[5]
+    cobrar_btn = page.controls[0].controls[1].controls[1].content.controls[1].controls[3]
     cobrar_btn.on_click(None)
 
     charge = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open][-1]

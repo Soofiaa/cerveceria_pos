@@ -734,6 +734,166 @@ def main(page: ft.Page, restore=None):
     ticket_title = ft.Text("Ticket actual", size=15, weight=ft.FontWeight.BOLD, color=TEXT)
     hoy_lbl = ft.Text("Hoy: …", size=13, color=MUTED)
 
+    # ---------- Descuento visible antes de cobrar (tarjeta bajo el total) ----------
+    # Estado por ticket en memoria de sesion: cambiar de ticket/mesa conserva
+    # el descuento de cada uno; al vender o eliminar el ticket se limpia.
+    # El PIN vive solo aqui, en la sesion del ticket, y lo valida el core.
+    DESC_VERDE = "#22734a"
+    descuentos_ticket = {tid: dict(est) for tid, est in (restore.get("descuentos") or {}).items()}
+    desc_ui = {"subtotal": 0, "env_neto": 0, "hay_items": False}
+    desc_tag_lbl = ft.Text("", color=DESC_VERDE, size=12, weight=ft.FontWeight.W_800)
+    desc_monto_lbl = ft.Text("", color=DESC_VERDE, font_family=MONO, weight=ft.FontWeight.W_700)
+    desc_line_row = ft.Row([desc_tag_lbl, desc_monto_lbl],
+                           alignment=ft.MainAxisAlignment.SPACE_BETWEEN, visible=False)
+    desc_chips = {}
+    desc_valor_card = ft.TextField(label="Valor", color=TEXT, bgcolor=WHITE, visible=False,
+                                   label_style=ft.TextStyle(color=MUTED), border=_outline(),
+                                   keyboard_type=ft.KeyboardType.NUMBER)
+    desc_motivo_card = ft.TextField(label="Motivo (opcional)", color=TEXT, bgcolor=WHITE, visible=False,
+                                    label_style=ft.TextStyle(color=MUTED), border=_outline())
+    desc_pin_card = ft.TextField(label="PIN de administrador", password=True, color=TEXT, bgcolor=WHITE,
+                                 visible=False, label_style=ft.TextStyle(color=MUTED), border=_outline(),
+                                 keyboard_type=ft.KeyboardType.NUMBER)
+    desc_error_card = ft.Text("", color=ERROR, size=12.5, visible=False)
+
+    def _desc_estado(tid=None):
+        tid = current_ticket_id if tid is None else tid
+        if tid is None:
+            return {"chip": "sin", "valor": "", "motivo": "", "pin": ""}
+        return descuentos_ticket.setdefault(
+            tid, {"chip": "sin", "valor": "", "motivo": "", "pin": ""})
+
+    def _desc_tipo_valor(estado):
+        chip = estado.get("chip") or "sin"
+        if chip == "sin":
+            return "", ""
+        if chip in ("5", "10", "15"):
+            return "porcentaje", chip
+        if chip == "otro":
+            return "porcentaje", estado.get("valor") or ""
+        return "monto", estado.get("valor") or ""
+
+    def _desc_actual(subtotal, tid=None):
+        """(descuento | None, mensaje, estado): None = invalido, bloquea Cobrar."""
+        estado = _desc_estado(tid)
+        tipo, valor = _desc_tipo_valor(estado)
+        descuento, msg = descuento_preview(subtotal, tipo, valor)
+        if descuento is None and not msg:
+            msg = ("Escribe el porcentaje del descuento." if tipo == "porcentaje"
+                   else "Escribe el monto del descuento.")
+        return descuento, msg, estado
+
+    def _desc_bloquea(subtotal, tid=None):
+        descuento, _msg, estado = _desc_actual(subtotal, tid)
+        if descuento is None:
+            return True
+        # Cajero con descuento sin PIN de admin: no se cobra (lo valida el core).
+        return bool(descuento) and not core_session.es_admin() and not (estado.get("pin") or "").strip()
+
+    def paint_descuento_card():
+        estado = _desc_estado()
+        chip = estado.get("chip") or "sin"
+        sin_escribir = read_only() or not conn["online"]
+        for key, cont in desc_chips.items():
+            elegido = key == chip
+            cont.bgcolor = SURFACE2 if elegido else WHITE
+            cont.border = ft.Border.all(2 if elegido else 1, PRIMARY if elegido else BORDER)
+            cont.content.color = PRIMARY if elegido else TEXT
+            cont.opacity = 0.45 if sin_escribir else 1
+        desc_valor_card.visible = chip in ("otro", "monto")
+        desc_valor_card.label = "Porcentaje (%)" if chip == "otro" else "Monto ($)"
+        if (desc_valor_card.value or "") != (estado.get("valor") or ""):
+            desc_valor_card.value = estado.get("valor") or ""
+        desc_motivo_card.visible = chip != "sin"
+        if (desc_motivo_card.value or "") != (estado.get("motivo") or ""):
+            desc_motivo_card.value = estado.get("motivo") or ""
+        desc_pin_card.visible = chip != "sin" and not core_session.es_admin()
+        if (desc_pin_card.value or "") != (estado.get("pin") or ""):
+            desc_pin_card.value = estado.get("pin") or ""
+        for campo in (desc_valor_card, desc_motivo_card, desc_pin_card):
+            campo.disabled = sin_escribir
+        descuento, msg, _e = _desc_actual(desc_ui["subtotal"])
+        desc_error_card.value = msg if descuento is None else ""
+        desc_error_card.visible = descuento is None and bool(msg)
+
+    def paint_total_descuento():
+        """Total neto, linea verde de descuento y texto/estado de Cobrar."""
+        subtotal, env_neto = desc_ui["subtotal"], desc_ui["env_neto"]
+        descuento, _msg, estado = _desc_actual(subtotal)
+        _neto_prod, neto = totales_cobro(subtotal, descuento or 0, env_neto)
+        total_lbl.value = fmt_money(neto)
+        subtotal_lbl.value = fmt_money(subtotal)
+        subtotal_lbl.style = (ft.TextStyle(decoration=ft.TextDecoration.LINE_THROUGH, color=MUTED)
+                              if descuento else None)
+        desc_line_row.visible = bool(descuento)
+        if not descuento:
+            desc_tag_lbl.value = desc_monto_lbl.value = ""
+        if descuento:
+            tipo, valor = _desc_tipo_valor(estado)
+            desc_tag_lbl.value = f"−{valor}%" if tipo == "porcentaje" else "Descuento"
+            desc_monto_lbl.value = f"−{fmt_money(descuento)}"
+        cobrar_btn.content.value = f"Cobrar {fmt_money(neto)}" if desc_ui["hay_items"] else "Cobrar"
+        bloqueado = (not desc_ui["hay_items"] or not conn["online"] or read_only()
+                     or _desc_bloquea(subtotal))
+        cobrar_btn.disabled = bloqueado
+        dividir_btn.disabled = bloqueado or neto < 0
+
+    def aplicar_descuento_ui():
+        paint_descuento_card()
+        paint_total_descuento()
+        page.update()
+
+    def elegir_desc_chip(chip):
+        if read_only() or not conn["online"] or current_ticket_id is None:
+            return
+        estado = _desc_estado()
+        estado["chip"] = chip
+        if chip == "sin":
+            estado.update(valor="", motivo="", pin="")
+        aplicar_descuento_ui()
+
+    for _key, _label in (("sin", "Sin descuento"), ("5", "5%"), ("10", "10%"), ("15", "15%"),
+                         ("otro", "Otro %"), ("monto", "Monto $")):
+        desc_chips[_key] = ft.Container(
+            content=ft.Text(_label, size=13, weight=ft.FontWeight.W_700, color=TEXT),
+            padding=ft.Padding.symmetric(horizontal=12, vertical=7),
+            border=ft.Border.all(1, BORDER), border_radius=999, bgcolor=WHITE, ink=True,
+            on_click=lambda e, k=_key: elegir_desc_chip(k),
+        )
+
+    def _desc_campo_cambio(campo, clave):
+        if current_ticket_id is None:
+            return
+        _desc_estado()[clave] = campo.value or ""
+        aplicar_descuento_ui()
+
+    desc_valor_card.on_change = lambda e: _desc_campo_cambio(desc_valor_card, "valor")
+    desc_motivo_card.on_change = lambda e: _desc_campo_cambio(desc_motivo_card, "motivo")
+    desc_pin_card.on_change = lambda e: _desc_campo_cambio(desc_pin_card, "pin")
+
+    def sincronizar_descuento_dialogo(tid, desc_tipo, desc_valor, desc_motivo, desc_pin, subtotal):
+        """El dialogo de cobro/dividir manda al cancelar: la tarjeta queda con
+        lo ultimo valido que se dejo ahi. Si quedo invalido, no se pisa."""
+        descuento, _msg = descuento_preview(subtotal, desc_tipo.value or "", desc_valor.value)
+        if descuento is None or tid is None:
+            return
+        tipo = desc_tipo.value or ""
+        valor = (desc_valor.value or "").strip()
+        if not tipo:
+            chip = "sin"
+        elif tipo == "monto":
+            chip = "monto"
+        elif valor.rstrip("%").strip() in ("5", "10", "15"):
+            chip = valor.rstrip("%").strip()
+        else:
+            chip = "otro"
+        descuentos_ticket[tid] = {
+            "chip": chip,
+            "valor": valor if chip in ("otro", "monto") else "",
+            "motivo": desc_motivo.value or "",
+            "pin": desc_pin.value or "",
+        }
+
     def refresh_hoy():
         """Total y N° de ventas de hoy (las anuladas ya no cuentan). Nunca bloquea la venta."""
         # Fase W: el resumen trae ganancia, solo admin lo pide.
@@ -1284,6 +1444,7 @@ def main(page: ft.Page, restore=None):
 
         def do_delete():
             nonlocal current_ticket_id
+            descuentos_ticket.pop(current_ticket_id, None)
             backend.delete_ticket(current_ticket_id)
             if tables_mode_on():
                 # La mesa vuelve a libre; se trabaja en Mostrador hasta tocar otra.
@@ -1483,19 +1644,17 @@ def main(page: ft.Page, restore=None):
         subtotal = items_total(items)
         refresh_envases(current_ticket_id)
         total = subtotal + env_state["neto"]
-        total_lbl.value = fmt_money(total)
-        subtotal_lbl.value = fmt_money(subtotal)
+        # Descuento visible: el total de la tarjeta ya es el neto y Cobrar lo muestra.
+        desc_ui.update(subtotal=subtotal, env_neto=env_state["neto"], hay_items=bool(items))
+        paint_descuento_card()
+        paint_total_descuento()
         # Fase AE: unidades y kilos por separado ("3 + 0,500 kg"), nunca sumados.
         items_lbl.value = resumen_cantidades(items)
         current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
         refresh_cliente_card(current)
         ticket_title.value = f'Ticket actual · {(current or {}).get("name") or ""}'.rstrip(" ·")
-        cobrar_btn.disabled = not items or not conn["online"] or read_only()
-        dividir_btn.disabled = cobrar_btn.disabled
         # Fase AS: dividir y fiado bloqueados si el neto final es negativo (solo efectivo), con porque visible.
         neto_negativo = total < 0
-        if neto_negativo:
-            dividir_btn.disabled = True
         neto_aviso.visible = neto_negativo
         # Fase AS: boton "Devolver envases" solo si hay tipos configurados; sin tipos nada estorba.
         devolver_env_btn.visible = MOSTRAR_ENVASES and bool(envases_tipos(solo_activos=False)) and not read_only()
@@ -2099,22 +2258,28 @@ def main(page: ft.Page, restore=None):
         dlg.actions = actions
         open_dialog(dlg)
 
-    def descuento_controls():
+    def descuento_controls(estado=None):
         """Fase AH: descuento al total. Un cajero necesita el PIN de un admin.
-        Devuelve (caja, tipo, valor, motivo, pin, resumen); lo usan el cobro y dividir por monto."""
+        Devuelve (caja, tipo, valor, motivo, pin, resumen); lo usan el cobro y dividir por monto.
+        Con `estado` (la tarjeta Descuento del ticket) viene puesto, sin duplicar."""
+        tipo0, valor0 = _desc_tipo_valor(estado or {})
         desc_tipo = ft.Dropdown(
-            label="Descuento", value="", width=180, color=TEXT, label_style=ft.TextStyle(color=MUTED),
+            label="Descuento", value=tipo0, width=180, color=TEXT, label_style=ft.TextStyle(color=MUTED),
             options=[ft.DropdownOption(key="", text="Sin descuento"),
                      ft.DropdownOption(key="porcentaje", text="Porcentaje (%)"),
                      ft.DropdownOption(key="monto", text="Monto ($)")],
         )
-        desc_valor = ft.TextField(label="Valor", width=150, color=TEXT, bgcolor=WHITE, visible=False,
+        desc_valor = ft.TextField(label="Valor", value=valor0, width=150, color=TEXT, bgcolor=WHITE,
+                                  visible=bool(tipo0),
                                   label_style=ft.TextStyle(color=MUTED), border=_outline(),
                                   keyboard_type=ft.KeyboardType.NUMBER)
-        desc_motivo = ft.TextField(label="Motivo (opcional)", color=TEXT, bgcolor=WHITE, visible=False,
+        desc_motivo = ft.TextField(label="Motivo (opcional)", value=(estado or {}).get("motivo") or "",
+                                   color=TEXT, bgcolor=WHITE, visible=bool(tipo0),
                                    label_style=ft.TextStyle(color=MUTED), border=_outline())
-        desc_pin = ft.TextField(label="PIN de administrador", password=True, color=TEXT, bgcolor=WHITE,
-                                visible=False, label_style=ft.TextStyle(color=MUTED), border=_outline(),
+        desc_pin = ft.TextField(label="PIN de administrador", value=(estado or {}).get("pin") or "",
+                                password=True, color=TEXT, bgcolor=WHITE,
+                                visible=bool(tipo0) and not core_session.es_admin(),
+                                label_style=ft.TextStyle(color=MUTED), border=_outline(),
                                 keyboard_type=ft.KeyboardType.NUMBER)
         desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
         desc_box = ft.Column([ft.Row([desc_tipo, desc_valor], spacing=10), desc_motivo, desc_pin, desc_resumen],
@@ -2200,7 +2365,8 @@ def main(page: ft.Page, restore=None):
                 label_style=ft.TextStyle(color=MUTED), border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
             )
 
-            desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen = descuento_controls()
+            desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen = descuento_controls(
+                _desc_estado(tid))
             propina_on = backend_propina_enabled(backend)
             propina_campo = ft.TextField(
                 label="Propina (sugerida 10%, editable)", visible=propina_on,
@@ -2396,8 +2562,20 @@ def main(page: ft.Page, restore=None):
                     return
                 close_dialog(dlg)
                 if seleccion is not None and backend.get_ticket(tid) is not None:
+                    # El resto conserva su descuento: el porcentaje se recalcula
+                    # solo; de un monto fijo queda solo lo no aplicado todavia.
+                    sincronizar_descuento_dialogo(tid, desc_tipo, desc_valor, desc_motivo, desc_pin,
+                                                  subtotal_productos)
+                    estado = _desc_estado(tid)
+                    if estado.get("chip") == "monto" and descuento:
+                        resto = parse_price(estado.get("valor")) - descuento
+                        if resto > 0:
+                            estado["valor"] = str(resto)
+                        else:
+                            descuentos_ticket.pop(tid, None)
                     refresh_ui()  # Fase AM: el resto sigue en la mesa con su total nuevo
                 else:
+                    descuentos_ticket.pop(tid, None)
                     after_charge(mesa)
                 show_sale_done(
                     sale_id,
@@ -2417,9 +2595,16 @@ def main(page: ft.Page, restore=None):
             mixto_efectivo.on_submit = confirmar
             recibido.on_submit = confirmar
             confirmar_btn.on_click = confirmar
+
+            def cancelar_cobro(e):
+                sincronizar_descuento_dialogo(tid, desc_tipo, desc_valor, desc_motivo, desc_pin,
+                                              subtotal_productos)
+                close_dialog(dlg)
+                refresh_ui()
+
             dlg.actions = [
                 confirmar_btn,
-                ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg), style=ft.ButtonStyle(color=PRIMARY)),
+                ft.TextButton("Cancelar", on_click=cancelar_cobro, style=ft.ButtonStyle(color=PRIMARY)),
             ]
             if cliente_ticket:
                 load_fiado_clientes()
@@ -2586,7 +2771,8 @@ def main(page: ft.Page, restore=None):
 
         # --- Por monto ---
         state = {"charging": False}
-        desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen = descuento_controls()
+        desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen = descuento_controls(
+            _desc_estado(tid))
         neto_lbl = ft.Text(fmt_money(total), color=TEXT, size=24, weight=ft.FontWeight.BOLD, font_family=MONO)
         pagadores = []  # [(dropdown medio, campo monto, fila)]
         pagadores_col = ft.Column(spacing=8, tight=True)
@@ -2696,6 +2882,7 @@ def main(page: ft.Page, restore=None):
                 refresh_ui()
                 return
             close_dialog(dlg)
+            descuentos_ticket.pop(tid, None)
             after_charge(mesa)
             show_sale_done(sale_id, charge_summary(sale_id, "dividido", 0, sale_warnings), None)
 
@@ -2724,7 +2911,13 @@ def main(page: ft.Page, restore=None):
                 ft.TabBarView(controls=[tab_consumo, tab_monto], expand=True),
             ], expand=True)),
         )
-        dlg.actions = [ft.TextButton("Cancelar", height=48, on_click=lambda e: close_dialog(dlg),
+        def cancelar_dividir(e):
+            sincronizar_descuento_dialogo(tid, desc_tipo, desc_valor, desc_motivo, desc_pin,
+                                          subtotal_productos)
+            close_dialog(dlg)
+            refresh_ui()
+
+        dlg.actions = [ft.TextButton("Cancelar", height=48, on_click=cancelar_dividir,
                                      style=ft.ButtonStyle(color=PRIMARY))]
         update_consumo()
         update_monto()
@@ -2900,22 +3093,31 @@ def main(page: ft.Page, restore=None):
             [
                 _caps("Total a cobrar"),
                 total_lbl,
+                desc_line_row,
                 _sum_row("Subtotal", subtotal_lbl),
                 _sum_row("Ítems", items_lbl),
-                ft.Container(height=8),
-                cobrar_btn,
-                ft.Text(
-                    "El medio de pago se elige al cobrar: efectivo, tarjeta o transferencia.",
-                    color=MUTED,
-                    size=12,
-                ),
+                ft.Container(height=4),
                 last_receipt_btn,
                 caja_mov_btn,
                 close_turn_btn,
             ],
-            spacing=6,
+            spacing=5,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
+        padding=14,
+        width=270,
+    )
+    descuento_card = _card(
+        ft.Column(
+            [
+                ft.Row([_caps("Descuento"), ft.Container(expand=True),
+                        ft.Text("opcional", color=MUTED, size=12)], spacing=4),
+                ft.Row(list(desc_chips.values()), spacing=6, wrap=True),
+                desc_valor_card, desc_motivo_card, desc_pin_card, desc_error_card,
+            ],
+            spacing=7,
+        ),
+        padding=12,
         width=270,
     )
     cliente_card = _card(
@@ -2929,11 +3131,17 @@ def main(page: ft.Page, restore=None):
             ],
             spacing=6,
         ),
+        padding=14,
         width=270,
     )
-    # Scroll + aire abajo: la pastilla Ayuda no tapa la tarjeta en pantallas bajas.
-    right_col = ft.Column([summary_card, cliente_card, ft.Container(height=84)], width=270,
-                          spacing=14, scroll=ft.ScrollMode.AUTO)
+    # Scroll + aire abajo: la pastilla Ayuda no tapa Cobrar en pantallas bajas.
+    right_col = ft.Column(
+        [summary_card, descuento_card, cliente_card, cobrar_btn,
+         ft.Text("El medio de pago se elige al cobrar: efectivo, tarjeta o transferencia.",
+                 color=MUTED, size=12),
+         ft.Container(height=84)],
+        width=270, spacing=12, scroll=ft.ScrollMode.AUTO,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
 
     # Vista Productos dentro de una tarjeta con titulo, como la maqueta.
     productos_card = _card(
@@ -3021,6 +3229,7 @@ def main(page: ft.Page, restore=None):
             "theme": name,
             "ticket_id": current_ticket_id,
             "cliente_oculto": cliente_state["oculto"],
+            "descuentos": {tid: dict(est) for tid, est in descuentos_ticket.items()},
             "last_sale": dict(last_sale),
             "search": search_input.value or "",
             "view": current_view["name"],

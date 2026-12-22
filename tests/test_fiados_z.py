@@ -267,7 +267,7 @@ def test_ui_cobro_fiado_crea_cliente_ahi_mismo(temp_db, tmp_path, monkeypatch):
     ts.add_item(actual["id"], pid, 1, 2500)
 
     cobrar = next(c for c in _recorrer(page) if getattr(c, "content", None) is not None
-                  and getattr(c.content, "value", None) == "Cobrar")
+                  and str(getattr(c.content, "value", "")).startswith("Cobrar"))
     cobrar.on_click(None)
     (dlg,) = _abiertos(page)
     metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
