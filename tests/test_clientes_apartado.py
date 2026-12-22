@@ -62,7 +62,7 @@ def test_historial_trae_ventas_asociadas_en_cualquier_medio(temp_db):
     assert len(h["compras"]) == 1  # compras fiadas sigue siendo solo fiado
 
 
-def test_apartado_lista_todos_ficha_y_ojito(temp_db):
+def test_apartado_lista_todos_ficha_sin_ojo(temp_db):
     ana = fs.create_cliente("Ana", "+56 9 1111 2222", "Prefiere pan amasado")
     fs.create_cliente("Bruno")
     _vender(ana, 5000, "fiado")
@@ -88,13 +88,14 @@ def test_apartado_lista_todos_ficha_y_ojito(temp_db):
     _boton(vista.detalle.controls, "Usar en el ticket actual").on_click(None)
     assert usados == [ana]
 
-    vista.ojo_btn.on_click(None)
+    # Sin ojito: nombre, teléfono, nota y deuda siempre visibles.
+    assert not hasattr(vista, "ojo_btn")
     textos = _textos([vista.lista, vista.detalle])
-    assert "Cliente oculto" in textos
-    assert "Ana" not in textos and "Bruno" not in textos
-    assert not any("amasado" in t or "1111" in t or "$5.000" in t for t in textos)
-    vista.ojo_btn.on_click(None)
-    assert "Ana" in _textos([vista.lista, vista.detalle])
+    assert "Ana" in textos and "Bruno" in textos
+    assert any("amasado" in t for t in textos)
+    assert any("1111" in t for t in textos)
+    assert any("$5.000" in t for t in textos)
+    assert "Cliente oculto" not in textos
 
 
 def test_apartado_nuevo_y_editar_cliente(temp_db):
@@ -203,8 +204,8 @@ def test_deudores_en_rojo_primero_y_pastillas(temp_db, tmp_path, monkeypatch):
 
     vista.show_detalle(grande)
     assert "Debe $9.000" in _textos(vista.detalle.controls)
-    vista.ojo_btn.on_click(None)
-    assert not any("$9.000" in t for t in _textos([vista.lista, vista.detalle]))
+    assert not hasattr(vista, "ojo_btn")
+    assert any("$9.000" in t for t in _textos([vista.lista, vista.detalle]))
 
     # En la venta: pastilla suave si debe, nada si no debe; diálogo con deudores primero.
     page = FakePage()

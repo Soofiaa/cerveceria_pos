@@ -2292,14 +2292,44 @@ def main(page: ft.Page, restore=None):
             status_lbl = ft.Text("", size=18, weight=ft.FontWeight.BOLD, color=PRIMARY)
             confirmar_btn = ft.FilledButton("Confirmar", style=_state_style(PRIMARY, PRIMARY_TEXT))
             # Fase Z: fiado = cliente existente o uno nuevo creado aqui mismo.
-            fiado_cliente = ft.Dropdown(label="Cliente", options=[], width=360, color=TEXT,
+            # Separados en dos bloques con un «o» al medio, para que se
+            # entienda que es una cosa o la otra y nadie se confunda.
+            fiado_cliente = ft.Dropdown(label="Buscar cliente", options=[], width=360, color=TEXT,
                                         label_style=ft.TextStyle(color=MUTED))
-            fiado_nuevo = ft.TextField(label="O crear cliente nuevo (nombre)", color=TEXT, bgcolor=WHITE,
+            fiado_nuevo = ft.TextField(label="Nombre del cliente nuevo", color=TEXT, bgcolor=WHITE,
                                        label_style=ft.TextStyle(color=MUTED), border=_outline())
             fiado_tel = ft.TextField(label="Teléfono (opcional)", color=TEXT, bgcolor=WHITE,
                                      label_style=ft.TextStyle(color=MUTED), border=_outline(),
                                      keyboard_type=ft.KeyboardType.PHONE)
-            fiado_box = ft.Column([fiado_cliente, fiado_nuevo, fiado_tel], tight=True, visible=False)
+            bloque_existente = ft.Container(
+                content=ft.Column([
+                    ft.Text("Elegir cliente existente", size=14,
+                            weight=ft.FontWeight.BOLD, color=TEXT),
+                    fiado_cliente,
+                ], tight=True, spacing=6),
+                border=ft.Border.all(1.2, BORDER), border_radius=12,
+                padding=10, bgcolor=WHITE)
+            bloque_nuevo = ft.Container(
+                content=ft.Column([
+                    ft.Text("Crear cliente nuevo", size=14,
+                            weight=ft.FontWeight.BOLD, color=TEXT),
+                    fiado_nuevo, fiado_tel,
+                ], tight=True, spacing=6),
+                border=ft.Border.all(1.2, BORDER), border_radius=12,
+                padding=10, bgcolor=WHITE)
+            separador_o = ft.Row([
+                ft.Divider(expand=True),
+                ft.Text("o", size=14, weight=ft.FontWeight.BOLD, color=MUTED),
+                ft.Divider(expand=True),
+            ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            fiado_box = ft.Container(
+                content=ft.Column([
+                    ft.Text("Cliente del fiado", size=15,
+                            weight=ft.FontWeight.BOLD, color=TEXT),
+                    bloque_existente, separador_o, bloque_nuevo,
+                ], tight=True, spacing=8),
+                border=ft.Border.all(1.2, BORDER), border_radius=16,
+                padding=12, bgcolor=SURFACE2, visible=False)
             # Fase AC: mixto = efectivo escrito aqui + el resto con tarjeta.
             mixto_efectivo = ft.TextField(
                 label="Monto en efectivo (el resto con tarjeta)", visible=False, color=TEXT, bgcolor=WHITE,
@@ -2379,6 +2409,18 @@ def main(page: ft.Page, restore=None):
                 desc_ok = descuento is not None and not _desc_pin_falta(descuento, estado_desc)
                 propina_campo.visible = propina_on and metodo.value != "fiado"
                 fiado_box.visible = metodo.value == "fiado"
+                # Una cosa o la otra: el bloque que no se está usando se
+                # atenúa y el activo lleva borde del tema.
+                escribiendo_nuevo = bool((fiado_nuevo.value or "").strip())
+                eligiendo_existente = bool(fiado_cliente.value) and not escribiendo_nuevo
+                bloque_existente.opacity = 0.45 if escribiendo_nuevo else 1.0
+                bloque_nuevo.opacity = 0.45 if eligiendo_existente else 1.0
+                bloque_existente.border = ft.Border.all(
+                    2 if eligiendo_existente else 1.2,
+                    PRIMARY if eligiendo_existente else BORDER)
+                bloque_nuevo.border = ft.Border.all(
+                    2 if escribiendo_nuevo else 1.2,
+                    PRIMARY if escribiendo_nuevo else BORDER)
                 mixto_efectivo.visible = metodo.value == "mixto"
                 if metodo.value == "mixto":
                     recibido.visible = False
@@ -2525,10 +2567,24 @@ def main(page: ft.Page, restore=None):
                     received if method == "efectivo" else None,
                 )
 
+            def elegir_existente(e=None):
+                # Elegir uno existente limpia lo escrito para uno nuevo.
+                if fiado_cliente.value:
+                    fiado_nuevo.value = ""
+                    fiado_tel.value = ""
+                update_charge_state()
+
+            def escribir_nuevo(e=None):
+                # Escribir uno nuevo deja el existente sin elegir.
+                if (fiado_nuevo.value or "").strip():
+                    fiado_cliente.value = None
+                update_charge_state()
+
             metodo.on_change = on_method_change
             recibido.on_change = lambda e: update_charge_state()
-            fiado_cliente.on_select = lambda e: update_charge_state()
-            fiado_nuevo.on_change = lambda e: update_charge_state()
+            fiado_cliente.on_select = elegir_existente
+            fiado_nuevo.on_change = escribir_nuevo
+            fiado_tel.on_change = lambda e: update_charge_state()
             mixto_efectivo.on_change = lambda e: update_charge_state()
             propina_campo.on_change = lambda e: update_charge_state()
             mixto_efectivo.on_submit = confirmar
@@ -3168,7 +3224,6 @@ def main(page: ft.Page, restore=None):
         state = {
             "theme": name,
             "ticket_id": current_ticket_id,
-            "clientes_oculto": clientes_view.oculto,
             "descuentos": {tid: dict(est) for tid, est in descuentos_ticket.items()},
             "last_sale": dict(last_sale),
             "search": search_input.value or "",
@@ -3279,8 +3334,7 @@ def main(page: ft.Page, restore=None):
         apply_view("pos")
 
     clientes_view = ClientesView(page, _colors(), backend, fiados_enabled=fiados_enabled,
-                                 on_usar_cliente=usar_cliente_en_ticket,
-                                 oculto=bool(restore.get("clientes_oculto")))
+                                 on_usar_cliente=usar_cliente_en_ticket)
     clientes_card = _card(clientes_view, expand=True)
     compras_view = ComprasView(page, _colors(), backend, on_stock_changed=refrescar_insignia_stock)
     compras_card = _card(compras_view, expand=True)

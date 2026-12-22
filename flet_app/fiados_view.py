@@ -19,14 +19,12 @@ MEDIOS = {"efectivo": "Efectivo", "credito": "Crédito", "debito": "Débito",
 
 
 class ClientesView(ft.Column):
-    def __init__(self, page, colors, backend, fiados_enabled=None, on_usar_cliente=None,
-                 oculto=False):
+    def __init__(self, page, colors, backend, fiados_enabled=None, on_usar_cliente=None):
         super().__init__(expand=True, spacing=12)
         self._page, self.c, self.backend = page, colors, backend
         self._fiados_enabled = fiados_enabled or (lambda: True)
         self._on_usar_cliente = on_usar_cliente
         self.read_only = False
-        self.oculto = bool(oculto)  # ojito de privacidad, por sesión
         self.selected = None  # id del cliente en la ficha
 
         self.search = ft.TextField(
@@ -35,10 +33,6 @@ class ClientesView(ft.Column):
         )
         self.nuevo_btn = ft.FilledButton("Nuevo cliente", icon=ft.Icons.PERSON_ADD,
                                          on_click=lambda e: self.open_cliente_form())
-        self.ojo_btn = ft.IconButton(
-            ft.Icons.VISIBILITY if self.oculto else ft.Icons.VISIBILITY_OFF,
-            tooltip="Mostrar clientes" if self.oculto else "Ocultar clientes",
-            on_click=lambda e: self.toggle_oculto())
         self.lista = ft.ListView(expand=True, spacing=4)
         self.detalle = ft.Column(expand=True, spacing=8, scroll=ft.ScrollMode.AUTO,
                                  controls=[ft.Text("Elige un cliente para ver su ficha.",
@@ -46,7 +40,7 @@ class ClientesView(ft.Column):
         self.msg = ft.Text("", color=colors["danger"])
         self.controls = [
             ft.Row([ft.Text("Clientes", size=22, weight=ft.FontWeight.BOLD, color=colors["text"]),
-                    ft.Container(expand=True), self.search, self.ojo_btn, self.nuevo_btn],
+                    ft.Container(expand=True), self.search, self.nuevo_btn],
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
             self.msg,
             ft.Row([ft.Container(self.lista, width=340), ft.VerticalDivider(width=1), self.detalle],
@@ -64,12 +58,6 @@ class ClientesView(ft.Column):
             self._page.update()
         except Exception:
             pass  # vista aun no montada
-
-    def toggle_oculto(self):
-        self.oculto = not self.oculto
-        self.ojo_btn.icon = ft.Icons.VISIBILITY if self.oculto else ft.Icons.VISIBILITY_OFF
-        self.ojo_btn.tooltip = "Mostrar clientes" if self.oculto else "Ocultar clientes"
-        self.load_data()
 
     # ---------- lista ----------
     def load_data(self, e=None):
@@ -100,14 +88,6 @@ class ClientesView(ft.Column):
             padding=ft.Padding.symmetric(horizontal=8, vertical=2))
 
     def _fila(self, c):
-        if self.oculto:
-            # Máscara real: ningún dato sensible queda en los controles.
-            return ft.ListTile(
-                title=ft.Text("Cliente oculto", color=self.c["text"], weight=ft.FontWeight.W_600),
-                subtitle=ft.Text("••••••", color=self.c["secondary"]),
-                trailing=ft.Text("••••", color=self.c["secondary"]),
-                data=c["id"], on_click=lambda e, cid=c["id"]: self.show_detalle(cid),
-            )
         saldo = int(c.get("saldo") or 0)
         muestra_deuda = self._fiados_enabled() or saldo > 0
         debe = saldo > 0
@@ -134,14 +114,6 @@ class ClientesView(ft.Column):
             self._update()
             return
         c = h["cliente"]
-        if self.oculto:
-            self.detalle.controls = [
-                ft.Text("Cliente oculto", size=18, weight=ft.FontWeight.BOLD, color=self.c["text"]),
-                ft.Text("••••••", color=self.c["secondary"]),
-                ft.Text("Toca el ojito para mostrar los datos.", color=self.c["secondary"]),
-            ]
-            self._update()
-            return
         saldo = int(c.get("saldo") or 0)
         fiados_on = bool(self._fiados_enabled())
         muestra_deuda = fiados_on or saldo > 0
@@ -265,7 +237,7 @@ class ClientesView(ft.Column):
             self.c, value="efectivo", columnas=2, ancho_tarjeta=152,
             opciones=[("efectivo", "Efectivo", "", "efectivo",
                        ft.Icons.PAYMENTS),
-                      ("tarjeta", "Tarjeta", "maquinita", "debito",
+                      ("tarjeta", "Tarjeta", "", "debito",
                        ft.Icons.POINT_OF_SALE)])
         error = ft.Text("", color=self.c["danger"])
 
