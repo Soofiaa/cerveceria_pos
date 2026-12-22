@@ -1,4 +1,4 @@
-"""Cliente opcional con notas bajo Cobrar: ticket, cobro, API y privacidad."""
+"""Cliente de la venta y apartado Clientes: ticket, cobro, API y privacidad."""
 
 import asyncio
 
@@ -152,10 +152,12 @@ def _recorrer(controles):
 
 
 def _textos(page):
-    return [c.value for c in _recorrer(page.controls) if isinstance(getattr(c, "value", None), str)]
+    textos = [c.value for c in _recorrer(page.controls) if isinstance(getattr(c, "value", None), str)]
+    textos += [c.content for c in _recorrer(page.controls) if isinstance(getattr(c, "content", None), str)]
+    return textos
 
 
-def test_ui_tarjeta_cliente_ojo_mascara_y_cambio_de_ticket(temp_db, tmp_path, monkeypatch):
+def test_ui_selector_compacto_sin_nota_ni_deuda_y_cambio_de_ticket(temp_db, tmp_path, monkeypatch):
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
     cid = fs.create_cliente("Juana Secreta", "+56 9 1111 2222", "Alergia al maní")
     _ticket("Ticket A", cliente=cid)
@@ -163,7 +165,10 @@ def test_ui_tarjeta_cliente_ojo_mascara_y_cambio_de_ticket(temp_db, tmp_path, mo
     page = FakePage()
     pos_main.main(page)
     # Parte en el ticket más nuevo (B, sin cliente): no se arrastra el de A.
-    assert "Sin cliente" in _textos(page) and "Juana Secreta" not in _textos(page)
+    textos = _textos(page)
+    assert "Elegir cliente" in textos and "+ Nuevo" in textos
+    assert "Juana Secreta" not in textos
+    assert "Cliente (opcional)" not in textos  # la tarjetita grande se fue
 
     def tocar_ticket(nombre):
         for c in _recorrer(page.controls):
@@ -176,17 +181,13 @@ def test_ui_tarjeta_cliente_ojo_mascara_y_cambio_de_ticket(temp_db, tmp_path, mo
         raise AssertionError(f"ticket {nombre} no encontrado")
 
     tocar_ticket("Ticket A")
-    assert "Juana Secreta" in _textos(page) and "Alergia al maní" in _textos(page)
-    ojo = next(c for c in _recorrer(page.controls)
-               if isinstance(c, ft.IconButton) and c.tooltip == "Ocultar cliente")
-    ojo.on_click(None)
     textos = _textos(page)
-    assert "Cliente oculto" in textos
-    assert "Juana Secreta" not in textos and "Alergia al maní" not in textos
+    # En la venta solo el nombre: sin nota, sin teléfono, sin deuda, sin ojito.
+    assert "Juana Secreta" in textos and "Quitar" in textos
+    assert "Alergia al maní" not in textos
     assert not any("1111 2222" in t for t in textos)
-    editar = next(c for c in _recorrer(page.controls) if getattr(c, "content", None) == "Editar")
-    assert editar.disabled is True
-    ojo.on_click(None)
-    assert "Juana Secreta" in _textos(page) and editar.disabled is False
+    assert not any(isinstance(c, ft.IconButton) and "cliente" in (c.tooltip or "")
+                   for c in _recorrer(page.controls))
     tocar_ticket("Ticket B")
-    assert "Sin cliente" in _textos(page) and "Juana Secreta" not in _textos(page)
+    textos = _textos(page)
+    assert "Elegir cliente" in textos and "Juana Secreta" not in textos

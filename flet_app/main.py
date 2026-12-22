@@ -61,7 +61,7 @@ from flet_app.productos_view import ProductosView, foto_img  # noqa: E402
 from flet_app.reportes_view import ReportesView  # noqa: E402
 from flet_app.config_view import ConfigView
 from flet_app.envases_view import MOSTRAR_ENVASES  # noqa: E402
-from flet_app.fiados_view import FiadosView  # noqa: E402
+from flet_app.fiados_view import ClientesView  # noqa: E402
 from flet_app.pagos_view import METODOS_COBRO, SelectorPagos  # noqa: E402
 from flet_app.mesas_view import MesasView, hace_cuanto  # noqa: E402
 from flet_app.compras_view import ComprasView  # noqa: E402
@@ -907,54 +907,34 @@ def main(page: ft.Page, restore=None):
         except (SinConexion, ApiError):
             hoy_lbl.value = "Hoy: sin conexión"
 
-    # ---------- Cliente opcional del ticket (bajo Cobrar) ----------
-    cliente_state = {"oculto": bool(restore.get("cliente_oculto")), "cliente": None}
-    cliente_nombre = ft.Text("", color=TEXT, size=15, weight=ft.FontWeight.BOLD)
-    cliente_detalle = ft.Text("", color=MUTED, size=12.5)
-    cliente_nota = ft.Text("", color=TEXT, size=12.5)
-    cliente_elegir_btn = ft.OutlinedButton("Elegir", icon=ft.Icons.PERSON_SEARCH,
+    # ---------- Cliente de la venta: fila compacta sobre Cobrar ----------
+    # La ficha (nota, deuda, ojito) vive en el apartado Clientes; aqui solo
+    # elegir, crear o quitar, para no apretar la columna de cobro.
+    cliente_state = {"cliente": None}
+    cliente_nombre = ft.Text("", color=TEXT, size=14, weight=ft.FontWeight.BOLD)
+    cliente_deuda_txt = ft.Text("", color="#c0392b", size=12, weight=ft.FontWeight.W_800)
+    cliente_deuda_pill = ft.Container(
+        content=cliente_deuda_txt, bgcolor="#fdecea", border_radius=999,
+        padding=ft.Padding.symmetric(horizontal=8, vertical=2), visible=False)
+    cliente_elegir_btn = ft.OutlinedButton("Elegir cliente", icon=ft.Icons.PERSON_SEARCH,
                                            on_click=lambda e: open_elegir_cliente())
-    cliente_nuevo_btn = ft.OutlinedButton("Nuevo", icon=ft.Icons.PERSON_ADD,
+    cliente_nuevo_btn = ft.OutlinedButton("+ Nuevo", icon=ft.Icons.PERSON_ADD,
                                           on_click=lambda e: open_cliente_form())
-    cliente_editar_btn = ft.TextButton("Editar", icon=ft.Icons.EDIT,
-                                       on_click=lambda e: open_cliente_form(cliente_state["cliente"]))
     cliente_quitar_btn = ft.TextButton("Quitar", icon=ft.Icons.PERSON_REMOVE,
                                        on_click=lambda e: quitar_cliente_ticket())
-    cliente_ojo_btn = ft.IconButton(ft.Icons.VISIBILITY_OFF, tooltip="Ocultar cliente",
-                                    on_click=lambda e: toggle_cliente_oculto())
 
-    def paint_cliente_card():
+    def paint_cliente_row():
         cliente = cliente_state["cliente"]
-        oculto = cliente_state["oculto"] and cliente is not None
         sin_escribir = read_only() or not conn["online"]
-        if cliente is None:
-            cliente_nombre.value = "Sin cliente"
-            cliente_detalle.value = "Opcional: para notas, fiado e historial."
-            cliente_nota.value = ""
-            cliente_nota.visible = False
-        elif oculto:
-            # Mascara real: el texto sensible no queda en los controles.
-            cliente_nombre.value = "Cliente oculto"
-            cliente_detalle.value = "••••••"
-            cliente_nota.value = "••••••••••••"
-            cliente_nota.visible = True
-        else:
-            cliente_nombre.value = cliente["nombre"]
-            partes = [x for x in [cliente.get("telefono")] if x]
-            if cliente.get("saldo", 0) > 0:
-                partes.append(f'Debe {fmt_money(cliente["saldo"])}')
-            cliente_detalle.value = " · ".join(partes)
-            nota = (cliente.get("notas") or "").strip()
-            cliente_nota.value = nota if len(nota) <= 110 else nota[:107].rstrip() + "…"
-            cliente_nota.visible = bool(nota)
+        cliente_nombre.value = cliente["nombre"] if cliente else ""
+        cliente_nombre.visible = cliente is not None
+        saldo = int(cliente.get("saldo") or 0) if cliente else 0
+        cliente_deuda_txt.value = f"Debe {fmt_money(saldo)}" if saldo > 0 else ""
+        cliente_deuda_pill.visible = saldo > 0
         cliente_elegir_btn.visible = cliente_nuevo_btn.visible = cliente is None
-        cliente_editar_btn.visible = cliente_quitar_btn.visible = cliente is not None
-        cliente_ojo_btn.visible = cliente is not None
+        cliente_quitar_btn.visible = cliente is not None
         cliente_elegir_btn.disabled = cliente_nuevo_btn.disabled = sin_escribir
-        cliente_editar_btn.disabled = sin_escribir or oculto
         cliente_quitar_btn.disabled = sin_escribir
-        cliente_ojo_btn.icon = ft.Icons.VISIBILITY if oculto else ft.Icons.VISIBILITY_OFF
-        cliente_ojo_btn.tooltip = "Mostrar cliente" if oculto else "Ocultar cliente"
 
     def refresh_cliente_card(ticket=None):
         if ticket is None:
@@ -967,12 +947,7 @@ def main(page: ft.Page, restore=None):
                 cliente_state["cliente"] = backend.get_cliente_fiado(cliente_id)
             except (SinConexion, ApiError):
                 cliente_state["cliente"] = None
-        paint_cliente_card()
-
-    def toggle_cliente_oculto():
-        cliente_state["oculto"] = not cliente_state["oculto"]
-        paint_cliente_card()
-        page.update()
+        paint_cliente_row()
 
     def _cliente_error(exc):
         if isinstance(exc, SinConexion):
@@ -1020,9 +995,16 @@ def main(page: ft.Page, restore=None):
                 clientes = []
             lista.controls = [ft.ListTile(
                 title=ft.Text(c["nombre"], color=TEXT, weight=ft.FontWeight.W_600),
-                subtitle=ft.Text(" · ".join(x for x in [c.get("telefono"),
-                                 f'Debe {fmt_money(c["saldo"])}' if c.get("saldo", 0) > 0 else ""] if x),
-                                 color=MUTED),
+                subtitle=ft.Text(c.get("telefono") or "", color=MUTED),
+                leading=(ft.Container(width=4, height=42, bgcolor="#c0392b", border_radius=2)
+                         if c.get("saldo", 0) > 0 else None),
+                bgcolor="#fdecea" if c.get("saldo", 0) > 0 else None,
+                trailing=(ft.Container(
+                    content=ft.Text(f'Debe {fmt_money(c["saldo"])}', color="#ffffff", size=12,
+                                    weight=ft.FontWeight.W_800),
+                    bgcolor="#c0392b", border_radius=999,
+                    padding=ft.Padding.symmetric(horizontal=9, vertical=3))
+                    if c.get("saldo", 0) > 0 else None),
                 data=c["id"], on_click=lambda e, cid=c["id"]: elegir(cid)) for c in clientes] or [
                 ft.Text("No hay clientes. Crea uno con «Nuevo».", color=MUTED)]
             page.update()
@@ -1057,11 +1039,8 @@ def main(page: ft.Page, restore=None):
 
         def guardar(e):
             try:
-                if cliente.get("id"):
-                    backend.update_cliente_fiado(cliente["id"], nombre.value, telefono.value, notas.value)
-                else:
-                    nuevo_id = backend.create_cliente_fiado(nombre.value, telefono.value, notas.value)
-                    backend.set_ticket_cliente(tid, nuevo_id)
+                nuevo_id = backend.create_cliente_fiado(nombre.value, telefono.value, notas.value)
+                backend.set_ticket_cliente(tid, nuevo_id)
             except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
                 error.value = str(exc)
                 page.update()
@@ -1071,7 +1050,7 @@ def main(page: ft.Page, restore=None):
 
         dlg = ft.AlertDialog(
             modal=True, bgcolor=WHITE,
-            title=ft.Text("Editar cliente" if cliente.get("id") else "Nuevo cliente", color=TEXT),
+            title=ft.Text("Nuevo cliente", color=TEXT),
             content=ft.Column([nombre, telefono, notas, error], tight=True, width=380),
             actions=[ft.FilledButton("Guardar", on_click=guardar,
                                      style=_state_style(PRIMARY, PRIMARY_TEXT)),
@@ -3122,23 +3101,16 @@ def main(page: ft.Page, restore=None):
         padding=12,
         width=270,
     )
-    cliente_card = _card(
-        ft.Column(
-            [
-                ft.Row([_caps("Cliente (opcional)"), ft.Container(expand=True), cliente_ojo_btn],
-                       spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                cliente_nombre, cliente_detalle, cliente_nota,
-                ft.Row([cliente_elegir_btn, cliente_nuevo_btn, cliente_editar_btn, cliente_quitar_btn],
-                       spacing=6, wrap=True),
-            ],
-            spacing=6,
-        ),
-        padding=14,
-        width=270,
+    cliente_row = ft.Container(
+        content=ft.Row(
+            [ft.Text("Cliente:", color=MUTED, size=13.5, weight=ft.FontWeight.W_600),
+             cliente_nombre, cliente_deuda_pill, cliente_elegir_btn, cliente_nuevo_btn, cliente_quitar_btn],
+            spacing=6, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        width=270, padding=ft.Padding.symmetric(horizontal=2, vertical=2),
     )
     # Scroll + aire abajo: la pastilla Ayuda no tapa Cobrar en pantallas bajas.
     right_col = ft.Column(
-        [summary_card, descuento_card, cliente_card, cobrar_btn,
+        [summary_card, descuento_card, cliente_row, cobrar_btn,
          ft.Text("El medio de pago se elige al cobrar: efectivo, tarjeta o transferencia.",
                  color=MUTED, size=12),
          ft.Container(height=84)],
@@ -3186,20 +3158,14 @@ def main(page: ft.Page, restore=None):
         (nav_mes_btn, "mesas", "Mesas", ft.Icons.TABLE_RESTAURANT),
         (nav_prod_btn, "productos", "Productos", ft.Icons.INVENTORY_2),
         (nav_com_btn, "compras", "Compras", ft.Icons.LOCAL_SHIPPING),
-        (nav_fia_btn, "fiados", "Fiados", ft.Icons.MENU_BOOK),
+        (nav_fia_btn, "clientes", "Clientes", ft.Icons.PEOPLE),
         (nav_rep_btn, "reportes", "Reportes", ft.Icons.BAR_CHART),
         (nav_cfg_btn, "config", "Configuración", ft.Icons.SETTINGS_OUTLINED),
     )
     # Caja cliente: Productos se ve solo lectura con datos de la Caja 1.
-    if not fiados_enabled():
-        # Con saldos pendientes la pestaña queda visible para registrar abonos;
-        # lo que se apaga es fiar de nuevo (opción de cobro y servicios).
-        try:
-            con_deuda = backend.list_clientes_fiado(solo_con_deuda=True)
-        except (SinConexion, ApiError):
-            con_deuda = []
-        nav_fia_btn.visible = bool(con_deuda)
-    fiados_visible_inicial = nav_fia_btn.visible
+    # Clientes siempre visible: con fiados apagados igual sirve para notas y
+    # datos, y los abonos de saldos pendientes siguen permitidos.
+    clientes_visible_inicial = True
 
     def paint_tabs(active):
         for btn, name, label, icon in tabs:
@@ -3249,7 +3215,7 @@ def main(page: ft.Page, restore=None):
         state = {
             "theme": name,
             "ticket_id": current_ticket_id,
-            "cliente_oculto": cliente_state["oculto"],
+            "clientes_oculto": clientes_view.oculto,
             "descuentos": {tid: dict(est) for tid, est in descuentos_ticket.items()},
             "last_sale": dict(last_sale),
             "search": search_input.value or "",
@@ -3312,7 +3278,7 @@ def main(page: ft.Page, restore=None):
             b.disabled = read_only()
         productos_view.set_read_only(read_only() or not core_session.es_admin())
         reportes_view.set_read_only(read_only())
-        fiados_view.set_read_only(read_only())
+        clientes_view.set_read_only(read_only())
         mesas_view.set_read_only(read_only())
         compras_view.set_read_only(read_only())
 
@@ -3345,8 +3311,24 @@ def main(page: ft.Page, restore=None):
         expand=True,
     )
     config_card = _card(config_view, expand=True)
-    fiados_view = FiadosView(page, _colors(), backend)
-    fiados_card = _card(fiados_view, expand=True)
+    def usar_cliente_en_ticket(cliente_id):
+        """Desde la ficha de Clientes: lo deja elegido en la venta y vuelve al POS."""
+        if blocked():
+            return
+        tid = ensure_ticket()
+        if tid is None:
+            return
+        try:
+            backend.set_ticket_cliente(tid, cliente_id)
+        except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
+            _cliente_error(exc)
+            return
+        apply_view("pos")
+
+    clientes_view = ClientesView(page, _colors(), backend, fiados_enabled=fiados_enabled,
+                                 on_usar_cliente=usar_cliente_en_ticket,
+                                 oculto=bool(restore.get("clientes_oculto")))
+    clientes_card = _card(clientes_view, expand=True)
     compras_view = ComprasView(page, _colors(), backend, on_stock_changed=refrescar_insignia_stock)
     compras_card = _card(compras_view, expand=True)
 
@@ -3371,7 +3353,7 @@ def main(page: ft.Page, restore=None):
         nav_cfg_btn.visible = admin and not dev
         nav_com_btn.visible = admin and not dev and inventario_on()  # Fase AD: compras solo admin; Fase AN: con inventario
         nav_mes_btn.visible = (not dev) and tables_mode_on()
-        nav_fia_btn.visible = (not dev) and fiados_visible_inicial
+        nav_fia_btn.visible = (not dev) and clientes_visible_inicial
         users_btn.visible = admin and not backend.is_remote  # los usuarios viven en la Caja 1
         ayuda_pill.visible = not dev
         paint_licencia_badge()
@@ -3466,10 +3448,10 @@ def main(page: ft.Page, restore=None):
         elif name == "config":
             content_area.controls = [config_card]
             tickets_box.visible = False
-        elif name == "fiados":
-            content_area.controls = [fiados_card]
+        elif name == "clientes":
+            content_area.controls = [clientes_card]
             tickets_box.visible = False
-            fiados_view.load_data()
+            clientes_view.load_data()
         elif name == "compras":
             content_area.controls = [compras_card]
             tickets_box.visible = False
@@ -3501,8 +3483,8 @@ def main(page: ft.Page, restore=None):
     async def show_config(e):
         await show_view("config")
 
-    async def show_fiados(e):
-        await show_view("fiados")
+    async def show_clientes(e):
+        await show_view("clientes")
 
     async def show_compras(e):
         await show_view("compras")
@@ -3518,7 +3500,7 @@ def main(page: ft.Page, restore=None):
     nav_prod_btn.on_click = show_productos
     nav_rep_btn.on_click = show_reportes
     nav_cfg_btn.on_click = show_config
-    nav_fia_btn.on_click = show_fiados
+    nav_fia_btn.on_click = show_clientes
     nav_com_btn.on_click = show_compras
     nav_mes_btn.on_click = show_mesas
     lic_badge.on_click = show_config

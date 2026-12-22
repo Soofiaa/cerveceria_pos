@@ -301,7 +301,7 @@ def _recorrer(control_o_page):
             pend += v if isinstance(v, list) else [v] if isinstance(v, ft.Control) else []
 
 
-def test_ui_pestana_fiados_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch):
+def test_ui_pestana_clientes_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch):
     import asyncio
     from tests.test_flet_reportes_config import _pestanas, _area
     from tests.test_usuarios_w import _main
@@ -310,7 +310,7 @@ def test_ui_pestana_fiados_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch)
     bruno = fs.create_cliente("Bruno")
     _fiar(bruno, 5000)
     page = _main()
-    asyncio.run(_pestanas(page)["Fiados"].on_click(None))
+    asyncio.run(_pestanas(page)["Clientes"].on_click(None))
     vista = _area(page).controls[0].content
     assert [t.title.value for t in vista.lista.controls] == ["Bruno", "Ana"]
 
@@ -321,7 +321,7 @@ def test_ui_pestana_fiados_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch)
     vista.load_data()
 
     vista.lista.controls[0].on_click(None)  # Bruno
-    abonar = next(c for c in vista.detalle.controls if getattr(c, "content", None) == "Registrar abono")
+    abonar = next(c for c in _recorrer(vista) if getattr(c, "content", None) == "Registrar abono")
     abonar.on_click(None)
     (dlg,) = _abiertos(page)
     monto, medio = dlg.content.controls[1], dlg.content.controls[2]
@@ -334,7 +334,7 @@ def test_ui_pestana_fiados_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch)
     licencia.set_modo(licencia.SOLO_LECTURA)
     vista.set_read_only(True)
     vista.show_detalle(bruno)
-    abonar = next(c for c in vista.detalle.controls if getattr(c, "content", None) == "Registrar abono")
+    abonar = next(c for c in _recorrer(vista) if getattr(c, "content", None) == "Registrar abono")
     assert abonar.disabled is True
 
 

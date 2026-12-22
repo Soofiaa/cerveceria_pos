@@ -156,8 +156,16 @@ def historial(cliente_id: int) -> Dict[str, Any]:
             WHERE s.cliente_fiado_id = ? AND s.pay_method = 'fiado'
             ORDER BY d.creado_en DESC, d.id DESC
         """, (int(cliente_id),)).fetchall()
+        ventas = con.execute("""
+            SELECT id, created_at, total, status, pay_method FROM sales
+            WHERE cliente_fiado_id = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT 20
+        """, (int(cliente_id),)).fetchall()
     return {
         "cliente": cliente,
+        "ventas": [{"sale_id": r[0], "fecha": r[1], "total": int(r[2]), "status": r[3],
+                    "pay_method": r[4]} for r in ventas],
         "compras": [{"sale_id": r[0], "fecha": r[1], "total": int(r[2]), "status": r[3]} for r in compras],
         "abonos": [{"id": r[0], "fecha": r[1], "monto": int(r[2]), "medio": r[3], "usuario": r[4]}
                    for r in abonos],
