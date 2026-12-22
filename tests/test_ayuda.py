@@ -7,17 +7,17 @@ from flet_app import ayuda
 from flet_app.theme import get_theme
 
 
-def test_indice_cubre_las_24_paginas():
-    assert [pag for _, pag in ayuda.INDICE] == list(range(1, 25))
-    assert ayuda.TOTAL_PAGINAS == 24
-    assert len(ayuda.TEXTO_PAGINAS) == 24
+def test_indice_cubre_las_25_paginas():
+    assert [pag for _, pag in ayuda.INDICE] == list(range(1, 26))
+    assert ayuda.TOTAL_PAGINAS == 25
+    assert len(ayuda.TEXTO_PAGINAS) == 25
     temas = {tema for tema, _ in ayuda.INDICE}
     assert {"Vender", "Cobrar", "Ver el inventario", "Varias cajas",
             "Si algo sale mal"} <= temas
 
 
 def test_manual_viaja_en_base64_y_se_extrae(tmp_path, monkeypatch):
-    # En el repo solo va texto: manual.b64 (zip con 24 WebP + PDF).
+    # En el repo solo va texto: manual.b64 (zip con 25 WebP + PDF).
     b64 = Path(ayuda._dir_manual()) / "manual.b64"
     assert b64.exists()
     b64.read_text(encoding="ascii")  # es texto, sube por la vía UTF-8
@@ -46,10 +46,10 @@ def test_manual_ausente_da_mensaje_claro(tmp_path, monkeypatch):
 
 
 def test_buscador_salta_a_la_pagina_sin_tildes():
-    assert ("Mesas y fiados", 10) in ayuda.buscar_paginas("fiado")
+    assert ("Clientes y fiado", 9) in ayuda.buscar_paginas("fiado")
     assert ("Ver el inventario", 12) in ayuda.buscar_paginas("inventario")
     assert ayuda.buscar_paginas("xyzzy") == []
-    assert len(ayuda.buscar_paginas("")) == 24
+    assert len(ayuda.buscar_paginas("")) == 25
 
 
 class _PaginaFalsa:
@@ -75,14 +75,14 @@ def test_visor_abre_en_portada_con_indice_y_navegacion():
     assert dlg.modal is False
     buscador, lista, barra, imagen = _controles(dlg)
     assert buscador.label == "Buscar en el manual"
-    assert len(lista.controls) == 24
+    assert len(lista.controls) == 25
     assert imagen.src.endswith("pagina-01.webp")
     anterior, etiqueta, siguiente = barra.controls[0], barra.controls[1], barra.controls[2]
-    assert etiqueta.value == "Página 1 de 24"
+    assert etiqueta.value == "Página 1 de 25"
     assert anterior.disabled is True and siguiente.disabled is False
     siguiente.on_click(None)
     assert imagen.src.endswith("pagina-02.webp")
-    assert etiqueta.value == "Página 2 de 24"
+    assert etiqueta.value == "Página 2 de 25"
     lista.controls[11].on_click(None)
     assert imagen.src.endswith("pagina-12.webp")
     barra.controls[6].on_click(None)
