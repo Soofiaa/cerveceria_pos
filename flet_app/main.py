@@ -746,6 +746,179 @@ def main(page: ft.Page, restore=None):
         except (SinConexion, ApiError):
             hoy_lbl.value = "Hoy: sin conexión"
 
+    # ---------- Cliente opcional del ticket (bajo Cobrar) ----------
+    cliente_state = {"oculto": bool(restore.get("cliente_oculto")), "cliente": None}
+    cliente_nombre = ft.Text("", color=TEXT, size=15, weight=ft.FontWeight.BOLD)
+    cliente_detalle = ft.Text("", color=MUTED, size=12.5)
+    cliente_nota = ft.Text("", color=TEXT, size=12.5)
+    cliente_elegir_btn = ft.OutlinedButton("Elegir", icon=ft.Icons.PERSON_SEARCH,
+                                           on_click=lambda e: open_elegir_cliente())
+    cliente_nuevo_btn = ft.OutlinedButton("Nuevo", icon=ft.Icons.PERSON_ADD,
+                                          on_click=lambda e: open_cliente_form())
+    cliente_editar_btn = ft.TextButton("Editar", icon=ft.Icons.EDIT,
+                                       on_click=lambda e: open_cliente_form(cliente_state["cliente"]))
+    cliente_quitar_btn = ft.TextButton("Quitar", icon=ft.Icons.PERSON_REMOVE,
+                                       on_click=lambda e: quitar_cliente_ticket())
+    cliente_ojo_btn = ft.IconButton(ft.Icons.VISIBILITY_OFF, tooltip="Ocultar cliente",
+                                    on_click=lambda e: toggle_cliente_oculto())
+
+    def paint_cliente_card():
+        cliente = cliente_state["cliente"]
+        oculto = cliente_state["oculto"] and cliente is not None
+        sin_escribir = read_only() or not conn["online"]
+        if cliente is None:
+            cliente_nombre.value = "Sin cliente"
+            cliente_detalle.value = "Opcional: para notas, fiado e historial."
+            cliente_nota.value = ""
+            cliente_nota.visible = False
+        elif oculto:
+            # Mascara real: el texto sensible no queda en los controles.
+            cliente_nombre.value = "Cliente oculto"
+            cliente_detalle.value = "••••••"
+            cliente_nota.value = "••••••••••••"
+            cliente_nota.visible = True
+        else:
+            cliente_nombre.value = cliente["nombre"]
+            partes = [x for x in [cliente.get("telefono")] if x]
+            if cliente.get("saldo", 0) > 0:
+                partes.append(f'Debe {fmt_money(cliente["saldo"])}')
+            cliente_detalle.value = " · ".join(partes)
+            nota = (cliente.get("notas") or "").strip()
+            cliente_nota.value = nota if len(nota) <= 110 else nota[:107].rstrip() + "…"
+            cliente_nota.visible = bool(nota)
+        cliente_elegir_btn.visible = cliente_nuevo_btn.visible = cliente is None
+        cliente_editar_btn.visible = cliente_quitar_btn.visible = cliente is not None
+        cliente_ojo_btn.visible = cliente is not None
+        cliente_elegir_btn.disabled = cliente_nuevo_btn.disabled = sin_escribir
+        cliente_editar_btn.disabled = sin_escribir or oculto
+        cliente_quitar_btn.disabled = sin_escribir
+        cliente_ojo_btn.icon = ft.Icons.VISIBILITY if oculto else ft.Icons.VISIBILITY_OFF
+        cliente_ojo_btn.tooltip = "Mostrar cliente" if oculto else "Ocultar cliente"
+
+    def refresh_cliente_card(ticket=None):
+        if ticket is None:
+            ticket = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
+        cliente_id = (ticket or {}).get("cliente_fiado_id")
+        if not cliente_id:
+            cliente_state["cliente"] = None
+        else:
+            try:
+                cliente_state["cliente"] = backend.get_cliente_fiado(cliente_id)
+            except (SinConexion, ApiError):
+                cliente_state["cliente"] = None
+        paint_cliente_card()
+
+    def toggle_cliente_oculto():
+        cliente_state["oculto"] = not cliente_state["oculto"]
+        paint_cliente_card()
+        page.update()
+
+    def _cliente_error(exc):
+        if isinstance(exc, SinConexion):
+            set_offline()
+        else:
+            show_message(read_only_message(exc) if _is_read_only_error(exc) else str(exc))
+        page.update()
+
+    def quitar_cliente_ticket():
+        if blocked() or current_ticket_id is None:
+            return
+        try:
+            backend.set_ticket_cliente(current_ticket_id, None)
+        except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
+            _cliente_error(exc)
+            return
+        refresh_ui()
+
+    def open_elegir_cliente():
+        if blocked():
+            return
+        tid = ensure_ticket()
+        if tid is None:
+            return
+        buscar = ft.TextField(label="Buscar por nombre, teléfono o nota", autofocus=True, color=TEXT,
+                              bgcolor=WHITE, border=_outline())
+        lista = ft.Column(spacing=4, tight=True, scroll=ft.ScrollMode.AUTO, height=260)
+        error = ft.Text("", color=ERROR)
+
+        def elegir(cliente_id):
+            try:
+                backend.set_ticket_cliente(tid, cliente_id)
+            except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
+                error.value = str(exc)
+                page.update()
+                return
+            close_dialog(dlg)
+            refresh_ui()
+
+        def cargar(e=None):
+            try:
+                clientes = backend.list_clientes_fiado(buscar.value or "")
+            except (SinConexion, ApiError) as exc:
+                error.value = str(exc)
+                clientes = []
+            lista.controls = [ft.ListTile(
+                title=ft.Text(c["nombre"], color=TEXT, weight=ft.FontWeight.W_600),
+                subtitle=ft.Text(" · ".join(x for x in [c.get("telefono"),
+                                 f'Debe {fmt_money(c["saldo"])}' if c.get("saldo", 0) > 0 else ""] if x),
+                                 color=MUTED),
+                data=c["id"], on_click=lambda e, cid=c["id"]: elegir(cid)) for c in clientes] or [
+                ft.Text("No hay clientes. Crea uno con «Nuevo».", color=MUTED)]
+            page.update()
+
+        buscar.on_change = cargar
+        dlg = ft.AlertDialog(
+            modal=True, title=ft.Text("Elegir cliente", color=TEXT), bgcolor=WHITE,
+            content=ft.Column([buscar, lista, error], tight=True, width=380),
+            actions=[ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg),
+                                   style=ft.ButtonStyle(color=PRIMARY))],
+        )
+        cargar()
+        open_dialog(dlg)
+
+    def open_cliente_form(cliente=None):
+        if blocked():
+            return
+        tid = ensure_ticket()
+        if tid is None:
+            return
+        cliente = cliente or {}
+        nombre = ft.TextField(label="Nombre *", value=cliente.get("nombre") or "", autofocus=True,
+                              color=TEXT, bgcolor=WHITE, border=_outline())
+        telefono = ft.TextField(label="Teléfono (opcional)", value=cliente.get("telefono") or "",
+                                color=TEXT, bgcolor=WHITE, border=_outline(),
+                                keyboard_type=ft.KeyboardType.PHONE)
+        notas = ft.TextField(label="Nota (preferencias, alergias, dirección…)",
+                             value=cliente.get("notas") or "", color=TEXT, bgcolor=WHITE,
+                             border=_outline(), multiline=True, min_lines=2, max_lines=4,
+                             helper="Nota operativa visible para el equipo: no pongas datos sensibles.")
+        error = ft.Text("", color=ERROR)
+
+        def guardar(e):
+            try:
+                if cliente.get("id"):
+                    backend.update_cliente_fiado(cliente["id"], nombre.value, telefono.value, notas.value)
+                else:
+                    nuevo_id = backend.create_cliente_fiado(nombre.value, telefono.value, notas.value)
+                    backend.set_ticket_cliente(tid, nuevo_id)
+            except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
+                error.value = str(exc)
+                page.update()
+                return
+            close_dialog(dlg)
+            refresh_ui()
+
+        dlg = ft.AlertDialog(
+            modal=True, bgcolor=WHITE,
+            title=ft.Text("Editar cliente" if cliente.get("id") else "Nuevo cliente", color=TEXT),
+            content=ft.Column([nombre, telefono, notas, error], tight=True, width=380),
+            actions=[ft.FilledButton("Guardar", on_click=guardar,
+                                     style=_state_style(PRIMARY, PRIMARY_TEXT)),
+                     ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg),
+                                   style=ft.ButtonStyle(color=PRIMARY))],
+        )
+        open_dialog(dlg)
+
     # ---------- Dialogos (page.overlay) ----------
     def any_dialog_open():
         return any(isinstance(c, ft.AlertDialog) and c.open for c in page.overlay)
@@ -1314,6 +1487,7 @@ def main(page: ft.Page, restore=None):
         # Fase AE: unidades y kilos por separado ("3 + 0,500 kg"), nunca sumados.
         items_lbl.value = resumen_cantidades(items)
         current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
+        refresh_cliente_card(current)
         ticket_title.value = f'Ticket actual · {(current or {}).get("name") or ""}'.rstrip(" ·")
         cobrar_btn.disabled = not items or not conn["online"] or read_only()
         dividir_btn.disabled = cobrar_btn.disabled
@@ -1967,7 +2141,9 @@ def main(page: ft.Page, restore=None):
         try:
             tid = ensure_ticket()
             items = backend.list_items(tid)
-            mesa = (backend.get_ticket(tid) or {}).get("table_name") if tid is not None else None
+            ticket_actual = backend.get_ticket(tid) if tid is not None else None
+            mesa = (ticket_actual or {}).get("table_name")
+            cliente_ticket = (ticket_actual or {}).get("cliente_fiado_id")
             # Fase AS: separar productos y envases hasta el final. El descuento ataca a los
             # productos; el neto final (lo que se cobra, el vuelto, el redondeo) suma los envases.
             if not items:
@@ -2042,6 +2218,8 @@ def main(page: ft.Page, restore=None):
                     ft.DropdownOption(key=str(c["id"]), text=f'{c["nombre"]} · debe {fmt_money(c["saldo"])}')
                     for c in backend.list_clientes_fiado()
                 ]
+                if cliente_ticket and not fiado_cliente.value:
+                    fiado_cliente.value = str(cliente_ticket)
 
             content = [_caps("Total"), total_lbl]
             if warnings:
@@ -2169,7 +2347,7 @@ def main(page: ft.Page, restore=None):
                 confirmar_btn.disabled = True
                 page.update()
                 try:
-                    cliente_id = None
+                    cliente_id = cliente_ticket
                     if method == "fiado":
                         nuevo = (fiado_nuevo.value or "").strip()
                         if nuevo:
@@ -2179,6 +2357,8 @@ def main(page: ft.Page, restore=None):
                             fiado_cliente.value = str(cliente_id)
                         else:
                             cliente_id = int(fiado_cliente.value)
+                        if cliente_id != cliente_ticket:
+                            backend.set_ticket_cliente(tid, cliente_id)
                     # expected_total es el total mostrado al abrir el dialogo;
                     # si el ticket cambio, cobrar_ticket lanza ValueError.
                     desc_kw = descuento_kwargs(descuento, desc_tipo, desc_valor, desc_motivo, desc_pin)
@@ -2239,6 +2419,8 @@ def main(page: ft.Page, restore=None):
                 confirmar_btn,
                 ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg), style=ft.ButtonStyle(color=PRIMARY)),
             ]
+            if cliente_ticket:
+                load_fiado_clientes()
             update_charge_state()
             open_dialog(dlg)
         except SinConexion:
@@ -2734,7 +2916,22 @@ def main(page: ft.Page, restore=None):
         ),
         width=270,
     )
-    right_col = ft.Column([summary_card], width=270)
+    cliente_card = _card(
+        ft.Column(
+            [
+                ft.Row([_caps("Cliente (opcional)"), ft.Container(expand=True), cliente_ojo_btn],
+                       spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                cliente_nombre, cliente_detalle, cliente_nota,
+                ft.Row([cliente_elegir_btn, cliente_nuevo_btn, cliente_editar_btn, cliente_quitar_btn],
+                       spacing=6, wrap=True),
+            ],
+            spacing=6,
+        ),
+        width=270,
+    )
+    # Scroll + aire abajo: la pastilla Ayuda no tapa la tarjeta en pantallas bajas.
+    right_col = ft.Column([summary_card, cliente_card, ft.Container(height=84)], width=270,
+                          spacing=14, scroll=ft.ScrollMode.AUTO)
 
     # Vista Productos dentro de una tarjeta con titulo, como la maqueta.
     productos_card = _card(
@@ -2820,6 +3017,7 @@ def main(page: ft.Page, restore=None):
         state = {
             "theme": name,
             "ticket_id": current_ticket_id,
+            "cliente_oculto": cliente_state["oculto"],
             "last_sale": dict(last_sale),
             "search": search_input.value or "",
             "view": current_view["name"],

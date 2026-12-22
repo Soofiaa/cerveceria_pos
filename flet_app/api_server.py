@@ -415,6 +415,20 @@ def create_app():
         ts.set_pay_method(ticket_id, method)
         return jsonify(ts.get_ticket(ticket_id))
 
+    @app.put("/api/tickets/<int:ticket_id>/cliente")
+    def ticket_cliente(ticket_id):
+        uid = _user_id()
+        session.exigir_sesion_de(uid if uid is not None else 0)
+        cliente_id = _json_body().get("cliente_id")
+        try:
+            if cliente_id is not None:
+                cliente_id = _int(cliente_id, "cliente_id", 1)
+            ts.set_ticket_cliente(ticket_id, cliente_id)
+        except ValueError as exc:
+            msg = str(exc)
+            return _err(msg, 404 if "no existe" in msg else 409)
+        return jsonify(ts.get_ticket(ticket_id))
+
     # ---------- Lineas del ticket ----------
     @app.get("/api/tickets/<int:ticket_id>/items")
     def items_list(ticket_id):
@@ -979,14 +993,37 @@ def create_app():
     def fiados_create():
         _exigir_usuario()
         body = _json_body()
-        nombre, telefono = body.get("nombre"), body.get("telefono")
-        if not isinstance(nombre, str) or (telefono is not None and not isinstance(telefono, str)):
-            return _err("nombre y telefono deben ser texto.", 400)
+        nombre, telefono, notas = body.get("nombre"), body.get("telefono"), body.get("notas")
+        if not isinstance(nombre, str) or any(
+                v is not None and not isinstance(v, str) for v in (telefono, notas)):
+            return _err("nombre, telefono y notas deben ser texto.", 400)
         try:
-            cid = fs.create_cliente(nombre, telefono)
+            cid = fs.create_cliente(nombre, telefono, notas)
         except ValueError as exc:
             return _err(str(exc), 409 if "Ya existe" in str(exc) else 400)
         return jsonify(fs.get_cliente(cid)), 201
+
+    @app.put("/api/fiados/clientes/<int:cliente_id>")
+    def fiados_update(cliente_id):
+        _exigir_usuario()
+        body = _json_body()
+        nombre, telefono, notas = body.get("nombre"), body.get("telefono"), body.get("notas")
+        if not isinstance(nombre, str) or any(
+                v is not None and not isinstance(v, str) for v in (telefono, notas)):
+            return _err("nombre, telefono y notas deben ser texto.", 400)
+        try:
+            return jsonify(fs.update_cliente(cliente_id, nombre, telefono, notas))
+        except ValueError as exc:
+            msg = str(exc)
+            return _err(msg, 404 if "no existe" in msg else 409)
+
+    @app.get("/api/fiados/clientes/<int:cliente_id>/ficha")
+    def fiados_ficha(cliente_id):
+        _exigir_usuario()
+        cliente = fs.get_cliente(cliente_id)
+        if cliente is None:
+            return _err("El cliente no existe.", 404)
+        return jsonify(cliente)
 
     @app.get("/api/fiados/clientes/<int:cliente_id>")
     def fiados_detalle(cliente_id):

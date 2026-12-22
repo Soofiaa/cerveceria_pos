@@ -60,7 +60,7 @@ def test_venta_fiada_descuenta_stock_y_suma_deuda(temp_db):
     sale_id, _ = sales_service.cobrar_ticket(tid, pay_method="fiado", cliente_fiado_id=cid)
     assert ps.get_product(pid)["stock"] == 8
     assert fs.get_cliente(cid) == {"id": cid, "nombre": "Juana", "telefono": "+56911112222",
-                                   "activo": True, "saldo": 3000}
+                                   "activo": True, "notas": None, "saldo": 3000}
     _fiar(cid, 500)
     assert fs.get_cliente(cid)["saldo"] == 3500
     with db_manager.get_conn() as con:
@@ -68,12 +68,12 @@ def test_venta_fiada_descuenta_stock_y_suma_deuda(temp_db):
                            (sale_id,)).fetchone() == ("fiado", cid)
 
 
-def test_otro_medio_no_guarda_cliente(temp_db):
+def test_otro_medio_guarda_cliente_sin_sumar_deuda(temp_db):
     cid = fs.create_cliente("Juana")
     tid, _ = _ticket()
     sale_id, _ = sales_service.cobrar_ticket(tid, pay_method="efectivo", cliente_fiado_id=cid)
     with db_manager.get_conn() as con:
-        assert con.execute("SELECT cliente_fiado_id FROM sales WHERE id=?", (sale_id,)).fetchone()[0] is None
+        assert con.execute("SELECT cliente_fiado_id FROM sales WHERE id=?", (sale_id,)).fetchone()[0] == cid
     assert fs.get_cliente(cid)["saldo"] == 0
 
 
@@ -348,8 +348,8 @@ def test_fiados_desactivados_bloquean_fiar_pero_no_abonar(temp_db, tmp_path, mon
     tid, _ = _ticket(1000)
     with pytest.raises(ValueError, match="desactivados"):
         sales_service.cobrar_ticket(tid, pay_method="fiado", cliente_fiado_id=cid)
-    with pytest.raises(ValueError, match="desactivados"):
-        fs.create_cliente("Nuevo")
+    # Crear/editar cliente ya no depende de fiados (sirve para notas).
+    assert fs.create_cliente("Nuevo", notas="Sin sal")
     # La deuda anterior sigue cobrable: abonar no se bloquea.
     fs.registrar_abono(cid, 3000, "tarjeta")
     assert fs.get_cliente(cid)["saldo"] == 0

@@ -24,7 +24,7 @@ def test_migracion_ficha_idempotente_y_schema(temp_db):
         cols = {r[1] for r in con.execute("PRAGMA table_info(proveedores)")}
         version = con.execute("PRAGMA user_version").fetchone()[0]
     assert {"contacto", "correo", "sitio_web", "direccion", "notas"} <= cols
-    assert db_manager.SCHEMA_VERSION == 7 and version == 7
+    assert db_manager.SCHEMA_VERSION >= 7 and version == db_manager.SCHEMA_VERSION
     db_manager.migrate_proveedores_ficha()
     db_manager.migrate_proveedores_ficha()
 

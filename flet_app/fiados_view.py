@@ -61,7 +61,8 @@ class FiadosView(ft.Column):
     def _fila(self, c):
         return ft.ListTile(
             title=ft.Text(c["nombre"], color=self.c["text"], weight=ft.FontWeight.W_600),
-            subtitle=ft.Text(c.get("telefono") or "", color=self.c["secondary"]),
+            subtitle=ft.Text(" · ".join(x for x in [c.get("telefono"),
+                             (c.get("notas") or "")[:60]] if x), color=self.c["secondary"]),
             trailing=ft.Text(fmt_money(c["saldo"]), color=self.c["danger"], weight=ft.FontWeight.BOLD),
             data=c["id"],
             on_click=lambda e, cid=c["id"]: self.show_detalle(cid),
@@ -94,6 +95,7 @@ class FiadosView(ft.Column):
         self.detalle.controls = [
             ft.Text(c["nombre"], size=18, weight=ft.FontWeight.BOLD, color=self.c["text"]),
             ft.Text(f'Saldo: {fmt_money(c["saldo"])}', size=16, color=self.c["danger"], weight=ft.FontWeight.BOLD),
+            *([ft.Text(f'Nota: {c["notas"]}', color=self.c["text"])] if c.get("notas") else []),
             abonar,
             ft.Text("Compras fiadas", weight=ft.FontWeight.BOLD, color=self.c["text"]),
             *(compras or [ft.Text("Sin compras.", color=self.c["secondary"])]),

@@ -80,6 +80,7 @@ class LocalBackend:
     tables_state = staticmethod(ts.tables_state)
     delete_ticket = staticmethod(ts.delete_ticket)
     set_pay_method = staticmethod(ts.set_pay_method)
+    set_ticket_cliente = staticmethod(ts.set_ticket_cliente)
     list_items = staticmethod(ts.list_items)
     get_item = staticmethod(ts.get_item)
     add_item = staticmethod(ts.add_item)
@@ -162,6 +163,8 @@ class LocalBackend:
     # fiados (Fase Z)
     list_clientes_fiado = staticmethod(fs.list_clientes)
     create_cliente_fiado = staticmethod(fs.create_cliente)
+    update_cliente_fiado = staticmethod(fs.update_cliente)
+    get_cliente_fiado = staticmethod(fs.get_cliente)
     historial_fiado = staticmethod(fs.historial)
 
     def registrar_abono(self, cliente_id, monto, medio):

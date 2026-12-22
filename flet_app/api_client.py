@@ -152,6 +152,10 @@ class ApiClient:
     def set_pay_method(self, ticket_id, method):
         self._request("PUT", f"/api/tickets/{int(ticket_id)}/pay_method", json={"pay_method": method})
 
+    def set_ticket_cliente(self, ticket_id, cliente_id):
+        self._request("PUT", f"/api/tickets/{int(ticket_id)}/cliente",
+                      json={"cliente_id": int(cliente_id) if cliente_id is not None else None})
+
     # ---------- lineas ----------
     def list_items(self, ticket_id):
         try:
@@ -335,13 +339,31 @@ class ApiClient:
         return self._request("GET", "/api/fiados/clientes",
                              params={"q": q or "", "deuda": "1" if solo_con_deuda else "0"})
 
-    def create_cliente_fiado(self, nombre, telefono=None):
+    def create_cliente_fiado(self, nombre, telefono=None, notas=None):
         """Id del cliente nuevo. Lanza ValueError como el core si el nombre no sirve."""
         try:
-            return self._request("POST", "/api/fiados/clientes", json={"nombre": nombre, "telefono": telefono})["id"]
+            return self._request("POST", "/api/fiados/clientes",
+                                 json={"nombre": nombre, "telefono": telefono, "notas": notas})["id"]
         except ApiError as exc:
             if exc.status in (400, 409):
                 raise ValueError(str(exc)) from exc
+            raise
+
+    def update_cliente_fiado(self, cliente_id, nombre, telefono=None, notas=None):
+        try:
+            return self._request("PUT", f"/api/fiados/clientes/{int(cliente_id)}",
+                                 json={"nombre": nombre, "telefono": telefono, "notas": notas})
+        except ApiError as exc:
+            if exc.status in (400, 409):
+                raise ValueError(str(exc)) from exc
+            raise
+
+    def get_cliente_fiado(self, cliente_id):
+        try:
+            return self._request("GET", f"/api/fiados/clientes/{int(cliente_id)}/ficha")
+        except ApiError as exc:
+            if exc.status == 404:
+                return None
             raise
 
     def historial_fiado(self, cliente_id):

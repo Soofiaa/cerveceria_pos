@@ -170,7 +170,7 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name
+            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name, cliente_fiado_id
               FROM open_tickets
              WHERE id=?
         """, (ticket_id,))
@@ -185,13 +185,14 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
             "pay_method": r[4],
             "pending_total": r[5],
             "table_name": r[6],
+            "cliente_fiado_id": r[7],
         }
 
 def list_open_tickets() -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name
+            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name, cliente_fiado_id
               FROM open_tickets
           ORDER BY updated_at DESC, id DESC
         """)
@@ -204,7 +205,24 @@ def list_open_tickets() -> List[Dict[str, Any]]:
             "pay_method": r[4],
             "pending_total": r[5],
             "table_name": r[6],
+            "cliente_fiado_id": r[7],
         } for r in rows]
+
+def set_ticket_cliente(ticket_id: int, cliente_id: Optional[int]) -> None:
+    """Cliente opcional de ESTE ticket (no de la sesión): al cambiar de
+    ticket/mesa se ve el suyo. None lo quita. No reordena la lista."""
+    exigir_escritura()
+    with get_conn() as con:
+        if not con.execute("SELECT 1 FROM open_tickets WHERE id=?", (int(ticket_id),)).fetchone():
+            raise ValueError("Ticket no existe.")
+        if cliente_id is not None:
+            c = con.execute("SELECT activo FROM clientes_fiado WHERE id=?", (int(cliente_id),)).fetchone()
+            if not c or not c[0]:
+                raise ValueError("El cliente no existe o está desactivado.")
+        con.execute("UPDATE open_tickets SET cliente_fiado_id=? WHERE id=?",
+                    (int(cliente_id) if cliente_id is not None else None, int(ticket_id)))
+        con.commit()
+
 
 # -------- Ítems de ticket --------
 def get_item(item_id: int) -> Optional[Dict[str, Any]]:
