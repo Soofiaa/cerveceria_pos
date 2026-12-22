@@ -2,7 +2,7 @@
 
 Cada metodo es una tarjeta grande tocable con una escena dibujada
 (billete con monedas, tarjeta con chip, maquinita, celular, cuaderno,
-billete + tarjeta), su nombre siempre visible y una ayudita corta. La
+billete + tarjeta), su nombre siempre visible, sin subtexto. La
 seleccionada se marca con borde grueso del tema, fondo suave y check.
 
 Las ilustraciones viven como PNG transparente en base64 de texto en
@@ -21,13 +21,13 @@ import flet as ft
 
 # (valor, etiqueta, ayuda, asset, icono de respaldo)
 METODOS_COBRO = [
-    ("efectivo", "Efectivo", "con vuelto", "efectivo", ft.Icons.PAYMENTS),
-    ("credito", "Crédito", "tarjeta", "credito", ft.Icons.CREDIT_CARD),
-    ("debito", "Débito", "maquinita", "debito", ft.Icons.POINT_OF_SALE),
-    ("transferencia", "Transferencia", "al celular", "transferencia",
+    ("efectivo", "Efectivo", "", "efectivo", ft.Icons.PAYMENTS),
+    ("credito", "Crédito", "", "credito", ft.Icons.CREDIT_CARD),
+    ("debito", "Débito", "", "debito", ft.Icons.POINT_OF_SALE),
+    ("transferencia", "Transferencia", "", "transferencia",
      ft.Icons.PHONE_ANDROID),
-    ("fiado", "Fiado", "anotado", "fiado", ft.Icons.MENU_BOOK),
-    ("mixto", "Mixto", "efectivo + tarjeta", "mixto", ft.Icons.CALL_SPLIT),
+    ("fiado", "Fiado", "", "fiado", ft.Icons.MENU_BOOK),
+    ("mixto", "Mixto", "", "mixto", ft.Icons.CALL_SPLIT),
 ]
 
 _cache = {}
@@ -138,8 +138,6 @@ class SelectorPagos(ft.Container):
                          width=92, height=61),
                 ft.Text(etiqueta, size=13.5, weight=ft.FontWeight.BOLD,
                         color=self.c["text"], text_align=ft.TextAlign.CENTER),
-                ft.Text(ayuda, size=10.5, color=self.c["secondary"],
-                        text_align=ft.TextAlign.CENTER),
             ], spacing=1, tight=True,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER),
             width=ancho, padding=ft.Padding.only(top=8, bottom=7),

@@ -40,12 +40,15 @@ def test_las_seis_ilustraciones_existen_y_son_png():
         assert datos[:8] == b"\x89PNG\r\n\x1a\n"
 
 
-def test_tarjetas_con_etiqueta_y_ayuda_siempre_visibles():
+def test_tarjetas_con_etiqueta_sin_subtexto():
     selector = SelectorPagos(COLORES)
     assert list(selector.tarjetas) == [op[0] for op in METODOS_COBRO]
     textos = _textos(selector)
-    for _valor, etiqueta, ayuda, _asset, _icono in METODOS_COBRO:
-        assert etiqueta in textos and ayuda in textos
+    for _valor, etiqueta, _ayuda, _asset, _icono in METODOS_COBRO:
+        assert etiqueta in textos
+    for subtexto in ("con vuelto", "tarjeta", "maquinita", "al celular",
+                     "anotado", "efectivo + tarjeta"):
+        assert subtexto not in textos
 
 
 def test_seleccionar_cambia_valor_check_y_avisa():

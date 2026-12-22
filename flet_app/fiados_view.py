@@ -263,7 +263,7 @@ class ClientesView(ft.Column):
                              autofocus=True)
         medio = SelectorPagos(
             self.c, value="efectivo", columnas=2, ancho_tarjeta=152,
-            opciones=[("efectivo", "Efectivo", "entra al turno", "efectivo",
+            opciones=[("efectivo", "Efectivo", "", "efectivo",
                        ft.Icons.PAYMENTS),
                       ("tarjeta", "Tarjeta", "maquinita", "debito",
                        ft.Icons.POINT_OF_SALE)])
