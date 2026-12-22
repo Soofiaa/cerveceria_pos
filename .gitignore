@@ -36,3 +36,7 @@ Thumbs.db
 
 # === Logs ===
 *.log
+# Manual de Ayuda: en el repo va solo manual.b64 (texto);
+# los binarios se extraen en runtime a ~/MiPOS/manual-ayuda
+assets/manual/*.webp
+assets/manual/*.pdf
