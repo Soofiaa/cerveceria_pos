@@ -399,7 +399,7 @@ def test_pantalla_cobra_con_descuento_en_caja_cliente(cliente):  # noqa: F811
     asyncio.run(search.on_submit(None))
     _cobrar_btn(page).on_click(None)
     dlg = _dialogs(page)[-1]
-    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "RadioGroup")
+    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
     desc_box = dlg.content.controls[dlg.content.controls.index(metodo) - 1]
     tipo, valor = desc_box.controls[0].controls
     pin = desc_box.controls[2]

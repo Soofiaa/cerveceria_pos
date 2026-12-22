@@ -11,6 +11,7 @@ import flet as ft
 from core import db_manager, envase_service as es
 from core import product_service as ps
 from core import ticket_service as ts
+from flet_app.pagos_view import SelectorPagos
 from tests.test_envases_as import _crear_turno_caja1, _licencia
 from tests.test_envases_as_ui import _btn, _pos_con, _textos, _walk
 
@@ -43,7 +44,7 @@ def _campo(dlg, label):
 
 
 def _radio_grupo(dlg):
-    return [c for c in _walk(dlg) if isinstance(c, ft.RadioGroup)][0]
+    return [c for c in _walk(dlg) if isinstance(c, SelectorPagos)][0]
 
 
 def _total_cobro(dlg):
@@ -226,9 +227,13 @@ def test_neto_negativo_solo_efectivo_y_venta_guarda_el_negativo(temp_db):
     assert _btn(page, "Dividir cuenta").disabled is True
     dlg = _abrir_cobro(page)
     assert _total_cobro(dlg) == "-$700"
-    radios = {r.value: r for r in _walk(dlg) if isinstance(r, ft.Radio)}
-    assert radios["efectivo"].disabled is False
-    assert all(r.disabled for v, r in radios.items() if v != "efectivo")
+    selector = _radio_grupo(dlg)
+    assert selector.tarjetas["efectivo"].on_click is not None
+    assert selector.deshabilitados == set(selector.tarjetas) - {"efectivo"}
+    assert all(t.on_click is None and t.opacity < 1
+               for v, t in selector.tarjetas.items() if v != "efectivo")
+    assert selector.seleccionar("debito") is False
+    assert selector.value == "efectivo"
     assert "Se devuelven $700 en efectivo." in _textos(page)
     _confirmar(dlg)
     v = _venta()

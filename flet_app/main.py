@@ -62,6 +62,7 @@ from flet_app.reportes_view import ReportesView  # noqa: E402
 from flet_app.config_view import ConfigView
 from flet_app.envases_view import MOSTRAR_ENVASES  # noqa: E402
 from flet_app.fiados_view import FiadosView  # noqa: E402
+from flet_app.pagos_view import METODOS_COBRO, SelectorPagos  # noqa: E402
 from flet_app.mesas_view import MesasView, hace_cuanto  # noqa: E402
 from flet_app.compras_view import ComprasView  # noqa: E402
 from flet_app.theme import THEMES, get_theme  # noqa: E402
@@ -2162,15 +2163,15 @@ def main(page: ft.Page, restore=None):
             # Fase AS: con neto negativo (devoluciones > compra) solo se permite efectivo.
             neto_negativo = total < 0
 
-            radios = []
-            for v, label in PAY_METHODS:
-                if v == "fiado" and not fiados_enabled():
-                    continue
-                bloquea = neto_negativo and v != "efectivo"
-                etiqueta = label + (" (bloqueado: devolución supera la compra)" if bloquea else "")
-                radios.append(ft.Radio(value=v, label=etiqueta, label_style=ft.TextStyle(color=TEXT),
-                                       disabled=bloquea))
-            metodo = ft.RadioGroup(value="efectivo", content=ft.Column(radios))
+            # Tarjetas ilustradas grandes (antes radios con texto): misma
+            # interfaz value/on_change, la logica de cobro no cambia. Con
+            # neto negativo solo efectivo; fiado apagado no aparece.
+            opciones = [op for op in METODOS_COBRO
+                        if op[0] != "fiado" or fiados_enabled()]
+            metodo = SelectorPagos(
+                _colors(), opciones=opciones, value="efectivo",
+                deshabilitados=({op[0] for op in opciones if op[0] != "efectivo"}
+                                if neto_negativo else ()))
             recibido = ft.TextField(
                 label="Monto recibido",
                 autofocus=True,
@@ -2321,7 +2322,8 @@ def main(page: ft.Page, restore=None):
 
             dlg = ft.AlertDialog(
                 title=ft.Text("Cobrar" if seleccion is None else "Cobrar subcuenta", color=TEXT),
-                content=ft.Column(content, tight=True, width=380),
+                content=ft.Column(content, tight=True, width=412,
+                                  scroll=ft.ScrollMode.AUTO),
                 bgcolor=WHITE,
             )
 

@@ -270,7 +270,7 @@ def test_ui_cobro_fiado_crea_cliente_ahi_mismo(temp_db, tmp_path, monkeypatch):
                   and getattr(c.content, "value", None) == "Cobrar")
     cobrar.on_click(None)
     (dlg,) = _abiertos(page)
-    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "RadioGroup")
+    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
     confirmar = dlg.actions[0]
     metodo.value = "fiado"
     asyncio.run(metodo.on_change(None))

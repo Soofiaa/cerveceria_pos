@@ -11,6 +11,7 @@ import flet as ft
 from core import licencia as core_licencia
 from core.utils_format import fmt_fecha, fmt_money, parse_money
 from flet_app.api_client import ApiError, SinConexion
+from flet_app.pagos_view import SelectorPagos
 
 
 class FiadosView(ft.Column):
@@ -109,8 +110,12 @@ class FiadosView(ft.Column):
     def open_abono_dialog(self, cliente):
         monto = ft.TextField(label="Monto", value=fmt_money(cliente["saldo"]), keyboard_type=ft.KeyboardType.NUMBER,
                              autofocus=True)
-        medio = ft.RadioGroup(value="efectivo", content=ft.Row([
-            ft.Radio(value="efectivo", label="Efectivo"), ft.Radio(value="tarjeta", label="Tarjeta")]))
+        medio = SelectorPagos(
+            self.c, value="efectivo", columnas=2, ancho_tarjeta=152,
+            opciones=[("efectivo", "Efectivo", "entra al turno", "efectivo",
+                       ft.Icons.PAYMENTS),
+                      ("tarjeta", "Tarjeta", "maquinita", "debito",
+                       ft.Icons.POINT_OF_SALE)])
         error = ft.Text("", color=self.c["danger"])
 
         def guardar(e):
@@ -130,7 +135,8 @@ class FiadosView(ft.Column):
         dlg = ft.AlertDialog(
             modal=True,
             title=ft.Text(f'Abono de {cliente["nombre"]}'),
-            content=ft.Column([ft.Text(f'Deuda: {fmt_money(cliente["saldo"])}'), monto, medio, error], tight=True),
+            content=ft.Column([ft.Text(f'Deuda: {fmt_money(cliente["saldo"])}'), monto, medio, error],
+                              tight=True, width=330),
             actions=[ft.TextButton("Cancelar", on_click=lambda e: (setattr(dlg, "open", False), self._update())),
                      ft.FilledButton("Registrar abono", on_click=guardar)],
         )

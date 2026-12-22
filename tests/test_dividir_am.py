@@ -426,7 +426,7 @@ def test_ui_por_consumo_abre_el_cobro_de_la_subcuenta(temp_db):
     btn.on_click(None)
     cobro = _dialogs(page)[-1]
     assert cobro.title.value == "Cobrar subcuenta"
-    metodo = next(c for c in cobro.content.controls if c.__class__.__name__ == "RadioGroup")
+    metodo = next(c for c in cobro.content.controls if c.__class__.__name__ == "SelectorPagos")
     metodo.value = "debito"
     asyncio.run(metodo.on_change(None))
     asyncio.run(cobro.actions[0].on_click(None))
