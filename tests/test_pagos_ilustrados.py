@@ -60,6 +60,13 @@ def test_seleccionar_cambia_valor_check_y_avisa():
         selector.tarjetas["efectivo"].border.top.width
     # Tocar la misma no vuelve a avisar.
     assert selector.seleccionar("debito") is False and avisos == ["debito"]
+    # Cada tarjeta responde a su on_click, como en la app real: el
+    # handler debe ser async def, no un lambda que devuelve corrutina.
+    for valor in ("credito", "transferencia", "fiado", "mixto", "efectivo"):
+        handler = selector.tarjetas[valor].on_click
+        assert asyncio.iscoroutinefunction(handler)
+        asyncio.run(handler(None))
+        assert selector.value == valor
 
 
 def test_deshabilitada_no_selecciona_y_se_ve_atenuada():
@@ -108,6 +115,9 @@ def test_dialogo_cobrar_tocar_tarjeta_recalcula(cliente):  # noqa: F811
     recibido = dlg.content.controls[dlg.content.controls.index(metodo) + 1]
     assert metodo.value == "efectivo" and recibido.visible is True
     assert dlg.actions[0].disabled is True  # falta monto recibido
+    # El handler debe ser async def: Flet no ejecuta una corrutina
+    # devuelta por un lambda y el toque se perdia (efectivo fijo).
+    assert asyncio.iscoroutinefunction(metodo.tarjetas["debito"].on_click)
     asyncio.run(metodo.tarjetas["debito"].on_click(None))
     assert metodo.value == "debito"
     assert recibido.visible is False

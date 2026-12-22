@@ -99,10 +99,21 @@ class SelectorPagos(ft.Container):
                 return resultado
         return True
 
-    async def _tocar(self, valor):
-        resultado = self.seleccionar(valor)
-        if hasattr(resultado, "__await__"):
-            await resultado
+    def _make_handler(self, valor):
+        # El handler debe ser async def: un lambda que devuelve una
+        # corrutina no se ejecuta en Flet y el toque se pierde (bug
+        # reportado por Sofia: efectivo quedaba fijo).
+        async def handler(e):
+            resultado = self.seleccionar(valor)
+            if hasattr(resultado, "__await__"):
+                await resultado
+            try:
+                if self.page is not None:
+                    self.update()
+            except Exception:
+                pass
+
+        return handler
 
     # -- construccion --
     def _tarjeta(self, opcion, ancho):
@@ -137,7 +148,7 @@ class SelectorPagos(ft.Container):
             tooltip=("Bloqueado: la devolución supera la compra"
                      if deshabilitada else None),
             on_click=(None if deshabilitada
-                      else lambda e, v=valor: self._tocar(v)),
+                      else self._make_handler(valor)),
         )
         self.tarjetas[valor] = tarjeta
         return tarjeta
