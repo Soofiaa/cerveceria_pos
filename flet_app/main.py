@@ -623,7 +623,7 @@ def main(page: ft.Page, restore=None):
         threading.Thread(target=core_dte.procesar_cola, daemon=True).start()
 
     current_view = {"name": "pos"}
-    aviso_stock_mostrado = {"si": False}
+    stock_bajo_state = {"n": 0, "critico": False}  # insignia en Productos, sin popup
 
     current_ticket_id = restore.get("ticket_id")
     # Ultima venta cobrada en esta sesion (para reimprimir o reenviar).
@@ -1668,6 +1668,7 @@ def main(page: ft.Page, restore=None):
         stock_text.value = "\n".join(messages)
         stock_bar.visible = bool(messages)
         refresh_ticket_list()
+        refrescar_insignia_stock()
         page.update()
 
     def ask_delete_item(item_id):
@@ -1908,7 +1909,8 @@ def main(page: ft.Page, restore=None):
 
     # ---------- Vista Productos (Fase 2) ----------
     # Al crear/editar/quitar un producto, la grilla del POS se actualiza.
-    productos_view = ProductosView(page, on_products_changed=refresh_grid, backend=backend)
+    productos_view = ProductosView(
+        page, on_products_changed=lambda: (refresh_grid(), refrescar_insignia_stock()), backend=backend)
 
     # ---------- Busqueda ----------
     @guarded
@@ -3188,9 +3190,7 @@ def main(page: ft.Page, restore=None):
         (nav_rep_btn, "reportes", "Reportes", ft.Icons.BAR_CHART),
         (nav_cfg_btn, "config", "Configuración", ft.Icons.SETTINGS_OUTLINED),
     )
-    # Caja cliente: Productos sigue oculta (lee la base local). Reportes va por la API (Fase 5.2).
-    if backend.is_remote:
-        nav_prod_btn.visible = False
+    # Caja cliente: Productos se ve solo lectura con datos de la Caja 1.
     if not fiados_enabled():
         # Con saldos pendientes la pestaña queda visible para registrar abonos;
         # lo que se apaga es fiar de nuevo (opción de cobro y servicios).
@@ -3205,16 +3205,37 @@ def main(page: ft.Page, restore=None):
         for btn, name, label, icon in tabs:
             on = name == active
             fg = PRIMARY_TEXT if on else MUTED
-            btn.content = ft.Row(
-                [
-                    ft.Icon(icon, size=19, color=fg),
-                    ft.Text(label, color=fg, weight=ft.FontWeight.BOLD, size=14),
-                ],
-                spacing=8,
-                tight=True,
-            )
+            controles = [
+                ft.Icon(icon, size=19, color=fg),
+                ft.Text(label, color=fg, weight=ft.FontWeight.BOLD, size=14),
+            ]
+            if name == "productos" and stock_bajo_state["n"]:
+                controles.append(ft.Container(
+                    content=ft.Text(str(stock_bajo_state["n"]), color="#ffffff", size=11,
+                                    weight=ft.FontWeight.W_800),
+                    bgcolor="#c0392b" if stock_bajo_state["critico"] else "#d97706",
+                    border_radius=999,
+                    padding=ft.Padding.symmetric(horizontal=7, vertical=1),
+                    tooltip=f'{stock_bajo_state["n"]} producto(s) con stock bajo',
+                ))
+            btn.content = ft.Row(controles, spacing=8, tight=True)
             btn.bgcolor = PRIMARY if on else None
             btn.padding = ft.Padding.symmetric(horizontal=16, vertical=10)
+
+    def refrescar_insignia_stock():
+        """Insignia de stock bajo en Productos: ambar, roja si alguno llego a 0.
+        Sin dato (sin conexion, sin inventario, Developer) no hay insignia."""
+        n, critico = 0, False
+        if not core_session.es_developer() and inventario_on():
+            try:
+                bajos = backend.list_low_stock_products()
+                n = len(bajos)
+                critico = any(int(p.get("stock") or 0) <= 0 for p in bajos)
+            except Exception:
+                n, critico = 0, False
+        if (n, critico) != (stock_bajo_state["n"], stock_bajo_state["critico"]):
+            stock_bajo_state.update(n=n, critico=critico)
+            paint_tabs(current_view["name"])
 
     def _colors():
         """Paleta activa como diccionario para las vistas nuevas."""
@@ -3326,7 +3347,7 @@ def main(page: ft.Page, restore=None):
     config_card = _card(config_view, expand=True)
     fiados_view = FiadosView(page, _colors(), backend)
     fiados_card = _card(fiados_view, expand=True)
-    compras_view = ComprasView(page, _colors(), backend)
+    compras_view = ComprasView(page, _colors(), backend, on_stock_changed=refrescar_insignia_stock)
     compras_card = _card(compras_view, expand=True)
 
     async def open_table_from_mesas(name):
@@ -3346,8 +3367,6 @@ def main(page: ft.Page, restore=None):
         # Developer: sin permiso a nada más que Boleta electrónica.
         for btn, *_ in tabs:
             btn.visible = not dev
-        if backend.is_remote:
-            nav_prod_btn.visible = False
         nav_rep_btn.visible = admin and not dev  # Reportes trae ganancia y margen
         nav_cfg_btn.visible = admin and not dev
         nav_com_btn.visible = admin and not dev and inventario_on()  # Fase AD: compras solo admin; Fase AN: con inventario
@@ -3358,7 +3377,7 @@ def main(page: ft.Page, restore=None):
         paint_licencia_badge()
         if dev:
             lic_badge.visible = False
-        productos_view.set_read_only(read_only() or not admin)  # cajero: ver productos y stock
+        productos_view.set_read_only(read_only() or not admin or backend.is_remote)  # cajero/caja adicional: solo ver
         config_view.refresh_boleta_session()
         if dev:
             apply_view("config")
@@ -3384,7 +3403,7 @@ def main(page: ft.Page, restore=None):
                 page, _colors(), on_done=lambda tipo: _pedir_turno_si_falta())
             return
         _pedir_turno_si_falta()
-        _avisar_stock_bajo()
+        refrescar_insignia_stock()  # sin popup: solo la insignia en Productos
 
     def _pedir_turno_si_falta():
         # Fase Y: tras login, si no hay turno abierto, pedir fondo inicial.
@@ -3395,20 +3414,6 @@ def main(page: ft.Page, restore=None):
             sin_turno = False  # sin conexion o caja rechazada: no se abre turno (ya se ve el motivo)
         if sin_turno:
             turnos_view.open_turn_dialog(page, lambda: page.update(), backend)
-
-    def _avisar_stock_bajo():
-        """Una vez por sesion, solo admin con inventario y en la Caja 1."""
-        if aviso_stock_mostrado["si"] or backend.is_remote:
-            return
-        if not core_session.es_admin() or not inventario_on() or any_dialog_open():
-            return
-        try:
-            texto = aviso_stock_bajo(core_products.list_low_stock_products())
-        except Exception:
-            return  # el aviso nunca bloquea la entrada
-        if texto:
-            aviso_stock_mostrado["si"] = True
-            show_message(texto)
 
     async def _atajos_teclado(e):
         accion = atajo_accion(getattr(e, "key", ""), any_dialog_open(), current_view["name"])
@@ -3434,8 +3439,6 @@ def main(page: ft.Page, restore=None):
         """Muestra la vista `name` en el area central (sin foco)."""
         if core_session.es_developer():
             name = "config"  # Developer: solo Boleta electrónica
-        if backend.is_remote and name == "productos":
-            name = "pos"
         if name in ("reportes", "compras") and not core_session.es_admin():
             name = "pos"  # Fase W: solo admin (ganancia, licencia); Fase AD: compras
         if name == "config" and not (core_session.es_admin() or core_session.es_developer()):
@@ -3446,6 +3449,7 @@ def main(page: ft.Page, restore=None):
         if name == "compras" and not nav_com_btn.visible:
             name = "pos"  # Fase AN: sin inventario no hay pestaña Compras
         current_view["name"] = name
+        refrescar_insignia_stock()
         paint_tabs(name)
         if name == "mesas":
             content_area.controls = [mesas_card]

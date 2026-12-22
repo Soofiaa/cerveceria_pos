@@ -244,7 +244,12 @@ def create_app():
     # ---------- Productos ----------
     @app.get("/api/products")
     def products():
-        return jsonify(ps.list_products(request.args.get("q", "")))
+        return jsonify(ps.list_products(request.args.get("q", ""),
+                                        incluir_inactivos=request.args.get("incluir_inactivos") == "1"))
+
+    @app.get("/api/products/low-stock")
+    def products_low_stock():
+        return jsonify(ps.list_low_stock_products())
 
     @app.get("/api/inventory")
     def inventory():

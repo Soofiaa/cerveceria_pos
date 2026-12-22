@@ -92,8 +92,12 @@ class ApiClient:
             raise
 
     # ---------- productos ----------
-    def list_products(self, q=""):
-        return self._request("GET", "/api/products", params={"q": q or ""})
+    def list_products(self, q="", incluir_inactivos=False):
+        return self._request("GET", "/api/products",
+                             params={"q": q or "", "incluir_inactivos": "1" if incluir_inactivos else ""})
+
+    def list_low_stock_products(self):
+        return self._request("GET", "/api/products/low-stock")
 
     def find_product_by_exact_code_or_name(self, q):
         return self._request("GET", "/api/products/exact", params={"q": q or ""})

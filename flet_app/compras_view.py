@@ -33,9 +33,10 @@ def _leer_cantidad(txt, sale_mode):
 
 
 class ComprasView(ft.Column):
-    def __init__(self, page, colors, backend):
+    def __init__(self, page, colors, backend, on_stock_changed=None):
         super().__init__(expand=True, spacing=12)
         self._page, self.c, self.backend = page, colors, backend
+        self.on_stock_changed = on_stock_changed
         self.read_only = False
         self.lineas = []  # [(producto, campo_qty, campo_costo)] de la compra nueva
 
@@ -132,6 +133,8 @@ class ComprasView(ft.Column):
                 return
             self.load_data()
             self.show_detalle(compra_id)
+            if self.on_stock_changed:
+                self.on_stock_changed()
 
         dlg = ft.AlertDialog(
             modal=True, title=self._t(f"¿Anular la compra #{compra_id}?"),
@@ -376,6 +379,8 @@ class ComprasView(ft.Column):
             self._update()
             return
         self.lineas = []
+        if self.on_stock_changed:
+            self.on_stock_changed()
         self.load_data()
         self.show_detalle(res["id"])
         if res.get("avisos"):
@@ -450,6 +455,8 @@ class ComprasView(ft.Column):
                 self._update()
                 return
             dlg.open = False
+            if self.on_stock_changed:
+                self.on_stock_changed()
             self.show_kardex(p["id"])
 
         dlg = ft.AlertDialog(

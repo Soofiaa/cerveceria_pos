@@ -508,14 +508,15 @@ def test_guardar_en_modo_server_no_borra_una_direccion_anterior(temp_db, tmp_pat
     assert cfg["mode"] == "standalone" and cfg["server_url"] == "http://10.0.0.5:8780"
 
 
-def test_cliente_muestra_solo_pos_y_configuracion(cliente):
+def test_cliente_muestra_productos_solo_lectura(cliente):
     page = FakePage()
     pos_main.main(page)
-    assert _tab(page, "Productos").visible is False and _tab(page, "Reportes").visible is not False
+    # Productos se ve en la caja adicional (insignia de stock bajo incluida),
+    # pero solo lectura y con datos de la Caja 1, nunca de una base local.
+    assert _tab(page, "Productos").visible is not False and _tab(page, "Reportes").visible is not False
     assert _tab(page, "POS").visible is not False and _tab(page, "Configuración").visible is not False
-    # aunque se fuerce, no se carga una vista que leeria la base local
     asyncio.run(_tab(page, "Productos").on_click(None))
-    assert len(_area(page).controls) == 2                 # sigue en el POS (columna + total)
+    assert len(_area(page).controls) == 1                 # vista Productos
 
 
 def test_la_caja_cliente_abre_aunque_la_caja_1_este_apagada(cliente):
