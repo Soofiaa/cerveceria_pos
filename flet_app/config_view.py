@@ -28,7 +28,6 @@ from core.utils_format import fmt_fecha_hora
 from flet_app import boletas as bol
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
-from flet_app import primer_inicio
 from flet_app.envases_view import MOSTRAR_ENVASES, EnvasesConfig
 from flet_app.theme import THEMES
 
@@ -104,10 +103,12 @@ class ConfigView(ft.Column):
         _cfg, boleta_cfg, smtp_cfg = bol.load_settings()
         self._smtp_cfg = smtp_cfg
         server_cfg = {}
+        self._server_cfg = server_cfg
         business_note = ""
         if self.is_remote:
             try:
                 server_cfg = self.backend.config()
+                self._server_cfg = server_cfg
                 business_note = "Los datos del negocio se editan en la Caja 1."
             except (SinConexion, ApiError):
                 business_note = "Sin conexión con la Caja 1."
@@ -439,13 +440,27 @@ class ConfigView(ft.Column):
              ft.Text("Los envases se configuran en la Caja 1.", size=12, color=colors["secondary"])], tight=True)
         self.envases_box.visible = MOSTRAR_ENVASES
 
-        # Tipo de negocio: reaplicar el perfil de primer inicio sin borrar datos.
-        self.tipo_negocio_lbl = ft.Text("", size=13, color=colors["text"])
-        self.btn_tipo_negocio = ft.OutlinedButton(
-            "Cambiar tipo de negocio", icon=ft.Icons.STOREFRONT, height=48,
-            on_click=lambda e: primer_inicio.abrir_dialogo_tipo_negocio(
-                page, self.colors, on_done=self._tipo_negocio_aplicado))
-        self._show_tipo_negocio()
+        # Modo de trabajo: Modo local / Modo restorán, cambiable sin borrar datos.
+        self.modo_btns = {}
+        modo_row = ft.Row(spacing=10)
+        for modo, datos in core_config.MODOS.items():
+            btn = ft.OutlinedButton(
+                content=ft.Column([
+                    ft.Text(datos["etiqueta"], size=15, weight=ft.FontWeight.BOLD,
+                            color=colors["text"]),
+                    ft.Text(datos["descripcion"], size=12, color=colors["secondary"]),
+                ], tight=True, spacing=2),
+                height=76, expand=True, disabled=self.is_remote,
+                on_click=lambda e, m=modo: self._aplicar_modo(m))
+            self.modo_btns[modo] = btn
+            modo_row.controls.append(btn)
+        self.modo_box = ft.Column([
+            _caps("Modo de trabajo", colors), modo_row,
+            ft.Text("El modo se cambia en la Caja 1." if self.is_remote else
+                    "Se puede cambiar cuando quieras. No borra productos ni ventas.",
+                    size=12, color=colors["secondary"]),
+        ], tight=True, spacing=8)
+        self._paint_modo()
 
         self.msg = ft.Text("", color=colors["secondary"])
         self.btn_guardar = ft.FilledButton("Guardar", on_click=self._ask_save)
@@ -456,7 +471,7 @@ class ConfigView(ft.Column):
                 _caps("Datos del negocio", colors), self.business_note, self.in_name,
                 ft.Row([self.in_rut, self.in_phone], spacing=12), self.in_address,
                 ft.Row([self.in_logo, self.btn_logo], spacing=12),
-                self.tipo_negocio_lbl, self.btn_tipo_negocio, ft.Divider(),
+                self.modo_box, ft.Divider(),
                 _caps("Tema visual", colors), self.theme_row,
             ], tight=True, spacing=10),
             "Venta": ft.Column([
@@ -522,16 +537,49 @@ class ConfigView(ft.Column):
                 color=c["primary_text"] if activa else c["text"],
             )
 
-    def _show_tipo_negocio(self):
-        tipo = core_config.load_config().get("tipo_negocio") or ""
-        etiqueta = core_config.ETIQUETAS_NEGOCIO.get(tipo, "sin elegir")
-        self.tipo_negocio_lbl.value = f"Tipo de negocio: {etiqueta}"
+    def _modo_actual(self):
+        if self.is_remote:
+            # La caja adicional no elige: muestra el modo de la Caja 1 (mesas on/off).
+            if "tables_enabled" not in self._server_cfg:
+                return None
+            return "restoran" if self._server_cfg.get("tables_enabled") else "local"
+        return core_config.modo_de_config(core_config.load_config())
 
-    def _tipo_negocio_aplicado(self, tipo):
-        self._show_tipo_negocio()
-        self.msg.value = "Tipo de negocio aplicado. Revisa la pestaña Venta."
+    def _paint_modo(self):
+        actual = self._modo_actual()
+        c = self.colors
+        for modo, btn in self.modo_btns.items():
+            elegido = modo == actual
+            btn.style = ft.ButtonStyle(
+                bgcolor=c["surface2"] if elegido else c["surface"],
+                side=ft.BorderSide(width=2 if elegido else 1,
+                                   color=c["primary"] if elegido else c["border"]),
+                shape=ft.RoundedRectangleBorder(radius=12),
+            )
+
+    def _aplicar_modo(self, modo):
+        if self.is_remote:
+            return
+        try:
+            cfg = core_config.aplicar_modo(core_config.load_config(), modo)
+            core_config.save_config(cfg)
+        except Exception as ex:  # solo lectura u otro rechazo: se muestra, no se aplica
+            self.msg.value = str(getattr(ex, "mensaje", ex))
+            self.msg.color = self.colors["danger"]
+            self._page.update()
+            return
+        # Sincronizar los controles de Venta: si no, un Guardar posterior
+        # reescribiría mesas/página/fiados/inventario con los valores viejos.
+        self.sw_tables.value = bool(cfg.get("tables_enabled"))
+        self.dd_pagina.value = cfg.get("pagina_inicial") or "productos"
+        self.sw_fiados.value = bool(cfg.get("fiados_enabled", True))
+        self.sw_inventario.value = core_config.inventario_enabled(cfg)
+        self._paint_modo()
+        self.msg.value = (f"{core_config.MODOS[modo]['etiqueta']} aplicado. "
+                          "Revisa la pestaña Venta.")
+        self.msg.color = self.colors["primary"]
         if self._on_saved:
-            self._on_saved(core_config.load_config())
+            self._on_saved(cfg)
         self._page.update()
 
     def _field(self, label, value, width=400, disabled=False):
@@ -1113,6 +1161,7 @@ class ConfigView(ft.Column):
         """Repinta los colores de la vista sin tocar los valores escritos."""
         self.colors = colors
         self._paint_theme_buttons()
+        self._paint_modo()
         self.msg.color = colors["secondary"]
         for tf in (self.in_name, self.in_rut, self.in_address, self.in_phone, self.in_logo,
                    self.in_host, self.in_port, self.in_smtp_host, self.in_smtp_port,

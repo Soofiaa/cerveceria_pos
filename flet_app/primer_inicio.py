@@ -1,31 +1,24 @@
-"""Primer inicio: preguntar el tipo de negocio y aplicar su perfil.
+"""Primer inicio: elegir Modo local o Modo restorán y aplicar su perfil.
 
 Se muestra una vez, en instalación nueva, tras el login del admin y antes de
-abrir turno. También se puede reabrir desde Configuración para cambiar el
-perfil sin borrar productos ni ventas.
+abrir turno. Después se puede cambiar en Configuración → Negocio, sin borrar
+productos ni ventas.
 """
 
 import flet as ft
 
 from core import config as core_config
 
-DESCRIPCIONES = {
-    "almacen": "Venta por mostrador, fiados e inventario activados, sin mesas.",
-    "cerveceria": "Venta por mostrador y por peso, fiados e inventario, sin mesas.",
-    "restoran": "Mesas activadas y la app parte en el salón, para dividir cuentas.",
-    "otro": "Sin cambios: configuras todo a tu manera en Configuración.",
-}
-
 
 def abrir_dialogo_tipo_negocio(page, colors, on_done=None):
-    """Diálogo modal con los tres perfiles. Al elegir, guarda y llama on_done(tipo)."""
+    """Diálogo modal con los dos modos. Al elegir, guarda y llama on_done(modo)."""
     dlg = ft.AlertDialog(modal=True, bgcolor=colors["surface"])
     msg = ft.Text("", size=12, color=colors["danger"], visible=False)
 
-    def elegir(tipo):
+    def elegir(modo):
         def handler(e=None):
             try:
-                cfg = core_config.aplicar_perfil_negocio(core_config.load_config(), tipo)
+                cfg = core_config.aplicar_modo(core_config.load_config(), modo)
                 core_config.save_config(cfg)
             except Exception as ex:  # solo lectura u otro rechazo: se muestra y no se cierra
                 msg.value = str(getattr(ex, "mensaje", ex))
@@ -35,22 +28,23 @@ def abrir_dialogo_tipo_negocio(page, colors, on_done=None):
             dlg.open = False
             page.update()
             if on_done:
-                on_done(tipo)
+                on_done(modo)
         return handler
 
     opciones = []
-    for tipo, etiqueta in core_config.ETIQUETAS_NEGOCIO.items():
+    for modo, datos in core_config.MODOS.items():
         opciones.append(ft.OutlinedButton(
             content=ft.Column([
-                ft.Text(etiqueta, size=15, weight=ft.FontWeight.BOLD, color=colors["text"]),
-                ft.Text(DESCRIPCIONES[tipo], size=12, color=colors["secondary"]),
+                ft.Text(datos["etiqueta"], size=16, weight=ft.FontWeight.BOLD, color=colors["text"]),
+                ft.Text(datos["descripcion"], size=12, color=colors["secondary"]),
             ], tight=True, spacing=2),
-            width=460, height=64, on_click=elegir(tipo),
+            width=460, height=72, on_click=elegir(modo),
         ))
-    dlg.title = ft.Text("¿Qué tipo de negocio es?", color=colors["text"])
+    dlg.title = ft.Text("Modo de trabajo", color=colors["text"])
     dlg.content = ft.Column(
         [ft.Text("Con esto Mi POS se configura solo para tu local. "
-                 "Puedes cambiarlo después en Configuración.", size=13, color=colors["secondary"])]
+                 "Se puede cambiar cuando quieras en Configuración → Negocio, "
+                 "y no borra productos ni ventas.", size=13, color=colors["secondary"])]
         + opciones + [msg],
         tight=True, spacing=10, width=480,
     )

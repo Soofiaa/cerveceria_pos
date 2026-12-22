@@ -44,3 +44,70 @@ def test_tema_segun_tipo():
     assert config.aplicar_perfil_negocio(base, "cerveceria")["theme"] == "cerveceria"
     assert config.aplicar_perfil_negocio(base, "restoran")["theme"] == "cafe"
     assert config.aplicar_perfil_negocio(base, "otro")["theme"] == base["theme"]
+
+
+def test_modo_local_y_restoran():
+    base = copy.deepcopy(config.DEFAULT_CONFIG)
+    local = config.aplicar_modo(base, "local")
+    assert config.modo_de_config(local) == "local"
+    assert local["tables_enabled"] is False and config.pagina_inicial(local) == "productos"
+    restoran = config.aplicar_modo(local, "restoran")
+    assert config.modo_de_config(restoran) == "restoran"
+    assert restoran["tables_enabled"] is True and config.pagina_inicial(restoran) == "mesas"
+    # Cambiar de vuelta no borra otros ajustes ni el tema elegido.
+    restoran["theme"] = "rosa"
+    vuelta = config.aplicar_modo(restoran, "local")
+    assert vuelta["tables_enabled"] is False and vuelta["theme"] == "rosa"
+
+
+def test_modo_configs_viejas():
+    assert config.modo_de_config({"tipo_negocio": "almacen"}) == "local"
+    assert config.modo_de_config({"tipo_negocio": "cerveceria"}) == "local"
+    assert config.modo_de_config({"tipo_negocio": "restoran"}) == "restoran"
+    assert config.modo_de_config({"tipo_negocio": "otro"}) is None
+    assert config.modo_de_config({"tipo_negocio": ""}) is None
+    # Cervecería que elige Modo local conserva su tipo y tema.
+    cfg = {"tipo_negocio": "cerveceria", "theme": "cerveceria"}
+    nueva = config.aplicar_modo(cfg, "local")
+    assert nueva["tipo_negocio"] == "cerveceria" and nueva["theme"] == "cerveceria"
+
+
+def test_modo_desconocido_rechaza():
+    with pytest.raises(ValueError):
+        config.aplicar_modo({}, "casino")
+
+
+def test_config_selector_modo_local_restoran(temp_db, tmp_path, monkeypatch):
+    from flet_app import boletas as bol
+    from flet_app.backend import LocalBackend
+    from flet_app.config_view import ConfigView
+    from flet_app.theme import get_theme
+    from tests.test_mesas_r import FakePage
+    monkeypatch.setattr(config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    monkeypatch.setattr(bol, "list_windows_printers", lambda: [])
+    config.save_config(dict(config.DEFAULT_CONFIG, tipo_negocio="cerveceria"))
+    view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None,
+                      backend=LocalBackend())
+    assert set(view.modo_btns) == {"local", "restoran"}
+    assert view._modo_actual() == "local"  # cervecería cuenta como local
+    view.modo_btns["restoran"].on_click(None)
+    cfg = config.load_config()
+    assert cfg["tables_enabled"] is True and cfg["pagina_inicial"] == "mesas"
+    assert view.sw_tables.value is True and view.dd_pagina.value == "mesas"
+    view.modo_btns["local"].on_click(None)
+    cfg = config.load_config()
+    assert cfg["tables_enabled"] is False and cfg["pagina_inicial"] == "productos"
+    assert view.sw_tables.value is False and view.dd_pagina.value == "productos"
+
+
+def test_dialogo_primer_inicio_dos_modos(temp_db, tmp_path, monkeypatch):
+    from flet_app import primer_inicio
+    from flet_app.theme import get_theme
+    from tests.test_mesas_r import FakePage
+    monkeypatch.setattr(config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    config.save_config(dict(config.DEFAULT_CONFIG))
+    page = FakePage()
+    dlg = primer_inicio.abrir_dialogo_tipo_negocio(page, get_theme("lila"))
+    textos = [c.content.controls[0].value for c in dlg.content.controls
+              if hasattr(c, "content") and hasattr(c.content, "controls")]
+    assert textos == ["Modo local", "Modo restorán"]
