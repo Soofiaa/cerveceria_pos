@@ -5,10 +5,12 @@ anulacion, y el kardex de un producto (con ajuste y merma). Los datos vienen
 del backend: base local en la Caja 1, API en una caja cliente.
 """
 
+import webbrowser
+
 import flet as ft
 
 from core import licencia as core_licencia
-from core.compras_service import TIPOS, aviso_costo
+from core.compras_service import TIPOS, aviso_costo, url_sitio
 from core.utils_format import fmt_fecha, fmt_money, parse_money
 from core.venta_peso import PESO, fmt_precio, fmt_qty, line_total, parse_peso
 from flet_app.api_client import ApiError, SinConexion
@@ -31,9 +33,10 @@ def _leer_cantidad(txt, sale_mode):
 
 
 class ComprasView(ft.Column):
-    def __init__(self, page, colors, backend):
+    def __init__(self, page, colors, backend, on_stock_changed=None):
         super().__init__(expand=True, spacing=12)
         self._page, self.c, self.backend = page, colors, backend
+        self.on_stock_changed = on_stock_changed
         self.read_only = False
         self.lineas = []  # [(producto, campo_qty, campo_costo)] de la compra nueva
 
@@ -42,11 +45,13 @@ class ComprasView(ft.Column):
         self.detalle = ft.Column(expand=True, spacing=8, scroll=ft.ScrollMode.AUTO)
         self.btn_nueva = ft.FilledButton("Nueva compra", icon=ft.Icons.ADD_SHOPPING_CART,
                                          on_click=lambda e: self.show_nueva())
+        self.btn_proveedores = ft.OutlinedButton("Proveedores", icon=ft.Icons.STOREFRONT,
+                                                 on_click=lambda e: self.show_proveedores())
         self.buscar_kardex = ft.TextField(label="Kardex: código o nombre", dense=True, width=260,
                                           prefix_icon=ft.Icons.SEARCH, on_submit=lambda e: self.show_kardex_buscar())
         self.controls = [
             ft.Row([ft.Text("Compras", size=22, weight=ft.FontWeight.BOLD, color=colors["text"]),
-                    ft.Row([self.buscar_kardex, self.btn_nueva], spacing=8)],
+                    ft.Row([self.buscar_kardex, self.btn_proveedores, self.btn_nueva], spacing=8)],
                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
             self.msg,
             ft.Row([ft.Container(self.lista, width=360), ft.VerticalDivider(width=1), self.detalle],
@@ -128,6 +133,8 @@ class ComprasView(ft.Column):
                 return
             self.load_data()
             self.show_detalle(compra_id)
+            if self.on_stock_changed:
+                self.on_stock_changed()
 
         dlg = ft.AlertDialog(
             modal=True, title=self._t(f"¿Anular la compra #{compra_id}?"),
@@ -139,8 +146,131 @@ class ComprasView(ft.Column):
         dlg.open = True
         self._update()
 
+    # ---------- proveedores ----------
+    def _abrir(self, url):
+        try:
+            webbrowser.open(url)
+        except Exception:
+            self.msg.value = f"No pude abrir {url}."
+            self._update()
+
+    def show_proveedores(self, q=""):
+        self.msg.value = ""
+        try:
+            proveedores = self.backend.list_proveedores(q, incluir_inactivos=True)
+        except _ERRORES as exc:
+            self.detalle.controls = [self._t(_msg(exc), color=self.c["danger"])]
+            self._update()
+            return
+        self.buscar_prov = ft.TextField(label="Buscar proveedor", value=q, dense=True, width=280,
+                                        prefix_icon=ft.Icons.SEARCH,
+                                        on_submit=lambda e: self.show_proveedores(self.buscar_prov.value or ""))
+        filas = []
+        for prov in proveedores:
+            subtitulo = " · ".join(x for x in (prov.get("contacto"), prov.get("telefono"),
+                                               prov.get("correo")) if x)
+            filas.append(ft.ListTile(
+                title=self._t(prov["nombre"] + ("" if prov["activo"] else " (desactivado)"),
+                              weight=ft.FontWeight.W_600),
+                subtitle=self._t(subtitulo or "Sin datos de contacto", color=self.c["secondary"]),
+                data=prov["id"], on_click=lambda e, pid=prov["id"]: self.show_proveedor(pid)))
+        self.detalle.controls = [
+            self._t("Proveedores", size=18, weight=ft.FontWeight.BOLD),
+            ft.Row([self.buscar_prov,
+                    ft.FilledButton("Nuevo proveedor", icon=ft.Icons.ADD, disabled=self.read_only,
+                                    on_click=lambda e: self.show_proveedor())], wrap=True),
+            *(filas or [self._t("Aún no hay proveedores. Crea el primero con «Nuevo proveedor».",
+                                color=self.c["secondary"])]),
+        ]
+        self._update()
+
+    def show_proveedor(self, proveedor_id=None):
+        prov = None
+        if proveedor_id is not None:
+            try:
+                prov = self.backend.get_proveedor(proveedor_id)
+            except _ERRORES as exc:
+                self.detalle.controls = [self._t(_msg(exc), color=self.c["danger"])]
+                self._update()
+                return
+        prov = prov or {}
+        def campo(clave, etiqueta, **kw):
+            return ft.TextField(label=etiqueta, value=prov.get(clave) or "", dense=True,
+                                width=kw.pop("width", 320), disabled=self.read_only, **kw)
+        self.prov_campos = {
+            "nombre": campo("nombre", "Nombre *"),
+            "rut": campo("rut", "RUT"),
+            "telefono": campo("telefono", "Teléfono / WhatsApp"),
+            "contacto": campo("contacto", "Persona de contacto"),
+            "correo": campo("correo", "Correo"),
+            "sitio_web": campo("sitio_web", "Sitio web (ej.: distribuidora.cl)"),
+            "direccion": campo("direccion", "Dirección", width=520),
+            "notas": campo("notas", "Notas (reparto, pedido mínimo, plazo…)", width=520,
+                           multiline=True, min_lines=2, max_lines=4),
+        }
+        self.prov_activo = ft.Switch(label="Proveedor activo", value=prov.get("activo", True),
+                                     disabled=self.read_only)
+        self.prov_error = ft.Text("", color=self.c["danger"])
+        acciones = []
+        if prov.get("telefono"):
+            acciones.append(ft.OutlinedButton("Llamar", icon=ft.Icons.CALL,
+                                              on_click=lambda e: self._abrir(f"tel:{prov['telefono']}")))
+        if prov.get("correo"):
+            acciones.append(ft.OutlinedButton("Correo", icon=ft.Icons.EMAIL,
+                                              on_click=lambda e: self._abrir(f"mailto:{prov['correo']}")))
+        if prov.get("sitio_web"):
+            acciones.append(ft.OutlinedButton("Sitio web", icon=ft.Icons.LANGUAGE,
+                                              on_click=lambda e: self._abrir(url_sitio(prov["sitio_web"]))))
+        if proveedor_id is not None:
+            acciones.append(ft.FilledButton("Nueva compra", icon=ft.Icons.ADD_SHOPPING_CART,
+                                            disabled=self.read_only or not prov.get("activo", True),
+                                            on_click=lambda e: self.show_nueva(proveedor_id)))
+        controles = [
+            self._t("Nuevo proveedor" if proveedor_id is None else f'Proveedor · {prov["nombre"]}',
+                    size=18, weight=ft.FontWeight.BOLD),
+            ft.Row([self.prov_campos["nombre"], self.prov_campos["rut"]], wrap=True),
+            ft.Row([self.prov_campos["contacto"], self.prov_campos["telefono"]], wrap=True),
+            ft.Row([self.prov_campos["correo"], self.prov_campos["sitio_web"]], wrap=True),
+            self.prov_campos["direccion"], self.prov_campos["notas"], self.prov_activo,
+            self.prov_error,
+            ft.Row([ft.FilledButton("Guardar proveedor", icon=ft.Icons.SAVE, disabled=self.read_only,
+                                    on_click=lambda e: self._guardar_proveedor(proveedor_id)),
+                    ft.TextButton("Volver", on_click=lambda e: self.show_proveedores())], wrap=True),
+        ]
+        if acciones:
+            controles.append(ft.Row(acciones, wrap=True))
+        if proveedor_id is not None:
+            controles.append(self._t("Qué le compramos y a qué precio", size=16, weight=ft.FontWeight.BOLD))
+            productos = prov.get("productos") or []
+            if not productos:
+                controles.append(self._t("Todavía no hay compras registradas a este proveedor.",
+                                         color=self.c["secondary"]))
+            for item in productos:
+                anterior = (f' · antes {fmt_precio(item["costo_anterior"], item["sale_mode"])}'
+                            f' ({fmt_fecha(item["fecha_anterior"])})' if item.get("costo_anterior") is not None else "")
+                controles.append(self._t(
+                    f'{item["product_name"]}: último {fmt_precio(item["ultimo_costo"], item["sale_mode"])}'
+                    f' ({fmt_fecha(item["ultima_fecha"])}){anterior} · '
+                    f'{item["veces"]} {"vez" if item["veces"] == 1 else "veces"} · '
+                    f'total {fmt_qty(item["cantidad_total"], item["sale_mode"])}'))
+        self.detalle.controls = controles
+        self._update()
+
+    def _guardar_proveedor(self, proveedor_id):
+        datos = {k: (campo.value or "").strip() or None for k, campo in self.prov_campos.items()}
+        try:
+            if proveedor_id is None:
+                proveedor_id = self.backend.create_proveedor(**datos)
+            else:
+                self.backend.update_proveedor(proveedor_id, activo=bool(self.prov_activo.value), **datos)
+        except _ERRORES as exc:
+            self.prov_error.value = _msg(exc)
+            self._update()
+            return
+        self.show_proveedor(proveedor_id)
+
     # ---------- compra nueva ----------
-    def show_nueva(self):
+    def show_nueva(self, proveedor_id=None):
         self.lineas = []
         self.msg.value = ""
         try:
@@ -148,7 +278,8 @@ class ComprasView(ft.Column):
         except _ERRORES as exc:
             self.msg.value = _msg(exc)
             proveedores = []
-        self.in_prov = ft.Dropdown(label="Proveedor (opcional)", width=260, value="", options=[
+        self.in_prov = ft.Dropdown(label="Proveedor (opcional)", width=260,
+                                   value=str(proveedor_id) if proveedor_id else "", options=[
             ft.DropdownOption(key="", text="Sin proveedor"),
             *[ft.DropdownOption(key=str(p["id"]), text=p["nombre"]) for p in proveedores]])
         self.in_nuevo_prov = ft.TextField(label="o proveedor nuevo", width=200, dense=True)
@@ -248,6 +379,8 @@ class ComprasView(ft.Column):
             self._update()
             return
         self.lineas = []
+        if self.on_stock_changed:
+            self.on_stock_changed()
         self.load_data()
         self.show_detalle(res["id"])
         if res.get("avisos"):
@@ -322,6 +455,8 @@ class ComprasView(ft.Column):
                 self._update()
                 return
             dlg.open = False
+            if self.on_stock_changed:
+                self.on_stock_changed()
             self.show_kardex(p["id"])
 
         dlg = ft.AlertDialog(

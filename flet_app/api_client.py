@@ -92,8 +92,12 @@ class ApiClient:
             raise
 
     # ---------- productos ----------
-    def list_products(self, q=""):
-        return self._request("GET", "/api/products", params={"q": q or ""})
+    def list_products(self, q="", incluir_inactivos=False):
+        return self._request("GET", "/api/products",
+                             params={"q": q or "", "incluir_inactivos": "1" if incluir_inactivos else ""})
+
+    def list_low_stock_products(self):
+        return self._request("GET", "/api/products/low-stock")
 
     def find_product_by_exact_code_or_name(self, q):
         return self._request("GET", "/api/products/exact", params={"q": q or ""})
@@ -151,6 +155,10 @@ class ApiClient:
 
     def set_pay_method(self, ticket_id, method):
         self._request("PUT", f"/api/tickets/{int(ticket_id)}/pay_method", json={"pay_method": method})
+
+    def set_ticket_cliente(self, ticket_id, cliente_id):
+        self._request("PUT", f"/api/tickets/{int(ticket_id)}/cliente",
+                      json={"cliente_id": int(cliente_id) if cliente_id is not None else None})
 
     # ---------- lineas ----------
     def list_items(self, ticket_id):
@@ -335,13 +343,31 @@ class ApiClient:
         return self._request("GET", "/api/fiados/clientes",
                              params={"q": q or "", "deuda": "1" if solo_con_deuda else "0"})
 
-    def create_cliente_fiado(self, nombre, telefono=None):
+    def create_cliente_fiado(self, nombre, telefono=None, notas=None):
         """Id del cliente nuevo. Lanza ValueError como el core si el nombre no sirve."""
         try:
-            return self._request("POST", "/api/fiados/clientes", json={"nombre": nombre, "telefono": telefono})["id"]
+            return self._request("POST", "/api/fiados/clientes",
+                                 json={"nombre": nombre, "telefono": telefono, "notas": notas})["id"]
         except ApiError as exc:
             if exc.status in (400, 409):
                 raise ValueError(str(exc)) from exc
+            raise
+
+    def update_cliente_fiado(self, cliente_id, nombre, telefono=None, notas=None):
+        try:
+            return self._request("PUT", f"/api/fiados/clientes/{int(cliente_id)}",
+                                 json={"nombre": nombre, "telefono": telefono, "notas": notas})
+        except ApiError as exc:
+            if exc.status in (400, 409):
+                raise ValueError(str(exc)) from exc
+            raise
+
+    def get_cliente_fiado(self, cliente_id):
+        try:
+            return self._request("GET", f"/api/fiados/clientes/{int(cliente_id)}/ficha")
+        except ApiError as exc:
+            if exc.status == 404:
+                return None
             raise
 
     def historial_fiado(self, cliente_id):
@@ -372,11 +398,25 @@ class ApiClient:
         return self._request("POST", f"/api/caja/movimientos/{int(mov_id)}/anular")
 
     # ---------- compras y kardex (Fase AD: viven en la Caja 1) ----------
-    def list_proveedores(self):
-        return self._request("GET", "/api/proveedores")
+    def list_proveedores(self, q="", incluir_inactivos=False):
+        return self._request("GET", "/api/proveedores",
+                             params={"q": q or "", "incluir_inactivos": 1 if incluir_inactivos else 0})
 
-    def create_proveedor(self, nombre, rut=None, telefono=None):
-        return self._request("POST", "/api/proveedores", json={"nombre": nombre, "rut": rut, "telefono": telefono})["id"]
+    def create_proveedor(self, nombre, rut=None, telefono=None, contacto=None, correo=None,
+                         sitio_web=None, direccion=None, notas=None):
+        return self._request("POST", "/api/proveedores", json={
+            "nombre": nombre, "rut": rut, "telefono": telefono, "contacto": contacto,
+            "correo": correo, "sitio_web": sitio_web, "direccion": direccion, "notas": notas})["id"]
+
+    def get_proveedor(self, proveedor_id):
+        return self._request("GET", f"/api/proveedores/{int(proveedor_id)}")
+
+    def update_proveedor(self, proveedor_id, nombre, rut=None, telefono=None, contacto=None,
+                         correo=None, sitio_web=None, direccion=None, notas=None, activo=True):
+        return self._request("PUT", f"/api/proveedores/{int(proveedor_id)}", json={
+            "nombre": nombre, "rut": rut, "telefono": telefono, "contacto": contacto,
+            "correo": correo, "sitio_web": sitio_web, "direccion": direccion, "notas": notas,
+            "activo": bool(activo)})
 
     def list_compras(self):
         return self._request("GET", "/api/compras")

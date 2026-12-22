@@ -60,7 +60,7 @@ def test_venta_fiada_descuenta_stock_y_suma_deuda(temp_db):
     sale_id, _ = sales_service.cobrar_ticket(tid, pay_method="fiado", cliente_fiado_id=cid)
     assert ps.get_product(pid)["stock"] == 8
     assert fs.get_cliente(cid) == {"id": cid, "nombre": "Juana", "telefono": "+56911112222",
-                                   "activo": True, "saldo": 3000}
+                                   "activo": True, "notas": None, "saldo": 3000}
     _fiar(cid, 500)
     assert fs.get_cliente(cid)["saldo"] == 3500
     with db_manager.get_conn() as con:
@@ -68,12 +68,12 @@ def test_venta_fiada_descuenta_stock_y_suma_deuda(temp_db):
                            (sale_id,)).fetchone() == ("fiado", cid)
 
 
-def test_otro_medio_no_guarda_cliente(temp_db):
+def test_otro_medio_guarda_cliente_sin_sumar_deuda(temp_db):
     cid = fs.create_cliente("Juana")
     tid, _ = _ticket()
     sale_id, _ = sales_service.cobrar_ticket(tid, pay_method="efectivo", cliente_fiado_id=cid)
     with db_manager.get_conn() as con:
-        assert con.execute("SELECT cliente_fiado_id FROM sales WHERE id=?", (sale_id,)).fetchone()[0] is None
+        assert con.execute("SELECT cliente_fiado_id FROM sales WHERE id=?", (sale_id,)).fetchone()[0] == cid
     assert fs.get_cliente(cid)["saldo"] == 0
 
 
@@ -267,19 +267,32 @@ def test_ui_cobro_fiado_crea_cliente_ahi_mismo(temp_db, tmp_path, monkeypatch):
     ts.add_item(actual["id"], pid, 1, 2500)
 
     cobrar = next(c for c in _recorrer(page) if getattr(c, "content", None) is not None
-                  and getattr(c.content, "value", None) == "Cobrar")
+                  and str(getattr(c.content, "value", "")).startswith("Cobrar"))
     cobrar.on_click(None)
     (dlg,) = _abiertos(page)
-    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "RadioGroup")
+    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
     confirmar = dlg.actions[0]
     metodo.value = "fiado"
     asyncio.run(metodo.on_change(None))
     assert confirmar.disabled is True  # sin cliente no se fia
 
+    # Separado en dos bloques con un «o» al medio: una cosa o la otra.
     fiado_box = dlg.content.controls[dlg.content.controls.index(metodo) + 2]
-    _, nuevo, tel = fiado_box.controls
+    titulo, bloque_existente, separador, bloque_nuevo = fiado_box.content.controls
+    assert titulo.value == "Cliente del fiado"
+    fila_existente = bloque_existente.content.controls[0]
+    assert fila_existente.controls[0].value == "Elegir cliente existente"
+    assert fila_existente.controls[1].tooltip == "Buscar cliente"  # lupa
+    assert [c.value for c in separador.controls if getattr(c, "value", None)] == ["o"]
+    assert bloque_nuevo.content.controls[0].value == "Crear cliente nuevo"
+    existente = bloque_existente.content.controls[1]
+    _tit, nuevo, tel = bloque_nuevo.content.controls
+    assert nuevo.label == "Nombre del cliente nuevo"
+
     nuevo.value, tel.value = "Juana", "+56911112222"
     nuevo.on_change(None)
+    assert existente.value is None  # escribir nuevo deselege el existente
+    assert bloque_existente.opacity < 1 and bloque_nuevo.opacity == 1
     assert confirmar.disabled is False
     asyncio.run(confirmar.on_click(None))
 
@@ -287,6 +300,48 @@ def test_ui_cobro_fiado_crea_cliente_ahi_mismo(temp_db, tmp_path, monkeypatch):
     assert juana["saldo"] == 2500 and juana["telefono"] == "+56911112222"
     assert ps.get_product(pid)["stock"] == 9
     assert any("fiada" in str(getattr(d.content, "value", "")) for d in _abiertos(page))
+
+
+def test_ui_cobro_fiado_existente_preseleccionado_y_exclusion(temp_db, tmp_path, monkeypatch):
+    import asyncio
+    from tests.test_usuarios_w import _main
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    cid = fs.create_cliente("Pedro")
+    pid = ps.create_product("Prod fiado 2", 3000, stock=10)
+    page = _main()
+    (actual,) = ts.list_open_tickets()
+    ts.add_item(actual["id"], pid, 1, 3000)
+    ts.set_ticket_cliente(actual["id"], cid)  # cliente del ticket: preseleccionado
+
+    cobrar = next(c for c in _recorrer(page) if getattr(c, "content", None) is not None
+                  and str(getattr(c.content, "value", "")).startswith("Cobrar"))
+    cobrar.on_click(None)
+    (dlg,) = _abiertos(page)
+    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
+    confirmar = dlg.actions[0]
+    metodo.value = "fiado"
+    asyncio.run(metodo.on_change(None))
+
+    fiado_box = dlg.content.controls[dlg.content.controls.index(metodo) + 2]
+    _titulo, bloque_existente, _sep, bloque_nuevo = fiado_box.content.controls
+    existente = bloque_existente.content.controls[1]
+    _tit, nuevo, tel = bloque_nuevo.content.controls
+    assert existente.value == str(cid)  # preselección intacta
+    assert bloque_nuevo.opacity < 1 and bloque_existente.opacity == 1
+    assert confirmar.disabled is False
+
+    # Escribir un nuevo deselege el existente; volver a elegirlo limpia el nuevo.
+    nuevo.value, tel.value = "Otra", "+56900000000"
+    nuevo.on_change(None)
+    assert existente.value is None
+    existente.value = str(cid)
+    existente.on_select(None)
+    assert nuevo.value == "" and tel.value == ""
+    assert confirmar.disabled is False
+
+    asyncio.run(confirmar.on_click(None))
+    assert fs.get_cliente(cid)["saldo"] == 3000
+    assert fs.list_clientes("Otra") == []
 
 
 def _recorrer(control_o_page):
@@ -301,7 +356,7 @@ def _recorrer(control_o_page):
             pend += v if isinstance(v, list) else [v] if isinstance(v, ft.Control) else []
 
 
-def test_ui_pestana_fiados_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch):
+def test_ui_pestana_clientes_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch):
     import asyncio
     from tests.test_flet_reportes_config import _pestanas, _area
     from tests.test_usuarios_w import _main
@@ -310,7 +365,7 @@ def test_ui_pestana_fiados_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch)
     bruno = fs.create_cliente("Bruno")
     _fiar(bruno, 5000)
     page = _main()
-    asyncio.run(_pestanas(page)["Fiados"].on_click(None))
+    asyncio.run(_pestanas(page)["Clientes"].on_click(None))
     vista = _area(page).controls[0].content
     assert [t.title.value for t in vista.lista.controls] == ["Bruno", "Ana"]
 
@@ -321,7 +376,7 @@ def test_ui_pestana_fiados_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch)
     vista.load_data()
 
     vista.lista.controls[0].on_click(None)  # Bruno
-    abonar = next(c for c in vista.detalle.controls if getattr(c, "content", None) == "Registrar abono")
+    abonar = next(c for c in _recorrer(vista) if getattr(c, "content", None) == "Registrar abono")
     abonar.on_click(None)
     (dlg,) = _abiertos(page)
     monto, medio = dlg.content.controls[1], dlg.content.controls[2]
@@ -334,7 +389,7 @@ def test_ui_pestana_fiados_lista_detalle_y_abono(temp_db, tmp_path, monkeypatch)
     licencia.set_modo(licencia.SOLO_LECTURA)
     vista.set_read_only(True)
     vista.show_detalle(bruno)
-    abonar = next(c for c in vista.detalle.controls if getattr(c, "content", None) == "Registrar abono")
+    abonar = next(c for c in _recorrer(vista) if getattr(c, "content", None) == "Registrar abono")
     assert abonar.disabled is True
 
 
@@ -348,8 +403,8 @@ def test_fiados_desactivados_bloquean_fiar_pero_no_abonar(temp_db, tmp_path, mon
     tid, _ = _ticket(1000)
     with pytest.raises(ValueError, match="desactivados"):
         sales_service.cobrar_ticket(tid, pay_method="fiado", cliente_fiado_id=cid)
-    with pytest.raises(ValueError, match="desactivados"):
-        fs.create_cliente("Nuevo")
+    # Crear/editar cliente ya no depende de fiados (sirve para notas).
+    assert fs.create_cliente("Nuevo", notas="Sin sal")
     # La deuda anterior sigue cobrable: abonar no se bloquea.
     fs.registrar_abono(cid, 3000, "tarjeta")
     assert fs.get_cliente(cid)["saldo"] == 0

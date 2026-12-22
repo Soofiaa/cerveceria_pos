@@ -161,6 +161,12 @@ def create_app():
         if not token or not hmac.compare_digest(sent.encode("utf-8"), token.encode("utf-8")):
             _registrar_intento_fallido(request)
             return _err("Clave de la Caja 1 incorrecta o ausente.", 401)
+        # Developer es solo local en Caja 1: su id no opera por API.
+        uid = _user_id()
+        if uid is not None:
+            u = user_service.get_user(uid)
+            if u and u.get("rol") == "developer":
+                return _err("El usuario Developer solo puede configurar la boleta electrónica en la Caja 1.", 403)
         # Fase AQ: con la clave valida, la caja cliente necesita su id y un cupo de la licencia.
         # 401 como la clave mala: la caja cliente muestra el motivo y deja de vender sin reintentar sola.
         try:
@@ -238,7 +244,12 @@ def create_app():
     # ---------- Productos ----------
     @app.get("/api/products")
     def products():
-        return jsonify(ps.list_products(request.args.get("q", "")))
+        return jsonify(ps.list_products(request.args.get("q", ""),
+                                        incluir_inactivos=request.args.get("incluir_inactivos") == "1"))
+
+    @app.get("/api/products/low-stock")
+    def products_low_stock():
+        return jsonify(ps.list_low_stock_products())
 
     @app.get("/api/inventory")
     def inventory():
@@ -415,6 +426,20 @@ def create_app():
         ts.set_pay_method(ticket_id, method)
         return jsonify(ts.get_ticket(ticket_id))
 
+    @app.put("/api/tickets/<int:ticket_id>/cliente")
+    def ticket_cliente(ticket_id):
+        uid = _user_id()
+        session.exigir_sesion_de(uid if uid is not None else 0)
+        cliente_id = _json_body().get("cliente_id")
+        try:
+            if cliente_id is not None:
+                cliente_id = _int(cliente_id, "cliente_id", 1)
+            ts.set_ticket_cliente(ticket_id, cliente_id)
+        except ValueError as exc:
+            msg = str(exc)
+            return _err(msg, 404 if "no existe" in msg else 409)
+        return jsonify(ts.get_ticket(ticket_id))
+
     # ---------- Lineas del ticket ----------
     @app.get("/api/tickets/<int:ticket_id>/items")
     def items_list(ticket_id):
@@ -532,6 +557,8 @@ def create_app():
         """
         body = _json_body()
         user = user_service.authenticate(body.get("nombre"), body.get("pin"))
+        if user is not None and user.get("rol") == "developer":
+            user = None  # Developer no entra en caja adicional
         if user is None:
             return _err("Usuario o PIN incorrecto, o usuario desactivado.", 403)
         return jsonify(user)
@@ -687,20 +714,50 @@ def create_app():
         msg = str(exc)
         return _err(msg, 404 if "no existe" in msg else 409)
 
+    _CAMPOS_PROV = ("nombre", "rut", "telefono", "contacto", "correo", "sitio_web", "direccion", "notas")
+
+    def _body_proveedor():
+        body = _json_body()
+        if any(body.get(k) is not None and not isinstance(body.get(k), str) for k in _CAMPOS_PROV):
+            return None
+        return body
+
     @app.get("/api/proveedores")
     def proveedores_list():
-        return jsonify(compras.list_proveedores(user_id=_uid()))
+        return jsonify(compras.list_proveedores(
+            request.args.get("q", ""),
+            incluir_inactivos=request.args.get("incluir_inactivos") in ("1", "true"),
+            user_id=_uid()))
 
     @app.post("/api/proveedores")
     def proveedores_create():
-        body = _json_body()
-        if any(body.get(k) is not None and not isinstance(body.get(k), str) for k in ("nombre", "rut", "telefono")):
-            return _err("nombre, rut y telefono deben ser texto.", 400)
+        body = _body_proveedor()
+        if body is None:
+            return _err("Los datos del proveedor deben ser texto.", 400)
         try:
-            pid = compras.create_proveedor(body.get("nombre"), body.get("rut"), body.get("telefono"), user_id=_uid())
+            pid = compras.create_proveedor(*[body.get(k) for k in _CAMPOS_PROV], user_id=_uid())
         except ValueError as exc:
             return _err_valor(exc)
         return jsonify({"id": pid}), 201
+
+    @app.get("/api/proveedores/<int:proveedor_id>")
+    def proveedores_detalle(proveedor_id):
+        try:
+            return jsonify(compras.get_proveedor(proveedor_id, user_id=_uid()))
+        except ValueError as exc:
+            return _err_valor(exc)
+
+    @app.put("/api/proveedores/<int:proveedor_id>")
+    def proveedores_update(proveedor_id):
+        body = _body_proveedor()
+        if body is None or not isinstance(body.get("activo", True), bool):
+            return _err("Los datos del proveedor deben ser texto y activo verdadero/falso.", 400)
+        try:
+            return jsonify(compras.update_proveedor(
+                proveedor_id, *[body.get(k) for k in _CAMPOS_PROV],
+                activo=body.get("activo", True), user_id=_uid()))
+        except ValueError as exc:
+            return _err_valor(exc)
 
     @app.get("/api/compras")
     def compras_list():
@@ -949,14 +1006,37 @@ def create_app():
     def fiados_create():
         _exigir_usuario()
         body = _json_body()
-        nombre, telefono = body.get("nombre"), body.get("telefono")
-        if not isinstance(nombre, str) or (telefono is not None and not isinstance(telefono, str)):
-            return _err("nombre y telefono deben ser texto.", 400)
+        nombre, telefono, notas = body.get("nombre"), body.get("telefono"), body.get("notas")
+        if not isinstance(nombre, str) or any(
+                v is not None and not isinstance(v, str) for v in (telefono, notas)):
+            return _err("nombre, telefono y notas deben ser texto.", 400)
         try:
-            cid = fs.create_cliente(nombre, telefono)
+            cid = fs.create_cliente(nombre, telefono, notas)
         except ValueError as exc:
             return _err(str(exc), 409 if "Ya existe" in str(exc) else 400)
         return jsonify(fs.get_cliente(cid)), 201
+
+    @app.put("/api/fiados/clientes/<int:cliente_id>")
+    def fiados_update(cliente_id):
+        _exigir_usuario()
+        body = _json_body()
+        nombre, telefono, notas = body.get("nombre"), body.get("telefono"), body.get("notas")
+        if not isinstance(nombre, str) or any(
+                v is not None and not isinstance(v, str) for v in (telefono, notas)):
+            return _err("nombre, telefono y notas deben ser texto.", 400)
+        try:
+            return jsonify(fs.update_cliente(cliente_id, nombre, telefono, notas))
+        except ValueError as exc:
+            msg = str(exc)
+            return _err(msg, 404 if "no existe" in msg else 409)
+
+    @app.get("/api/fiados/clientes/<int:cliente_id>/ficha")
+    def fiados_ficha(cliente_id):
+        _exigir_usuario()
+        cliente = fs.get_cliente(cliente_id)
+        if cliente is None:
+            return _err("El cliente no existe.", 404)
+        return jsonify(cliente)
 
     @app.get("/api/fiados/clientes/<int:cliente_id>")
     def fiados_detalle(cliente_id):

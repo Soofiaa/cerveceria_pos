@@ -397,17 +397,31 @@ def test_pantalla_cobra_con_descuento_en_caja_cliente(cliente):  # noqa: F811
     search = _search_input(page)
     search.value = "7801"
     asyncio.run(search.on_submit(None))
-    _cobrar_btn(page).on_click(None)
-    dlg = _dialogs(page)[-1]
-    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "RadioGroup")
-    desc_box = dlg.content.controls[dlg.content.controls.index(metodo) - 1]
-    tipo, valor = desc_box.controls[0].controls
-    pin = desc_box.controls[2]
-    tipo.value = "monto"
-    tipo.on_select(None)
+    # El descuento se pone en la tarjeta, antes de cobrar; en el cuadro
+    # solo queda la linea resumen, sin controles editables.
+    def recorrer(controles):
+        for c in controles or []:
+            yield c
+            yield from recorrer(getattr(c, "controls", None))
+            contenido = getattr(c, "content", None)
+            if contenido is not None and not isinstance(contenido, str):
+                yield from recorrer([contenido])
+
+    chip = next(c for c in recorrer(page.controls)
+                if getattr(getattr(c, "content", None), "value", None) == "Monto $")
+    chip.on_click(None)
+    valor = next(c for c in recorrer(page.controls)
+                 if c.__class__.__name__ == "TextField" and c.label == "Monto ($)")
     valor.value = "500"
     valor.on_change(None)
-    assert pin.visible is False  # admin: no pide PIN
+    _cobrar_btn(page).on_click(None)
+    dlg = _dialogs(page)[-1]
+    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
+    assert not [c for c in recorrer([dlg.content])
+                if getattr(c, "label", None) in ("Descuento", "Valor", "Motivo (opcional)",
+                                                 "PIN de administrador")]
+    assert any("Descuento -$500" in c.value for c in recorrer([dlg.content])
+               if isinstance(getattr(c, "value", None), str))
     recibido = dlg.content.controls[dlg.content.controls.index(metodo) + 1]
     recibido.value = "2.500"
     recibido.on_change(None)

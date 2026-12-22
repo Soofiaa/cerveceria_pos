@@ -15,6 +15,10 @@ from core import envase_service as es
 from core import licencia as core_licencia
 from core.utils_format import fmt_money, parse_money
 
+# Decision de Sofia (2026-12-22): envases escondidos de la pantalla.
+# Codigo, base y API quedan intactos; poner True para volver a mostrarlos.
+MOSTRAR_ENVASES = False
+
 TOQUE = 48  # alto minimo de un objetivo de toque
 
 

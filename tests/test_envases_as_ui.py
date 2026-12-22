@@ -157,7 +157,8 @@ def test_ui_reportes_saldo_negativo_se_ve_negativo(temp_db):
     ss.cobrar_ticket(tid)
     es.devolucion_sola(botella["id"], 3)
     view = _reportes()
-    assert view.envases_box.visible is True
+    # Envases escondidos de la pantalla (2026-12-22): datos intactos, seccion no visible.
+    assert view.envases_box.visible is False
     celdas = [c.content for c in view.envases_table.rows[0].cells]
     assert [c.value for c in celdas] == ["Botella", "1", "3", "-2", "-$300"]
     assert celdas[3].color == celdas[4].color == _colores()["danger"]
@@ -361,11 +362,15 @@ def test_ui_neto_negativo_bloquea_fiado_tarjeta_y_dividir(temp_db, monkeypatch):
     from tests.test_modo_cliente import _cobrar_btn
     _cobrar_btn(page).on_click(None)
     cobro = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open][-1]
-    radios = {r.value: r for r in _walk(cobro) if isinstance(r, ft.Radio)}
-    assert radios["efectivo"].disabled is False
+    from flet_app.pagos_view import SelectorPagos
+    selector = next(c for c in _walk(cobro) if isinstance(c, SelectorPagos))
+    assert "efectivo" not in selector.deshabilitados
+    assert selector.tarjetas["efectivo"].on_click is not None
     for medio in ("fiado", "debito", "credito", "mixto"):
-        if medio in radios:
-            assert radios[medio].disabled is True and "bloqueado" in radios[medio].label
+        if medio in selector.tarjetas:
+            assert medio in selector.deshabilitados
+            assert selector.tarjetas[medio].on_click is None
+            assert "Bloqueado" in (selector.tarjetas[medio].tooltip or "")
     assert "-$350" in _textos(page)
 
 
@@ -396,13 +401,13 @@ def _abrir_dialogo(backend=None, product_id=None):
 
 # ---------- Producto: el campo solo aparece donde corresponde ----------
 def test_ui_campo_envase_visible_solo_por_unidad_y_con_tipos(temp_db):
-    """Con tipos activos el campo se ve por unidad; al pasar a peso desaparece."""
+    """Envases escondidos (2026-12-22): ni con tipos activos se ve el campo."""
     _licencia(1)
     session.iniciar(ADMIN)
     es.crear_tipo("Botella", 150)
     page, _view, dlg = _abrir_dialogo()
     caja = _envase_box(dlg)
-    assert caja is not None and caja.visible is True
+    assert caja is not None and caja.visible is False
     modo = dlg.content.controls[1]
     modo.value = "peso"
     modo.on_change(None)  # el mismo toque del selector "Se vende"

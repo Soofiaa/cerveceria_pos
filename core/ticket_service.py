@@ -3,6 +3,7 @@ import sqlite3
 from typing import List, Dict, Optional, Any, Tuple
 from core.db_manager import get_conn, ensure_common_product_exists
 from core.licencia import exigir_escritura
+from core import session
 from core.time_utils import now_local_str
 from core.venta_peso import UNIDAD, line_total as _peso_line_total, sql_line_total
 
@@ -35,6 +36,7 @@ def envase_neto_ticket(cur, ticket_id: int) -> int:
 
 
 def envases_de_ticket(ticket_id: int) -> Dict[str, Any]:
+    session.exigir_no_developer()
     """Para la UI del ticket: deposito por linea y devoluciones de envase del ticket."""
     from core import envase_service as es
     with get_conn() as con:
@@ -94,6 +96,7 @@ def _insert_ticket(cur, name, table_name):
 
 
 def create_ticket(name: Optional[str] = None, table_name: Optional[str] = None) -> int:
+    session.exigir_no_developer()
     """Con table_name el nombre visible es el de la mesa. Para no duplicar una mesa usa ticket_for_table."""
     exigir_escritura()
     with get_conn() as con:
@@ -104,6 +107,7 @@ def create_ticket(name: Optional[str] = None, table_name: Optional[str] = None) 
 
 
 def ticket_for_table(table_name: str) -> int:
+    session.exigir_no_developer()
     """Id del ticket abierto de la mesa; si no hay, lo crea. Nunca dos para la misma mesa."""
     with get_conn() as con:
         cur = con.cursor()
@@ -118,6 +122,7 @@ def ticket_for_table(table_name: str) -> int:
 
 
 def tables_state() -> List[Dict[str, Any]]:
+    session.exigir_no_developer()
     """Estado de cada mesa configurada y de "Mostrador" (siempre al final):
     {name, ticket_id | None, total, created_at | None}."""
     from core import config as core_config
@@ -137,6 +142,7 @@ def tables_state() -> List[Dict[str, Any]]:
     return out
 
 def rename_ticket(ticket_id: int, name: Optional[str]) -> None:
+    session.exigir_no_developer()
     exigir_escritura()
     with get_conn() as con:
         cur = con.cursor()
@@ -149,6 +155,7 @@ def rename_ticket(ticket_id: int, name: Optional[str]) -> None:
         con.commit()
 
 def set_pay_method(ticket_id: int, pay_method: Optional[str]) -> None:
+    session.exigir_no_developer()
     exigir_escritura()
     with get_conn() as con:
         cur = con.cursor()
@@ -161,16 +168,18 @@ def set_pay_method(ticket_id: int, pay_method: Optional[str]) -> None:
         con.commit()
 
 def delete_ticket(ticket_id: int) -> None:
+    session.exigir_no_developer()
     exigir_escritura()
     with get_conn() as con:
         con.execute("DELETE FROM open_tickets WHERE id=?", (ticket_id,))
         con.commit()
 
 def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
+    session.exigir_no_developer()
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name
+            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name, cliente_fiado_id
               FROM open_tickets
              WHERE id=?
         """, (ticket_id,))
@@ -185,13 +194,15 @@ def get_ticket(ticket_id: int) -> Optional[Dict[str, Any]]:
             "pay_method": r[4],
             "pending_total": r[5],
             "table_name": r[6],
+            "cliente_fiado_id": r[7],
         }
 
 def list_open_tickets() -> List[Dict[str, Any]]:
+    session.exigir_no_developer()
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name
+            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name, cliente_fiado_id
               FROM open_tickets
           ORDER BY updated_at DESC, id DESC
         """)
@@ -204,10 +215,29 @@ def list_open_tickets() -> List[Dict[str, Any]]:
             "pay_method": r[4],
             "pending_total": r[5],
             "table_name": r[6],
+            "cliente_fiado_id": r[7],
         } for r in rows]
+
+def set_ticket_cliente(ticket_id: int, cliente_id: Optional[int]) -> None:
+    session.exigir_no_developer()
+    """Cliente opcional de ESTE ticket (no de la sesión): al cambiar de
+    ticket/mesa se ve el suyo. None lo quita. No reordena la lista."""
+    exigir_escritura()
+    with get_conn() as con:
+        if not con.execute("SELECT 1 FROM open_tickets WHERE id=?", (int(ticket_id),)).fetchone():
+            raise ValueError("Ticket no existe.")
+        if cliente_id is not None:
+            c = con.execute("SELECT activo FROM clientes_fiado WHERE id=?", (int(cliente_id),)).fetchone()
+            if not c or not c[0]:
+                raise ValueError("El cliente no existe o está desactivado.")
+        con.execute("UPDATE open_tickets SET cliente_fiado_id=? WHERE id=?",
+                    (int(cliente_id) if cliente_id is not None else None, int(ticket_id)))
+        con.commit()
+
 
 # -------- Ítems de ticket --------
 def get_item(item_id: int) -> Optional[Dict[str, Any]]:
+    session.exigir_no_developer()
     """Devuelve una línea de ticket abierto por su id (o None)."""
     with get_conn() as con:
         cur = con.cursor()
@@ -240,6 +270,7 @@ def get_item(item_id: int) -> Optional[Dict[str, Any]]:
 
 
 def list_items(ticket_id: int) -> List[Dict[str, Any]]:
+    session.exigir_no_developer()
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
@@ -278,6 +309,7 @@ def list_items(ticket_id: int) -> List[Dict[str, Any]]:
 
 
 def add_item(ticket_id: int, product_id: int, qty: int, unit_price: int) -> int:
+    session.exigir_no_developer()
     """Si existe línea del mismo producto, mismo precio y mismo modo de venta, acumula
     cantidad; si no, crea línea nueva.
 
@@ -342,6 +374,7 @@ def add_common_item(
     Agrega un producto común usando el product_id especial 'Producto común'.
     - gain_per_unit: ganancia por unidad (ya calculada en la UI).
     """
+    session.exigir_no_developer()
     exigir_escritura()
     qty = int(qty)
     unit_price = int(unit_price)
@@ -376,6 +409,7 @@ def add_common_item(
 
 
 def remove_item(item_id: int) -> None:
+    session.exigir_no_developer()
     exigir_escritura()
     with get_conn() as con:
         cur = con.cursor()
@@ -389,6 +423,7 @@ def remove_item(item_id: int) -> None:
         con.commit()
 
 def adjust_item_qty(item_id: int, delta: int) -> Optional[int]:
+    session.exigir_no_developer()
     """
     Ajusta la cantidad de una línea (en gramos si la línea es por peso).
     Usa BEGIN IMMEDIATE para atomicidad.
@@ -424,6 +459,7 @@ def adjust_item_qty(item_id: int, delta: int) -> Optional[int]:
         return final_qty
 
 def update_item_qty(item_id: int, new_qty: int) -> None:
+    session.exigir_no_developer()
     """Actualiza la cantidad de una línea (gramos si es por peso). Si new_qty <= 0, elimina la línea."""
     exigir_escritura()
     new_qty = int(new_qty)

@@ -81,6 +81,42 @@ def aplicar_perfil_negocio(cfg, tipo):
     return nueva
 
 
+# Modo de trabajo visible: solo dos, aunque por dentro se reutilizan los
+# perfiles de tipo_negocio de siempre (configs viejas no se rompen).
+MODOS = {
+    "local": {"etiqueta": "Modo local",
+              "descripcion": "Almacén, supermercado, cervecería. Sin mesas, parte vendiendo."},
+    "restoran": {"etiqueta": "Modo restorán",
+                 "descripcion": "Con mesas, parte en Mesas, dividir cuenta."},
+}
+_MODO_POR_TIPO = {"almacen": "local", "cerveceria": "local", "restoran": "restoran"}
+
+
+def modo_de_config(cfg):
+    """Modo visible según el tipo guardado; "otro" o sin elegir = ninguno marcado."""
+    return _MODO_POR_TIPO.get((cfg or {}).get("tipo_negocio"))
+
+
+def aplicar_modo(cfg, modo):
+    """Copia de cfg en Modo local o Modo restorán. No borra productos ni ventas:
+    solo mesas, página inicial, fiados e inventario. El tema elegido se conserva;
+    en instalación nueva (sin tipo) parte con el tema del perfil."""
+    if modo not in MODOS:
+        raise ValueError(f"Modo desconocido: {modo}")
+    tipo_actual = (cfg or {}).get("tipo_negocio")
+    if modo == "local":
+        # Cervecería ya es local: conserva su tipo (y su tema) en vez de pasar a almacén.
+        tipo = tipo_actual if tipo_actual in ("almacen", "cerveceria") else "almacen"
+    else:
+        tipo = "restoran"
+    nueva = aplicar_perfil_negocio(cfg, tipo)
+    # Sin selector en Configuración: el nombre de las cuentas sigue al modo.
+    nueva["ticket_prefix"] = "Mesa" if modo == "restoran" else "Ticket"
+    if tipo_actual:
+        nueva["theme"] = cfg.get("theme", nueva.get("theme"))
+    return nueva
+
+
 def fiados_enabled(cfg=None):
     """Fiados activados por defecto; solo un False explícito los apaga."""
     cfg = load_config() if cfg is None else cfg
@@ -269,3 +305,38 @@ def save_config(config, config_path=None, interno=False):
     with open(tmp_path, 'w', encoding='utf-8') as f:
         json.dump(config, f, indent=4, ensure_ascii=False)
     os.replace(tmp_path, config_path)
+
+
+CLAVES_BOLETA_ELECTRONICA = (
+    "dte_enabled", "dte_proveedor", "dte_ambiente", "openfactura_apikey",
+    "dte_giro", "dte_comuna", "dte_cdg_sii_sucur", "dte_acteco",
+)
+
+
+def guardar_boleta_electronica(datos):
+    """Único guardado del Developer: solo boleta electrónica, nada más.
+
+    Preserva todo el resto de config.json. Admin no puede usar esta ruta y
+    el Developer no puede usar save_config (que exige admin). En solo
+    lectura tampoco escribe."""
+    from core.licencia import exigir_escritura
+    from core import session
+    session.exigir_developer()
+    exigir_escritura()
+    datos = datos or {}
+    desconocidas = set(datos) - set(CLAVES_BOLETA_ELECTRONICA)
+    if desconocidas:
+        raise ValueError("Solo se puede guardar la configuración de boleta electrónica.")
+    cfg = load_config()
+    if "dte_enabled" in datos:
+        cfg["dte_enabled"] = bool(datos["dte_enabled"])
+    if "dte_proveedor" in datos:
+        cfg["dte_proveedor"] = "openfactura" if datos["dte_proveedor"] == "openfactura" else ""
+    if "dte_ambiente" in datos:
+        cfg["dte_ambiente"] = "produccion" if datos["dte_ambiente"] == "produccion" else "sandbox"
+    for clave in ("openfactura_apikey", "dte_giro", "dte_comuna",
+                  "dte_cdg_sii_sucur", "dte_acteco"):
+        if clave in datos:
+            cfg[clave] = str(datos[clave] or "").strip()
+    save_config(cfg, interno=True)  # ya se exigió developer + escritura arriba
+    return cfg

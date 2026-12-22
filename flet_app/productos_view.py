@@ -36,8 +36,9 @@ from core.utils_format import fmt_money as _fmt_money, parse_money
 from core.venta_peso import PESO, UNIDAD, fmt_kg_input, fmt_precio, fmt_qty, parse_kilos
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
-from flet_app.backend import LocalBackend
+from flet_app.backend import LocalBackend, inventario_enabled as backend_inventario_enabled
 from flet_app.config_view import _ip_local, _qr_svg, INVENTARIO_PUERTO
+from flet_app.envases_view import MOSTRAR_ENVASES
 from flet_app.etiquetas_pdf import abrir_pdf as _abrir_pdf_etiquetas, generar_pdf_etiquetas
 
 TEXT = "#1c2833"
@@ -163,6 +164,15 @@ class ProductosView(ft.Column):
             value=False,
             on_change=lambda e: self.load_data(),
         )
+        self.solo_stock_bajo = False
+        self.stock_bajo_text = ft.Text("", color=WARN_TEXT, size=13, weight=ft.FontWeight.W_600)
+        self.btn_solo_bajos = ft.TextButton(
+            "Ver solo estos", on_click=lambda e: self._toggle_solo_bajos(),
+            style=ft.ButtonStyle(color=PRIMARY))
+        self.stock_bajo_bar = ft.Container(
+            content=ft.Row([ft.Icon(ft.Icons.WARNING_AMBER, color=WARN_TEXT, size=18),
+                            self.stock_bajo_text, self.btn_solo_bajos], spacing=8, wrap=True),
+            bgcolor=WARN_BG, padding=10, border_radius=10, visible=False)
         self.count_lbl = ft.Text("", color=MUTED, size=12)
         self.empty_lbl = ft.Text(
             "No hay productos. Agrega uno con el botón de abajo.",
@@ -245,6 +255,7 @@ class ProductosView(ft.Column):
                     self.btn_etiquetas,
                 ]
             ),
+            self.stock_bajo_bar,
             self.count_lbl,
             self.empty_lbl,
             # Scroll horizontal (Acciones nunca queda cortada) y vertical; la
@@ -336,8 +347,23 @@ class ProductosView(ft.Column):
             self.on_products_changed()
 
     # ---------- Lista ----------
+    def _toggle_solo_bajos(self):
+        self.solo_stock_bajo = not self.solo_stock_bajo
+        self.load_data()
+
     def _refresh_category_filters(self):
-        cats = cs.list_categories()
+        if getattr(self.backend, "is_remote", False):
+            # Caja adicional: las categorias salen de los productos de la Caja 1.
+            try:
+                vistos = {}
+                for p in self.backend.list_products(""):
+                    if p.get("category_id") is not None:
+                        vistos[p["category_id"]] = p.get("category_name") or ""
+                cats = [{"id": k, "name": v} for k, v in sorted(vistos.items(), key=lambda x: x[1])]
+            except (SinConexion, ApiError):
+                cats = []
+        else:
+            cats = cs.list_categories()
         opts = [
             ft.DropdownOption(key="all", text="Todas"),
             ft.DropdownOption(key="", text="Sin categoría"),
@@ -354,8 +380,11 @@ class ProductosView(ft.Column):
         self._sync_btn_etiquetas()
         self._refresh_category_filters()
         q = (self.search.value or "").strip()
-        prods = ps.list_products(q, incluir_inactivos=self.chk_inactivos.value)
-        
+        try:
+            prods = self.backend.list_products(q, incluir_inactivos=self.chk_inactivos.value)
+        except (SinConexion, ApiError):
+            prods = []
+
         cat_filter = self.filter_category.value
         if cat_filter not in (None, "all"):
             if cat_filter == "":
@@ -365,11 +394,32 @@ class ProductosView(ft.Column):
                 prods = [p for p in prods if p["category_id"] == cat_id_int]
 
         # Fase AN: sin inventario no hay columnas de stock ni "Stock bajo"; el costo sigue.
-        inventario = core_config.inventario_enabled()
+        inventario = backend_inventario_enabled(self.backend)
+        # Aviso suave de stock bajo (sin popup): nombres hasta 5 y filtro.
+        bajos = []
+        if inventario:
+            try:
+                bajos = self.backend.list_low_stock_products()
+            except Exception:
+                bajos = []
+        if bajos:
+            nombres = ", ".join(p["name"] for p in bajos[:5])
+            if len(bajos) > 5:
+                nombres += f" y {len(bajos) - 5} más"
+            plural = "producto" if len(bajos) == 1 else "productos"
+            self.stock_bajo_text.value = f"{len(bajos)} {plural} con stock bajo: {nombres}"
+        else:
+            self.stock_bajo_text.value = ""
+            self.solo_stock_bajo = False
+        self.stock_bajo_bar.visible = bool(bajos)
+        self.btn_solo_bajos.content = "Quitar filtro" if self.solo_stock_bajo else "Ver solo estos"
+        if self.solo_stock_bajo:
+            ids_bajos = {p["id"] for p in bajos}
+            prods = [p for p in prods if p["id"] in ids_bajos]
         sin_stock = (lambda xs: xs) if inventario else (lambda xs: xs[:4] + xs[6:])
         # Fase AS: columna Envase solo si hay envases activos o algun producto ya lleva uno (al final:
         # no mueve los indices de las demas).
-        con_envase = bool(self.backend.listar_envase_tipos(solo_activos=True)) or any(p.get("envase_tipo_id") for p in prods)
+        con_envase = MOSTRAR_ENVASES and bool(self.backend.listar_envase_tipos(solo_activos=True)) or any(p.get("envase_tipo_id") for p in prods)
         self.table.columns = sin_stock(list(self._columnas)) + (
             [ft.DataColumn(ft.Text("Envase", color=TEXT, weight=ft.FontWeight.BOLD))] if con_envase else [])
         self.btn_telefono.visible = inventario
@@ -378,8 +428,11 @@ class ProductosView(ft.Column):
             pid = p["id"]
             stock = int(p["stock"] or 0)
             min_stock = int(p["min_stock"] or 0)
-            low = inventario and stock <= min_stock and not p.get("es_pack")  # Fase AT: sin stock propio
-            estado = "Inactivo" if not p["is_active"] else ("Activo · Stock bajo" if low else "Activo")
+            low = (inventario and p["is_active"] and stock <= min_stock
+                   and not p.get("es_pack") and not is_common_product(p))  # Fase AT: sin stock propio
+            estado = ("Inactivo" if not p["is_active"]
+                      else "Activo · Agotado" if low and stock <= 0
+                      else "Activo · Stock bajo" if low else "Activo")
             modo = p.get("sale_mode") or UNIDAD
             stock_text = ft.Text(
                 fmt_qty(stock, modo),
@@ -533,7 +586,7 @@ class ProductosView(ft.Column):
         envase_box = ft.Row([in_envase, in_envase_cant], spacing=10)
 
         def sync_envase(e=None):
-            envase_box.visible = (bool(tipos_envase) and in_mode.value == UNIDAD
+            envase_box.visible = MOSTRAR_ENVASES and (bool(tipos_envase) and in_mode.value == UNIDAD
                                   and not (data and is_common_product(data)))
             in_envase_cant.visible = bool(in_envase.value)
 
@@ -900,11 +953,11 @@ class ProductosView(ft.Column):
     # ---------- Foto (Fase AL) ----------
     def _celda_foto(self, p):
         """Miniatura de la foto (tocar = cambiarla), o "Agregar foto" para el admin."""
-        data = fotos.leer(p.get("foto"))
+        data = self.backend.foto(p.get("foto"))
         puede = not self.read_only and not is_common_product(p)
 
         async def abrir(e=None):
-            await self.open_foto_dialog(p, LocalBackend())
+            await self.open_foto_dialog(p, self.backend)
 
         if data is not None:
             return ft.Container(

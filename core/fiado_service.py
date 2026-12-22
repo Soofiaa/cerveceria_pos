@@ -1,5 +1,5 @@
 # core/fiado_service.py
-"""Fase Z: fiados. Clientes con deuda, ventas fiadas y abonos.
+"""Clientes (Fase Z + notas): deuda/fiados, ventas asociadas y abonos.
 
 Saldo = ventas fiadas no anuladas - abonos. No se guarda: se calcula, asi
 anular una venta fiada rebaja la deuda sin tocar nada mas.
@@ -8,7 +8,6 @@ La venta fiada la registra sales_service.cobrar_ticket(pay_method='fiado').
 import sqlite3
 from typing import Any, Dict, List, Optional
 
-from core import config as core_config
 from core import session
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
@@ -18,7 +17,7 @@ from core.utils_format import fmt_money
 MEDIOS_ABONO = ("efectivo", "tarjeta")
 
 _SALDO_SQL = """
-    SELECT c.id, c.nombre, c.telefono, c.activo,
+    SELECT c.id, c.nombre, c.telefono, c.activo, c.notas,
            COALESCE((SELECT SUM(s.total) FROM sales s
                      WHERE s.cliente_fiado_id = c.id AND s.pay_method = 'fiado'
                        AND s.status <> 'anulada'), 0)
@@ -30,28 +29,52 @@ _SALDO_SQL = """
 
 
 def _cliente(row) -> Dict[str, Any]:
-    return {"id": row[0], "nombre": row[1], "telefono": row[2], "activo": bool(row[3]), "saldo": int(row[4] or 0)}
+    return {"id": row[0], "nombre": row[1], "telefono": row[2], "activo": bool(row[3]),
+            "notas": row[4], "saldo": int(row[5] or 0)}
 
 
-def create_cliente(nombre: str, telefono: Optional[str] = None) -> int:
-    exigir_escritura()
-    if not core_config.fiados_enabled():
-        raise ValueError("Los fiados están desactivados en este local.")
-    session.exigir_sesion()
+def _datos_cliente(nombre, telefono, notas):
     nombre = str(nombre or "").strip()
     if not nombre:
         raise ValueError("El nombre del cliente no puede estar vacío.")
-    telefono = str(telefono or "").strip() or None
+    return nombre, (str(telefono or "").strip() or None), (str(notas or "").strip() or None)
+
+
+def create_cliente(nombre: str, telefono: Optional[str] = None, notas: Optional[str] = None) -> int:
+    """Crear cliente ya no depende de fiados: sirve también para notas e historial."""
+    exigir_escritura()
+    session.exigir_sesion()
+    nombre, telefono, notas = _datos_cliente(nombre, telefono, notas)
     with get_conn() as con:
         try:
-            cur = con.execute("INSERT INTO clientes_fiado (nombre, telefono) VALUES (?, ?)", (nombre, telefono))
+            cur = con.execute("INSERT INTO clientes_fiado (nombre, telefono, notas) VALUES (?, ?, ?)",
+                              (nombre, telefono, notas))
             con.commit()
             return cur.lastrowid
         except sqlite3.IntegrityError:
             raise ValueError("Ya existe un cliente con ese nombre.") from None
 
 
+def update_cliente(cliente_id: int, nombre: str, telefono: Optional[str] = None,
+                   notas: Optional[str] = None) -> Dict[str, Any]:
+    """Editar nombre/teléfono/notas (cajero incluido: es operativo). No desactiva."""
+    exigir_escritura()
+    session.exigir_sesion()
+    nombre, telefono, notas = _datos_cliente(nombre, telefono, notas)
+    with get_conn() as con:
+        if not con.execute("SELECT 1 FROM clientes_fiado WHERE id=?", (int(cliente_id),)).fetchone():
+            raise ValueError("El cliente no existe.")
+        try:
+            con.execute("UPDATE clientes_fiado SET nombre=?, telefono=?, notas=? WHERE id=?",
+                        (nombre, telefono, notas, int(cliente_id)))
+            con.commit()
+        except sqlite3.IntegrityError:
+            raise ValueError("Ya existe un cliente con ese nombre.") from None
+    return get_cliente(cliente_id)
+
+
 def get_cliente(cliente_id: int) -> Optional[Dict[str, Any]]:
+    session.exigir_no_developer()
     with get_conn() as con:
         row = con.execute(_SALDO_SQL + " WHERE c.id = ?", (int(cliente_id),)).fetchone()
         return _cliente(row) if row else None
@@ -59,13 +82,15 @@ def get_cliente(cliente_id: int) -> Optional[Dict[str, Any]]:
 
 def list_clientes(q: str = "", solo_con_deuda: bool = False) -> List[Dict[str, Any]]:
     """Clientes activos, ordenados por saldo descendente y luego por nombre."""
+    session.exigir_no_developer()
     q = str(q or "").strip()
     with get_conn() as con:
         rows = con.execute(
-            "SELECT * FROM (" + _SALDO_SQL + " WHERE c.activo = 1 AND c.nombre LIKE ?) "
+            "SELECT * FROM (" + _SALDO_SQL +
+            " WHERE c.activo = 1 AND (c.nombre LIKE ? OR c.telefono LIKE ? OR c.notas LIKE ?)) "
             + ("WHERE saldo > 0 " if solo_con_deuda else "")
             + "ORDER BY saldo DESC, nombre COLLATE NOCASE",
-            (f"%{q}%",),
+            (f"%{q}%", f"%{q}%", f"%{q}%"),
         ).fetchall()
     return [_cliente(r) for r in rows]
 
@@ -94,7 +119,7 @@ def registrar_abono(cliente_id: int, monto: int, medio: str, user_id: Optional[i
         row = cur.execute(_SALDO_SQL + " WHERE c.id = ?", (int(cliente_id),)).fetchone()
         if not row:
             raise ValueError("El cliente no existe.")
-        saldo = int(row[4] or 0)
+        saldo = int(row[5] or 0)
         if monto > saldo:
             raise ValueError(f"El abono supera la deuda del cliente (saldo {fmt_money(saldo)}).")
         cur.execute(
@@ -107,6 +132,7 @@ def registrar_abono(cliente_id: int, monto: int, medio: str, user_id: Optional[i
 
 
 def historial(cliente_id: int) -> Dict[str, Any]:
+    session.exigir_no_developer()
     """Cliente con saldo, sus compras fiadas (incluidas anuladas) y sus abonos, mas nuevos primero."""
     cliente = get_cliente(cliente_id)
     if cliente is None:
@@ -130,8 +156,16 @@ def historial(cliente_id: int) -> Dict[str, Any]:
             WHERE s.cliente_fiado_id = ? AND s.pay_method = 'fiado'
             ORDER BY d.creado_en DESC, d.id DESC
         """, (int(cliente_id),)).fetchall()
+        ventas = con.execute("""
+            SELECT id, created_at, total, status, pay_method FROM sales
+            WHERE cliente_fiado_id = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT 20
+        """, (int(cliente_id),)).fetchall()
     return {
         "cliente": cliente,
+        "ventas": [{"sale_id": r[0], "fecha": r[1], "total": int(r[2]), "status": r[3],
+                    "pay_method": r[4]} for r in ventas],
         "compras": [{"sale_id": r[0], "fecha": r[1], "total": int(r[2]), "status": r[3]} for r in compras],
         "abonos": [{"id": r[0], "fecha": r[1], "monto": int(r[2]), "medio": r[3], "usuario": r[4]}
                    for r in abonos],
@@ -141,5 +175,6 @@ def historial(cliente_id: int) -> Dict[str, Any]:
 
 
 def hay_saldos_pendientes() -> bool:
+    session.exigir_no_developer()
     """True si algún cliente activo debe plata (para no esconder la pestaña)."""
     return bool(list_clientes(solo_con_deuda=True))

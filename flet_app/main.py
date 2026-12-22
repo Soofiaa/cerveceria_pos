@@ -59,8 +59,10 @@ from flet_app.multicaja import ensure_api_token, get_caja_settings  # noqa: E402
 from flet_app import productos_view as productos_view_module  # noqa: E402
 from flet_app.productos_view import ProductosView, foto_img  # noqa: E402
 from flet_app.reportes_view import ReportesView  # noqa: E402
-from flet_app.config_view import ConfigView  # noqa: E402
-from flet_app.fiados_view import FiadosView  # noqa: E402
+from flet_app.config_view import ConfigView
+from flet_app.envases_view import MOSTRAR_ENVASES  # noqa: E402
+from flet_app.fiados_view import ClientesView  # noqa: E402
+from flet_app.pagos_view import METODOS_COBRO, SelectorPagos  # noqa: E402
 from flet_app.mesas_view import MesasView, hace_cuanto  # noqa: E402
 from flet_app.compras_view import ComprasView  # noqa: E402
 from flet_app.theme import THEMES, get_theme  # noqa: E402
@@ -591,6 +593,9 @@ def main(page: ft.Page, restore=None):
         page.window.height = 720
         page.window.min_width = 1000
         page.window.min_height = 650
+        # Parte en pantalla completa (maximizada, con barra de Windows y
+        # botones de ventana; no kiosco). Al restaurar vuelve a 1280x720.
+        page.window.maximized = True
         # Icono de la ventana (assets/icon.ico). En el paquete de `flet build`
         # el icono del ejecutable sale de assets/icon.png automaticamente.
         icon_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.ico")
@@ -621,7 +626,7 @@ def main(page: ft.Page, restore=None):
         threading.Thread(target=core_dte.procesar_cola, daemon=True).start()
 
     current_view = {"name": "pos"}
-    aviso_stock_mostrado = {"si": False}
+    stock_bajo_state = {"n": 0, "critico": False}  # insignia en Productos, sin popup
 
     current_ticket_id = restore.get("ticket_id")
     # Ultima venta cobrada en esta sesion (para reimprimir o reenviar).
@@ -732,6 +737,143 @@ def main(page: ft.Page, restore=None):
     ticket_title = ft.Text("Ticket actual", size=15, weight=ft.FontWeight.BOLD, color=TEXT)
     hoy_lbl = ft.Text("Hoy: …", size=13, color=MUTED)
 
+    # ---------- Descuento visible antes de cobrar (tarjeta bajo el total) ----------
+    # Estado por ticket en memoria de sesion: cambiar de ticket/mesa conserva
+    # el descuento de cada uno; al vender o eliminar el ticket se limpia.
+    # El PIN vive solo aqui, en la sesion del ticket, y lo valida el core.
+    DESC_VERDE = "#22734a"
+    descuentos_ticket = {tid: dict(est) for tid, est in (restore.get("descuentos") or {}).items()}
+    desc_ui = {"subtotal": 0, "env_neto": 0, "hay_items": False}
+    desc_tag_lbl = ft.Text("", color=DESC_VERDE, size=12, weight=ft.FontWeight.W_800)
+    desc_monto_lbl = ft.Text("", color=DESC_VERDE, font_family=MONO, weight=ft.FontWeight.W_700)
+    desc_line_row = ft.Row([desc_tag_lbl, desc_monto_lbl],
+                           alignment=ft.MainAxisAlignment.SPACE_BETWEEN, visible=False)
+    desc_chips = {}
+    desc_valor_card = ft.TextField(label="Valor", color=TEXT, bgcolor=WHITE, visible=False,
+                                   label_style=ft.TextStyle(color=MUTED), border=_outline(),
+                                   keyboard_type=ft.KeyboardType.NUMBER)
+    desc_motivo_card = ft.TextField(label="Motivo (opcional)", color=TEXT, bgcolor=WHITE, visible=False,
+                                    label_style=ft.TextStyle(color=MUTED), border=_outline())
+    desc_pin_card = ft.TextField(label="PIN de administrador", password=True, color=TEXT, bgcolor=WHITE,
+                                 visible=False, label_style=ft.TextStyle(color=MUTED), border=_outline(),
+                                 keyboard_type=ft.KeyboardType.NUMBER)
+    desc_error_card = ft.Text("", color=ERROR, size=12.5, visible=False)
+
+    def _desc_estado(tid=None):
+        tid = current_ticket_id if tid is None else tid
+        if tid is None:
+            return {"chip": "sin", "valor": "", "motivo": "", "pin": ""}
+        return descuentos_ticket.setdefault(
+            tid, {"chip": "sin", "valor": "", "motivo": "", "pin": ""})
+
+    def _desc_tipo_valor(estado):
+        chip = estado.get("chip") or "sin"
+        if chip == "sin":
+            return "", ""
+        if chip in ("5", "10", "15"):
+            return "porcentaje", chip
+        if chip == "otro":
+            return "porcentaje", estado.get("valor") or ""
+        return "monto", estado.get("valor") or ""
+
+    def _desc_actual(subtotal, tid=None):
+        """(descuento | None, mensaje, estado): None = invalido, bloquea Cobrar."""
+        estado = _desc_estado(tid)
+        tipo, valor = _desc_tipo_valor(estado)
+        descuento, msg = descuento_preview(subtotal, tipo, valor)
+        if descuento is None and not msg:
+            msg = ("Escribe el porcentaje del descuento." if tipo == "porcentaje"
+                   else "Escribe el monto del descuento.")
+        return descuento, msg, estado
+
+    def _desc_bloquea(subtotal, tid=None):
+        descuento, _msg, estado = _desc_actual(subtotal, tid)
+        if descuento is None:
+            return True
+        # Cajero con descuento sin PIN de admin: no se cobra (lo valida el core).
+        return bool(descuento) and not core_session.es_admin() and not (estado.get("pin") or "").strip()
+
+    def paint_descuento_card():
+        estado = _desc_estado()
+        chip = estado.get("chip") or "sin"
+        sin_escribir = read_only() or not conn["online"]
+        for key, cont in desc_chips.items():
+            elegido = key == chip
+            cont.bgcolor = SURFACE2 if elegido else WHITE
+            cont.border = ft.Border.all(2 if elegido else 1, PRIMARY if elegido else BORDER)
+            cont.content.color = PRIMARY if elegido else TEXT
+            cont.opacity = 0.45 if sin_escribir else 1
+        desc_valor_card.visible = chip in ("otro", "monto")
+        desc_valor_card.label = "Porcentaje (%)" if chip == "otro" else "Monto ($)"
+        if (desc_valor_card.value or "") != (estado.get("valor") or ""):
+            desc_valor_card.value = estado.get("valor") or ""
+        desc_motivo_card.visible = chip != "sin"
+        if (desc_motivo_card.value or "") != (estado.get("motivo") or ""):
+            desc_motivo_card.value = estado.get("motivo") or ""
+        desc_pin_card.visible = chip != "sin" and not core_session.es_admin()
+        if (desc_pin_card.value or "") != (estado.get("pin") or ""):
+            desc_pin_card.value = estado.get("pin") or ""
+        for campo in (desc_valor_card, desc_motivo_card, desc_pin_card):
+            campo.disabled = sin_escribir
+        descuento, msg, _e = _desc_actual(desc_ui["subtotal"])
+        desc_error_card.value = msg if descuento is None else ""
+        desc_error_card.visible = descuento is None and bool(msg)
+
+    def paint_total_descuento():
+        """Total neto, linea verde de descuento y texto/estado de Cobrar."""
+        subtotal, env_neto = desc_ui["subtotal"], desc_ui["env_neto"]
+        descuento, _msg, estado = _desc_actual(subtotal)
+        _neto_prod, neto = totales_cobro(subtotal, descuento or 0, env_neto)
+        total_lbl.value = fmt_money(neto)
+        subtotal_lbl.value = fmt_money(subtotal)
+        subtotal_lbl.style = (ft.TextStyle(decoration=ft.TextDecoration.LINE_THROUGH, color=MUTED)
+                              if descuento else None)
+        desc_line_row.visible = bool(descuento)
+        if not descuento:
+            desc_tag_lbl.value = desc_monto_lbl.value = ""
+        if descuento:
+            tipo, valor = _desc_tipo_valor(estado)
+            desc_tag_lbl.value = f"−{valor}%" if tipo == "porcentaje" else "Descuento"
+            desc_monto_lbl.value = f"−{fmt_money(descuento)}"
+        cobrar_btn.content.value = f"Cobrar {fmt_money(neto)}" if desc_ui["hay_items"] else "Cobrar"
+        bloqueado = (not desc_ui["hay_items"] or not conn["online"] or read_only()
+                     or _desc_bloquea(subtotal))
+        cobrar_btn.disabled = bloqueado
+        dividir_btn.disabled = bloqueado or neto < 0
+
+    def aplicar_descuento_ui():
+        paint_descuento_card()
+        paint_total_descuento()
+        page.update()
+
+    def elegir_desc_chip(chip):
+        if read_only() or not conn["online"] or current_ticket_id is None:
+            return
+        estado = _desc_estado()
+        estado["chip"] = chip
+        if chip == "sin":
+            estado.update(valor="", motivo="", pin="")
+        aplicar_descuento_ui()
+
+    for _key, _label in (("sin", "Sin descuento"), ("5", "5%"), ("10", "10%"), ("15", "15%"),
+                         ("otro", "Otro %"), ("monto", "Monto $")):
+        desc_chips[_key] = ft.Container(
+            content=ft.Text(_label, size=13, weight=ft.FontWeight.W_700, color=TEXT),
+            padding=ft.Padding.symmetric(horizontal=12, vertical=7),
+            border=ft.Border.all(1, BORDER), border_radius=999, bgcolor=WHITE, ink=True,
+            on_click=lambda e, k=_key: elegir_desc_chip(k),
+        )
+
+    def _desc_campo_cambio(campo, clave):
+        if current_ticket_id is None:
+            return
+        _desc_estado()[clave] = campo.value or ""
+        aplicar_descuento_ui()
+
+    desc_valor_card.on_change = lambda e: _desc_campo_cambio(desc_valor_card, "valor")
+    desc_motivo_card.on_change = lambda e: _desc_campo_cambio(desc_motivo_card, "motivo")
+    desc_pin_card.on_change = lambda e: _desc_campo_cambio(desc_pin_card, "pin")
+
     def refresh_hoy():
         """Total y N° de ventas de hoy (las anuladas ya no cuentan). Nunca bloquea la venta."""
         # Fase W: el resumen trae ganancia, solo admin lo pide.
@@ -744,6 +886,173 @@ def main(page: ft.Page, restore=None):
             hoy_lbl.value = hoy_label(s["total"], s["tickets"])
         except (SinConexion, ApiError):
             hoy_lbl.value = "Hoy: sin conexión"
+
+    # ---------- Cliente de la venta: fila compacta sobre Cobrar ----------
+    # La ficha (nota, deuda, ojito) vive en el apartado Clientes; aqui solo
+    # elegir, crear o quitar, para no apretar la columna de cobro.
+    cliente_state = {"cliente": None}
+    cliente_nombre = ft.Text("", color=TEXT, size=14, weight=ft.FontWeight.BOLD)
+    cliente_deuda_txt = ft.Text("", color="#c0392b", size=12, weight=ft.FontWeight.W_800)
+    cliente_deuda_pill = ft.Container(
+        content=cliente_deuda_txt, bgcolor="#fdecea", border_radius=999,
+        padding=ft.Padding.symmetric(horizontal=8, vertical=2), visible=False)
+    cliente_elegir_btn = ft.OutlinedButton("Elegir cliente", icon=ft.Icons.PERSON_SEARCH,
+                                           on_click=lambda e: open_elegir_cliente())
+    cliente_buscar_btn = ft.IconButton(ft.Icons.SEARCH, tooltip="Buscar cliente",
+                                       on_click=lambda e: open_elegir_cliente())
+    cliente_nuevo_btn = ft.OutlinedButton("+ Nuevo", icon=ft.Icons.PERSON_ADD,
+                                          on_click=lambda e: open_cliente_form())
+    cliente_quitar_btn = ft.TextButton("Quitar", icon=ft.Icons.PERSON_REMOVE,
+                                       on_click=lambda e: quitar_cliente_ticket())
+
+    def paint_cliente_row():
+        cliente = cliente_state["cliente"]
+        sin_escribir = read_only() or not conn["online"]
+        cliente_nombre.value = cliente["nombre"] if cliente else ""
+        cliente_nombre.visible = cliente is not None
+        saldo = int(cliente.get("saldo") or 0) if cliente else 0
+        cliente_deuda_txt.value = f"Debe {fmt_money(saldo)}" if saldo > 0 else ""
+        cliente_deuda_pill.visible = saldo > 0
+        cliente_elegir_btn.visible = cliente_nuevo_btn.visible = cliente is None
+        cliente_buscar_btn.visible = cliente is None
+        cliente_quitar_btn.visible = cliente is not None
+        cliente_elegir_btn.disabled = cliente_nuevo_btn.disabled = sin_escribir
+        cliente_buscar_btn.disabled = sin_escribir
+        cliente_quitar_btn.disabled = sin_escribir
+
+    def refresh_cliente_card(ticket=None):
+        if ticket is None:
+            ticket = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
+        cliente_id = (ticket or {}).get("cliente_fiado_id")
+        if not cliente_id:
+            cliente_state["cliente"] = None
+        else:
+            try:
+                cliente_state["cliente"] = backend.get_cliente_fiado(cliente_id)
+            except (SinConexion, ApiError):
+                cliente_state["cliente"] = None
+        paint_cliente_row()
+
+    def _cliente_error(exc):
+        if isinstance(exc, SinConexion):
+            set_offline()
+        else:
+            show_message(read_only_message(exc) if _is_read_only_error(exc) else str(exc))
+        page.update()
+
+    def quitar_cliente_ticket():
+        if blocked() or current_ticket_id is None:
+            return
+        try:
+            backend.set_ticket_cliente(current_ticket_id, None)
+        except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
+            _cliente_error(exc)
+            return
+        refresh_ui()
+
+    def open_buscar_cliente(on_elegir):
+        """Dialogo «Buscar cliente»: filtra en vivo por nombre, telefono o
+        nota, deudores primero con pastilla «Debe $X». Elegir un resultado
+        cierra y avisa on_elegir(cliente_id); Cancelar no cambia nada."""
+        buscar = ft.TextField(label="Buscar por nombre, teléfono o nota", autofocus=True, color=TEXT,
+                              bgcolor=WHITE, border=_outline())
+        lista = ft.Column(spacing=4, tight=True, scroll=ft.ScrollMode.AUTO, height=260)
+        error = ft.Text("", color=ERROR)
+
+        def elegir(cliente_id):
+            close_dialog(dlg)
+            on_elegir(cliente_id)
+
+        def cargar(e=None):
+            try:
+                clientes = backend.list_clientes_fiado(buscar.value or "")
+            except (SinConexion, ApiError) as exc:
+                error.value = str(exc)
+                clientes = []
+            lista.controls = [ft.ListTile(
+                title=ft.Text(c["nombre"], color=TEXT, weight=ft.FontWeight.W_600),
+                subtitle=ft.Text(c.get("telefono") or "", color=MUTED),
+                leading=(ft.Container(width=4, height=42, bgcolor="#c0392b", border_radius=2)
+                         if c.get("saldo", 0) > 0 else None),
+                bgcolor="#fdecea" if c.get("saldo", 0) > 0 else None,
+                trailing=(ft.Container(
+                    content=ft.Text(f'Debe {fmt_money(c["saldo"])}', color="#ffffff", size=12,
+                                    weight=ft.FontWeight.W_800),
+                    bgcolor="#c0392b", border_radius=999,
+                    padding=ft.Padding.symmetric(horizontal=9, vertical=3))
+                    if c.get("saldo", 0) > 0 else None),
+                data=c["id"], on_click=lambda e, cid=c["id"]: elegir(cid)) for c in clientes] or [
+                ft.Text("No se encontró ningún cliente con ese texto"
+                        if (buscar.value or "").strip()
+                        else "No hay clientes. Crea uno con «Nuevo».", color=MUTED)]
+            page.update()
+
+        buscar.on_change = cargar
+        dlg = ft.AlertDialog(
+            modal=True, title=ft.Text("Buscar cliente", color=TEXT), bgcolor=WHITE,
+            content=ft.Column([buscar, lista, error], tight=True, width=380),
+            actions=[ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg),
+                                   style=ft.ButtonStyle(color=PRIMARY))],
+        )
+        cargar()
+        open_dialog(dlg)
+
+    def open_elegir_cliente():
+        if blocked():
+            return
+        tid = ensure_ticket()
+        if tid is None:
+            return
+
+        def elegir(cliente_id):
+            try:
+                backend.set_ticket_cliente(tid, cliente_id)
+            except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
+                _cliente_error(exc)
+                return
+            refresh_ui()
+
+        open_buscar_cliente(elegir)
+
+    def open_cliente_form(cliente=None):
+        if blocked():
+            return
+        tid = ensure_ticket()
+        if tid is None:
+            return
+        cliente = cliente or {}
+        nombre = ft.TextField(label="Nombre *", value=cliente.get("nombre") or "", autofocus=True,
+                              color=TEXT, bgcolor=WHITE, border=_outline())
+        telefono = ft.TextField(label="Teléfono (opcional)", value=cliente.get("telefono") or "",
+                                color=TEXT, bgcolor=WHITE, border=_outline(),
+                                keyboard_type=ft.KeyboardType.PHONE)
+        notas = ft.TextField(label="Nota (preferencias, alergias, dirección…)",
+                             value=cliente.get("notas") or "", color=TEXT, bgcolor=WHITE,
+                             border=_outline(), multiline=True, min_lines=2, max_lines=4,
+                             helper="Nota operativa visible para el equipo: no pongas datos sensibles.")
+        error = ft.Text("", color=ERROR)
+
+        def guardar(e):
+            try:
+                nuevo_id = backend.create_cliente_fiado(nombre.value, telefono.value, notas.value)
+                backend.set_ticket_cliente(tid, nuevo_id)
+            except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
+                error.value = str(exc)
+                page.update()
+                return
+            close_dialog(dlg)
+            refresh_ui()
+
+        dlg = ft.AlertDialog(
+            modal=True, bgcolor=WHITE,
+            title=ft.Text("Nuevo cliente", color=TEXT),
+            content=ft.Column([nombre, telefono, notas, error], tight=True, width=380),
+            actions=[ft.FilledButton("Guardar", on_click=guardar,
+                                     style=_state_style(PRIMARY, PRIMARY_TEXT)),
+                     ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg),
+                                   style=ft.ButtonStyle(color=PRIMARY))],
+        )
+        open_dialog(dlg)
 
     # ---------- Dialogos (page.overlay) ----------
     def any_dialog_open():
@@ -1109,6 +1418,7 @@ def main(page: ft.Page, restore=None):
 
         def do_delete():
             nonlocal current_ticket_id
+            descuentos_ticket.pop(current_ticket_id, None)
             backend.delete_ticket(current_ticket_id)
             if tables_mode_on():
                 # La mesa vuelve a libre; se trabaja en Mostrador hasta tocar otra.
@@ -1177,7 +1487,7 @@ def main(page: ft.Page, restore=None):
                                  ft.Text(fmt_money(deposito - dev_total), color=TEXT, font_family=MONO,
                                          weight=ft.FontWeight.W_700)]))
         envases_col.controls = filas
-        envases_box.visible = bool(lineas or devs)
+        envases_box.visible = MOSTRAR_ENVASES and bool(lineas or devs)
 
     def envase_linea_row(l):
         """Una linea con envase: su monto, un toque para marcar que trajo todos y un campo parcial (0..corresponden)."""
@@ -1308,21 +1618,20 @@ def main(page: ft.Page, restore=None):
         subtotal = items_total(items)
         refresh_envases(current_ticket_id)
         total = subtotal + env_state["neto"]
-        total_lbl.value = fmt_money(total)
-        subtotal_lbl.value = fmt_money(subtotal)
+        # Descuento visible: el total de la tarjeta ya es el neto y Cobrar lo muestra.
+        desc_ui.update(subtotal=subtotal, env_neto=env_state["neto"], hay_items=bool(items))
+        paint_descuento_card()
+        paint_total_descuento()
         # Fase AE: unidades y kilos por separado ("3 + 0,500 kg"), nunca sumados.
         items_lbl.value = resumen_cantidades(items)
         current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
+        refresh_cliente_card(current)
         ticket_title.value = f'Ticket actual · {(current or {}).get("name") or ""}'.rstrip(" ·")
-        cobrar_btn.disabled = not items or not conn["online"] or read_only()
-        dividir_btn.disabled = cobrar_btn.disabled
         # Fase AS: dividir y fiado bloqueados si el neto final es negativo (solo efectivo), con porque visible.
         neto_negativo = total < 0
-        if neto_negativo:
-            dividir_btn.disabled = True
         neto_aviso.visible = neto_negativo
         # Fase AS: boton "Devolver envases" solo si hay tipos configurados; sin tipos nada estorba.
-        devolver_env_btn.visible = bool(envases_tipos(solo_activos=False)) and not read_only()
+        devolver_env_btn.visible = MOSTRAR_ENVASES and bool(envases_tipos(solo_activos=False)) and not read_only()
         product_ids = []
         for item in items:
             if item["product_id"] not in product_ids:
@@ -1333,6 +1642,7 @@ def main(page: ft.Page, restore=None):
         stock_text.value = "\n".join(messages)
         stock_bar.visible = bool(messages)
         refresh_ticket_list()
+        refrescar_insignia_stock()
         page.update()
 
     def ask_delete_item(item_id):
@@ -1573,7 +1883,8 @@ def main(page: ft.Page, restore=None):
 
     # ---------- Vista Productos (Fase 2) ----------
     # Al crear/editar/quitar un producto, la grilla del POS se actualiza.
-    productos_view = ProductosView(page, on_products_changed=refresh_grid, backend=backend)
+    productos_view = ProductosView(
+        page, on_products_changed=lambda: (refresh_grid(), refrescar_insignia_stock()), backend=backend)
 
     # ---------- Busqueda ----------
     @guarded
@@ -1923,38 +2234,24 @@ def main(page: ft.Page, restore=None):
         dlg.actions = actions
         open_dialog(dlg)
 
-    def descuento_controls():
-        """Fase AH: descuento al total. Un cajero necesita el PIN de un admin.
-        Devuelve (caja, tipo, valor, motivo, pin, resumen); lo usan el cobro y dividir por monto."""
-        desc_tipo = ft.Dropdown(
-            label="Descuento", value="", width=180, color=TEXT, label_style=ft.TextStyle(color=MUTED),
-            options=[ft.DropdownOption(key="", text="Sin descuento"),
-                     ft.DropdownOption(key="porcentaje", text="Porcentaje (%)"),
-                     ft.DropdownOption(key="monto", text="Monto ($)")],
-        )
-        desc_valor = ft.TextField(label="Valor", width=150, color=TEXT, bgcolor=WHITE, visible=False,
-                                  label_style=ft.TextStyle(color=MUTED), border=_outline(),
-                                  keyboard_type=ft.KeyboardType.NUMBER)
-        desc_motivo = ft.TextField(label="Motivo (opcional)", color=TEXT, bgcolor=WHITE, visible=False,
-                                   label_style=ft.TextStyle(color=MUTED), border=_outline())
-        desc_pin = ft.TextField(label="PIN de administrador", password=True, color=TEXT, bgcolor=WHITE,
-                                visible=False, label_style=ft.TextStyle(color=MUTED), border=_outline(),
-                                keyboard_type=ft.KeyboardType.NUMBER)
-        desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
-        desc_box = ft.Column([ft.Row([desc_tipo, desc_valor], spacing=10), desc_motivo, desc_pin, desc_resumen],
-                             tight=True)
-        return desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen
+    MSG_PIN_DESCUENTO = ("Falta el PIN de administrador: cancela y ponlo en la "
+                         "tarjeta Descuento antes de cobrar.")
 
-    def descuento_kwargs(descuento, desc_tipo, desc_valor, desc_motivo, desc_pin):
+    def _desc_pin_falta(descuento, estado):
+        return bool(descuento) and not core_session.es_admin() and not (estado.get("pin") or "").strip()
+
+    def descuento_kwargs(descuento, estado):
+        """Kwargs de venta desde la tarjeta Descuento del ticket (sin controles
+        en el cuadro de cobrar: ahi solo se ve la linea resumen)."""
         if not descuento:
             return {}
-        t = desc_tipo.value
+        tipo, valor = _desc_tipo_valor(estado)
         return dict(
-            descuento_tipo=t,
-            descuento_valor=(int(desc_valor.value.strip().rstrip("%").strip()) if t == "porcentaje"
-                             else parse_price(desc_valor.value)),
-            descuento_motivo=(desc_motivo.value or "").strip() or None,
-            pin_admin=(desc_pin.value or "").strip() or None)
+            descuento_tipo=tipo,
+            descuento_valor=(int(str(valor).strip().rstrip("%").strip()) if tipo == "porcentaje"
+                             else parse_price(valor)),
+            descuento_motivo=(estado.get("motivo") or "").strip() or None,
+            pin_admin=(estado.get("pin") or "").strip() or None)
 
     def open_charge_dialog(e, seleccion=None, sub_total=None):
         """Cobro normal. Con `seleccion` (Fase AM) cobra solo esa subcuenta de `sub_total`."""
@@ -1966,7 +2263,9 @@ def main(page: ft.Page, restore=None):
         try:
             tid = ensure_ticket()
             items = backend.list_items(tid)
-            mesa = (backend.get_ticket(tid) or {}).get("table_name") if tid is not None else None
+            ticket_actual = backend.get_ticket(tid) if tid is not None else None
+            mesa = (ticket_actual or {}).get("table_name")
+            cliente_ticket = (ticket_actual or {}).get("cliente_fiado_id")
             # Fase AS: separar productos y envases hasta el final. El descuento ataca a los
             # productos; el neto final (lo que se cobra, el vuelto, el redondeo) suma los envases.
             if not items:
@@ -1985,15 +2284,15 @@ def main(page: ft.Page, restore=None):
             # Fase AS: con neto negativo (devoluciones > compra) solo se permite efectivo.
             neto_negativo = total < 0
 
-            radios = []
-            for v, label in PAY_METHODS:
-                if v == "fiado" and not fiados_enabled():
-                    continue
-                bloquea = neto_negativo and v != "efectivo"
-                etiqueta = label + (" (bloqueado: devolución supera la compra)" if bloquea else "")
-                radios.append(ft.Radio(value=v, label=etiqueta, label_style=ft.TextStyle(color=TEXT),
-                                       disabled=bloquea))
-            metodo = ft.RadioGroup(value="efectivo", content=ft.Column(radios))
+            # Tarjetas ilustradas grandes (antes radios con texto): misma
+            # interfaz value/on_change, la logica de cobro no cambia. Con
+            # neto negativo solo efectivo; fiado apagado no aparece.
+            opciones = [op for op in METODOS_COBRO
+                        if op[0] != "fiado" or fiados_enabled()]
+            metodo = SelectorPagos(
+                _colors(), opciones=opciones, value="efectivo",
+                deshabilitados=({op[0] for op in opciones if op[0] != "efectivo"}
+                                if neto_negativo else ()))
             recibido = ft.TextField(
                 label="Monto recibido",
                 autofocus=True,
@@ -2008,21 +2307,55 @@ def main(page: ft.Page, restore=None):
             status_lbl = ft.Text("", size=18, weight=ft.FontWeight.BOLD, color=PRIMARY)
             confirmar_btn = ft.FilledButton("Confirmar", style=_state_style(PRIMARY, PRIMARY_TEXT))
             # Fase Z: fiado = cliente existente o uno nuevo creado aqui mismo.
-            fiado_cliente = ft.Dropdown(label="Cliente", options=[], width=360, color=TEXT,
+            # Separados en dos bloques con un «o» al medio, para que se
+            # entienda que es una cosa o la otra y nadie se confunda.
+            fiado_cliente = ft.Dropdown(label="Buscar cliente", options=[], width=360, color=TEXT,
                                         label_style=ft.TextStyle(color=MUTED))
-            fiado_nuevo = ft.TextField(label="O crear cliente nuevo (nombre)", color=TEXT, bgcolor=WHITE,
+            fiado_nuevo = ft.TextField(label="Nombre del cliente nuevo", color=TEXT, bgcolor=WHITE,
                                        label_style=ft.TextStyle(color=MUTED), border=_outline())
             fiado_tel = ft.TextField(label="Teléfono (opcional)", color=TEXT, bgcolor=WHITE,
                                      label_style=ft.TextStyle(color=MUTED), border=_outline(),
                                      keyboard_type=ft.KeyboardType.PHONE)
-            fiado_box = ft.Column([fiado_cliente, fiado_nuevo, fiado_tel], tight=True, visible=False)
+            fiado_buscar_btn = ft.IconButton(ft.Icons.SEARCH, tooltip="Buscar cliente")
+            bloque_existente = ft.Container(
+                content=ft.Column([
+                    ft.Row([ft.Text("Elegir cliente existente", size=14,
+                                    weight=ft.FontWeight.BOLD, color=TEXT),
+                            fiado_buscar_btn], spacing=2,
+                           vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                    fiado_cliente,
+                ], tight=True, spacing=6),
+                border=ft.Border.all(1.2, BORDER), border_radius=12,
+                padding=10, bgcolor=WHITE)
+            bloque_nuevo = ft.Container(
+                content=ft.Column([
+                    ft.Text("Crear cliente nuevo", size=14,
+                            weight=ft.FontWeight.BOLD, color=TEXT),
+                    fiado_nuevo, fiado_tel,
+                ], tight=True, spacing=6),
+                border=ft.Border.all(1.2, BORDER), border_radius=12,
+                padding=10, bgcolor=WHITE)
+            separador_o = ft.Row([
+                ft.Divider(expand=True),
+                ft.Text("o", size=14, weight=ft.FontWeight.BOLD, color=MUTED),
+                ft.Divider(expand=True),
+            ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            fiado_box = ft.Container(
+                content=ft.Column([
+                    ft.Text("Cliente del fiado", size=15,
+                            weight=ft.FontWeight.BOLD, color=TEXT),
+                    bloque_existente, separador_o, bloque_nuevo,
+                ], tight=True, spacing=8),
+                border=ft.Border.all(1.2, BORDER), border_radius=16,
+                padding=12, bgcolor=SURFACE2, visible=False)
             # Fase AC: mixto = efectivo escrito aqui + el resto con tarjeta.
             mixto_efectivo = ft.TextField(
                 label="Monto en efectivo (el resto con tarjeta)", visible=False, color=TEXT, bgcolor=WHITE,
                 label_style=ft.TextStyle(color=MUTED), border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
             )
 
-            desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen = descuento_controls()
+            estado_desc = _desc_estado(tid)
+            desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
             propina_on = backend_propina_enabled(backend)
             propina_campo = ft.TextField(
                 label="Propina (sugerida 10%, editable)", visible=propina_on,
@@ -2033,14 +2366,18 @@ def main(page: ft.Page, restore=None):
             total_lbl = ft.Text(fmt_money(total), color=TEXT, size=30, weight=ft.FontWeight.BOLD, font_family=MONO)
 
             def descuento_actual():
-                # Fase AS: el descuento solo mira los productos, nunca los envases.
-                return descuento_preview(subtotal_productos, desc_tipo.value or "", desc_valor.value)
+                # El descuento viene de la tarjeta del ticket; solo mira los
+                # productos, nunca los envases.
+                descuento, msg, _estado = _desc_actual(subtotal_productos, tid)
+                return descuento, msg
 
             def load_fiado_clientes():
                 fiado_cliente.options = [
                     ft.DropdownOption(key=str(c["id"]), text=f'{c["nombre"]} · debe {fmt_money(c["saldo"])}')
                     for c in backend.list_clientes_fiado()
                 ]
+                if cliente_ticket and not fiado_cliente.value:
+                    fiado_cliente.value = str(cliente_ticket)
 
             content = [_caps("Total"), total_lbl]
             if warnings:
@@ -2058,12 +2395,9 @@ def main(page: ft.Page, restore=None):
                         border_radius=8,
                     )
                 )
-            content += [desc_box, metodo, recibido, fiado_box, mixto_efectivo, status_lbl, propina_campo]
+            content += [desc_resumen, metodo, recibido, fiado_box, mixto_efectivo, status_lbl, propina_campo]
 
             def update_charge_state():
-                con_desc = bool(desc_tipo.value)
-                desc_valor.visible = desc_motivo.visible = con_desc
-                desc_pin.visible = con_desc and not core_session.es_admin()
                 descuento, desc_msg = descuento_actual()
                 _neto_prod, neto = totales_cobro(subtotal_productos, descuento or 0, env_neto)
                 propina = parse_price(propina_campo.value) if propina_on and metodo.value != "fiado" else 0
@@ -2086,9 +2420,25 @@ def main(page: ft.Page, restore=None):
                 else:
                     desc_resumen.value = desc_msg
                     desc_resumen.color = ERROR
-                desc_ok = descuento is not None and (not desc_pin.visible or bool((desc_pin.value or "").strip()))
+                if _desc_pin_falta(descuento, estado_desc):
+                    desc_resumen.value = ((desc_resumen.value + " · ") if desc_resumen.value else "") + MSG_PIN_DESCUENTO
+                    desc_resumen.color = ERROR
+                desc_resumen.visible = bool(desc_resumen.value)
+                desc_ok = descuento is not None and not _desc_pin_falta(descuento, estado_desc)
                 propina_campo.visible = propina_on and metodo.value != "fiado"
                 fiado_box.visible = metodo.value == "fiado"
+                # Una cosa o la otra: el bloque que no se está usando se
+                # atenúa y el activo lleva borde del tema.
+                escribiendo_nuevo = bool((fiado_nuevo.value or "").strip())
+                eligiendo_existente = bool(fiado_cliente.value) and not escribiendo_nuevo
+                bloque_existente.opacity = 0.45 if escribiendo_nuevo else 1.0
+                bloque_nuevo.opacity = 0.45 if eligiendo_existente else 1.0
+                bloque_existente.border = ft.Border.all(
+                    2 if eligiendo_existente else 1.2,
+                    PRIMARY if eligiendo_existente else BORDER)
+                bloque_nuevo.border = ft.Border.all(
+                    2 if escribiendo_nuevo else 1.2,
+                    PRIMARY if escribiendo_nuevo else BORDER)
                 mixto_efectivo.visible = metodo.value == "mixto"
                 if metodo.value == "mixto":
                     recibido.visible = False
@@ -2142,7 +2492,8 @@ def main(page: ft.Page, restore=None):
 
             dlg = ft.AlertDialog(
                 title=ft.Text("Cobrar" if seleccion is None else "Cobrar subcuenta", color=TEXT),
-                content=ft.Column(content, tight=True, width=380),
+                content=ft.Column(content, tight=True, width=412,
+                                  scroll=ft.ScrollMode.AUTO),
                 bgcolor=WHITE,
             )
 
@@ -2168,7 +2519,7 @@ def main(page: ft.Page, restore=None):
                 confirmar_btn.disabled = True
                 page.update()
                 try:
-                    cliente_id = None
+                    cliente_id = cliente_ticket
                     if method == "fiado":
                         nuevo = (fiado_nuevo.value or "").strip()
                         if nuevo:
@@ -2178,9 +2529,11 @@ def main(page: ft.Page, restore=None):
                             fiado_cliente.value = str(cliente_id)
                         else:
                             cliente_id = int(fiado_cliente.value)
+                        if cliente_id != cliente_ticket:
+                            backend.set_ticket_cliente(tid, cliente_id)
                     # expected_total es el total mostrado al abrir el dialogo;
                     # si el ticket cambio, cobrar_ticket lanza ValueError.
-                    desc_kw = descuento_kwargs(descuento, desc_tipo, desc_valor, desc_motivo, desc_pin)
+                    desc_kw = descuento_kwargs(descuento, estado_desc)
                     if seleccion is not None:
                         desc_kw["seleccion"] = seleccion  # Fase AM: solo la subcuenta
                     sale_id, sale_warnings = backend.cobrar(
@@ -2201,7 +2554,7 @@ def main(page: ft.Page, restore=None):
                     return
                 except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
                     state["charging"] = False
-                    desc_pin.value = ""  # el PIN no queda escrito tras un rechazo
+                    estado_desc["pin"] = ""  # el PIN no queda escrito tras un rechazo
                     update_charge_state()
                     if isinstance(exc, PermissionError):  # Fase W: sin sesion no se vende
                         show_message(getattr(exc, "mensaje", None) or str(exc))
@@ -2213,8 +2566,18 @@ def main(page: ft.Page, restore=None):
                     return
                 close_dialog(dlg)
                 if seleccion is not None and backend.get_ticket(tid) is not None:
+                    # El resto conserva su descuento: el porcentaje se recalcula
+                    # solo; de un monto fijo queda solo lo no aplicado todavia.
+                    estado = _desc_estado(tid)
+                    if estado.get("chip") == "monto" and descuento:
+                        resto = parse_price(estado.get("valor")) - descuento
+                        if resto > 0:
+                            estado["valor"] = str(resto)
+                        else:
+                            descuentos_ticket.pop(tid, None)
                     refresh_ui()  # Fase AM: el resto sigue en la mesa con su total nuevo
                 else:
+                    descuentos_ticket.pop(tid, None)
                     after_charge(mesa)
                 show_sale_done(
                     sale_id,
@@ -2222,22 +2585,50 @@ def main(page: ft.Page, restore=None):
                     received if method == "efectivo" else None,
                 )
 
+            def elegir_existente(e=None):
+                # Elegir uno existente limpia lo escrito para uno nuevo.
+                if fiado_cliente.value:
+                    fiado_nuevo.value = ""
+                    fiado_tel.value = ""
+                update_charge_state()
+
+            def escribir_nuevo(e=None):
+                # Escribir uno nuevo deja el existente sin elegir.
+                if (fiado_nuevo.value or "").strip():
+                    fiado_cliente.value = None
+                update_charge_state()
+
+            def buscar_cliente_fiado(e=None):
+                def elegir(cliente_id):
+                    load_fiado_clientes()
+                    fiado_cliente.value = str(cliente_id)
+                    elegir_existente()
+
+                open_buscar_cliente(elegir)
+
+            fiado_buscar_btn.on_click = buscar_cliente_fiado
             metodo.on_change = on_method_change
             recibido.on_change = lambda e: update_charge_state()
-            fiado_cliente.on_select = lambda e: update_charge_state()
-            fiado_nuevo.on_change = lambda e: update_charge_state()
+            fiado_cliente.on_select = elegir_existente
+            fiado_nuevo.on_change = escribir_nuevo
+            fiado_tel.on_change = lambda e: update_charge_state()
             mixto_efectivo.on_change = lambda e: update_charge_state()
             propina_campo.on_change = lambda e: update_charge_state()
-            desc_tipo.on_select = lambda e: update_charge_state()
-            desc_valor.on_change = lambda e: update_charge_state()
-            desc_pin.on_change = lambda e: update_charge_state()
             mixto_efectivo.on_submit = confirmar
             recibido.on_submit = confirmar
             confirmar_btn.on_click = confirmar
+
+            def cancelar_cobro(e):
+                # Cambiar el descuento se hace en la tarjeta, antes de cobrar.
+                close_dialog(dlg)
+                refresh_ui()
+
             dlg.actions = [
                 confirmar_btn,
-                ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg), style=ft.ButtonStyle(color=PRIMARY)),
+                ft.TextButton("Cancelar", on_click=cancelar_cobro, style=ft.ButtonStyle(color=PRIMARY)),
             ]
+            if cliente_ticket:
+                load_fiado_clientes()
             update_charge_state()
             open_dialog(dlg)
         except SinConexion:
@@ -2401,7 +2792,8 @@ def main(page: ft.Page, restore=None):
 
         # --- Por monto ---
         state = {"charging": False}
-        desc_box, desc_tipo, desc_valor, desc_motivo, desc_pin, desc_resumen = descuento_controls()
+        estado_desc = _desc_estado(tid)
+        desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
         neto_lbl = ft.Text(fmt_money(total), color=TEXT, size=24, weight=ft.FontWeight.BOLD, font_family=MONO)
         pagadores = []  # [(dropdown medio, campo monto, fila)]
         pagadores_col = ft.Column(spacing=8, tight=True)
@@ -2410,16 +2802,13 @@ def main(page: ft.Page, restore=None):
 
         def neto_actual():
             # Fase AS: descuento solo sobre productos; lo que se reparte es el neto con envases.
-            descuento, msg = descuento_preview(subtotal_productos, desc_tipo.value or "", desc_valor.value)
+            descuento, msg, _estado = _desc_actual(subtotal_productos, tid)
             if descuento is None:
                 return None, None, msg
             _neto_prod, neto = totales_cobro(subtotal_productos, descuento, env_neto)
             return neto, descuento, msg
 
         def update_monto(e=None):
-            con_desc = bool(desc_tipo.value)
-            desc_valor.visible = desc_motivo.visible = con_desc
-            desc_pin.visible = con_desc and not core_session.es_admin()
             neto, descuento, desc_msg = neto_actual()
             if descuento or env_neto:
                 partes = [f"Subtotal {fmt_money(subtotal_productos)}"]
@@ -2442,7 +2831,11 @@ def main(page: ft.Page, restore=None):
                 pagos, msg, _r = monto_preview(neto, [(m.value, c.value) for m, c, _f in pagadores])
                 monto_lbl.value, ok = msg, pagos is not None
             monto_lbl.color = PRIMARY if ok else ERROR
-            pin_ok = not desc_pin.visible or bool((desc_pin.value or "").strip())
+            if _desc_pin_falta(descuento, estado_desc):
+                desc_resumen.value = ((desc_resumen.value + " · ") if desc_resumen.value else "") + MSG_PIN_DESCUENTO
+                desc_resumen.color = ERROR
+            desc_resumen.visible = bool(desc_resumen.value)
+            pin_ok = not _desc_pin_falta(descuento, estado_desc)
             monto_btn.disabled = state["charging"] or not ok or not pin_ok
             page.update()
 
@@ -2492,7 +2885,7 @@ def main(page: ft.Page, restore=None):
             try:
                 sale_id, sale_warnings = backend.cobrar_por_monto(
                     tid, pagos, expected_total=subtotal_productos,
-                    **descuento_kwargs(descuento, desc_tipo, desc_valor, desc_motivo, desc_pin))
+                    **descuento_kwargs(descuento, estado_desc))
             except SinConexion:
                 close_dialog(dlg)
                 set_offline()
@@ -2502,7 +2895,7 @@ def main(page: ft.Page, restore=None):
                 return
             except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
                 state["charging"] = False
-                desc_pin.value = ""
+                estado_desc["pin"] = ""
                 update_monto()
                 if isinstance(exc, PermissionError):
                     show_message(getattr(exc, "mensaje", None) or str(exc))
@@ -2511,17 +2904,15 @@ def main(page: ft.Page, restore=None):
                 refresh_ui()
                 return
             close_dialog(dlg)
+            descuentos_ticket.pop(tid, None)
             after_charge(mesa)
             show_sale_done(sale_id, charge_summary(sale_id, "dividido", 0, sale_warnings), None)
 
         agregar(refrescar=False)
         agregar(refrescar=False)
-        for c in (desc_valor, desc_pin):
-            c.on_change = update_monto
-        desc_tipo.on_select = update_monto
         monto_btn.on_click = cobrar_monto
         tab_monto = ft.Column(
-            [_caps("Total a repartir"), neto_lbl, desc_box,
+            [_caps("Total a repartir"), neto_lbl, desc_resumen,
              ft.Text("Cada pagador: efectivo, crédito, débito o transferencia.", color=MUTED),
              pagadores_col,
              ft.Row([ft.TextButton("Agregar pagador", icon=ft.Icons.PERSON_ADD, height=48, on_click=agregar,
@@ -2539,7 +2930,11 @@ def main(page: ft.Page, restore=None):
                 ft.TabBarView(controls=[tab_consumo, tab_monto], expand=True),
             ], expand=True)),
         )
-        dlg.actions = [ft.TextButton("Cancelar", height=48, on_click=lambda e: close_dialog(dlg),
+        def cancelar_dividir(e):
+            close_dialog(dlg)
+            refresh_ui()
+
+        dlg.actions = [ft.TextButton("Cancelar", height=48, on_click=cancelar_dividir,
                                      style=ft.ButtonStyle(color=PRIMARY))]
         update_consumo()
         update_monto()
@@ -2715,25 +3110,49 @@ def main(page: ft.Page, restore=None):
             [
                 _caps("Total a cobrar"),
                 total_lbl,
+                desc_line_row,
                 _sum_row("Subtotal", subtotal_lbl),
                 _sum_row("Ítems", items_lbl),
-                ft.Container(height=8),
-                cobrar_btn,
-                ft.Text(
-                    "El medio de pago se elige al cobrar: efectivo, tarjeta o transferencia.",
-                    color=MUTED,
-                    size=12,
-                ),
+                ft.Container(height=4),
                 last_receipt_btn,
                 caja_mov_btn,
                 close_turn_btn,
             ],
-            spacing=6,
+            spacing=5,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
+        padding=14,
         width=270,
     )
-    right_col = ft.Column([summary_card], width=270)
+    descuento_card = _card(
+        ft.Column(
+            [
+                ft.Row([_caps("Descuento"), ft.Container(expand=True),
+                        ft.Text("opcional", color=MUTED, size=12)], spacing=4),
+                ft.Row(list(desc_chips.values()), spacing=6, wrap=True),
+                desc_valor_card, desc_motivo_card, desc_pin_card, desc_error_card,
+            ],
+            spacing=7,
+        ),
+        padding=12,
+        width=270,
+    )
+    cliente_row = ft.Container(
+        content=ft.Row(
+            [ft.Text("Cliente:", color=MUTED, size=13.5, weight=ft.FontWeight.W_600),
+             cliente_nombre, cliente_deuda_pill, cliente_elegir_btn, cliente_buscar_btn,
+             cliente_nuevo_btn, cliente_quitar_btn],
+            spacing=6, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        width=270, padding=ft.Padding.symmetric(horizontal=2, vertical=2),
+    )
+    # Scroll + aire abajo: la pastilla Ayuda no tapa Cobrar en pantallas bajas.
+    right_col = ft.Column(
+        [summary_card, descuento_card, cliente_row, cobrar_btn,
+         ft.Text("El medio de pago se elige al cobrar: efectivo, tarjeta o transferencia.",
+                 color=MUTED, size=12),
+         ft.Container(height=84)],
+        width=270, spacing=12, scroll=ft.ScrollMode.AUTO,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
 
     # Vista Productos dentro de una tarjeta con titulo, como la maqueta.
     productos_card = _card(
@@ -2776,36 +3195,50 @@ def main(page: ft.Page, restore=None):
         (nav_mes_btn, "mesas", "Mesas", ft.Icons.TABLE_RESTAURANT),
         (nav_prod_btn, "productos", "Productos", ft.Icons.INVENTORY_2),
         (nav_com_btn, "compras", "Compras", ft.Icons.LOCAL_SHIPPING),
-        (nav_fia_btn, "fiados", "Fiados", ft.Icons.MENU_BOOK),
+        (nav_fia_btn, "clientes", "Clientes", ft.Icons.PEOPLE),
         (nav_rep_btn, "reportes", "Reportes", ft.Icons.BAR_CHART),
         (nav_cfg_btn, "config", "Configuración", ft.Icons.SETTINGS_OUTLINED),
     )
-    # Caja cliente: Productos sigue oculta (lee la base local). Reportes va por la API (Fase 5.2).
-    if backend.is_remote:
-        nav_prod_btn.visible = False
-    if not fiados_enabled():
-        # Con saldos pendientes la pestaña queda visible para registrar abonos;
-        # lo que se apaga es fiar de nuevo (opción de cobro y servicios).
-        try:
-            con_deuda = backend.list_clientes_fiado(solo_con_deuda=True)
-        except (SinConexion, ApiError):
-            con_deuda = []
-        nav_fia_btn.visible = bool(con_deuda)
+    # Caja cliente: Productos se ve solo lectura con datos de la Caja 1.
+    # Clientes siempre visible: con fiados apagados igual sirve para notas y
+    # datos, y los abonos de saldos pendientes siguen permitidos.
+    clientes_visible_inicial = True
 
     def paint_tabs(active):
         for btn, name, label, icon in tabs:
             on = name == active
             fg = PRIMARY_TEXT if on else MUTED
-            btn.content = ft.Row(
-                [
-                    ft.Icon(icon, size=19, color=fg),
-                    ft.Text(label, color=fg, weight=ft.FontWeight.BOLD, size=14),
-                ],
-                spacing=8,
-                tight=True,
-            )
+            controles = [
+                ft.Icon(icon, size=19, color=fg),
+                ft.Text(label, color=fg, weight=ft.FontWeight.BOLD, size=14),
+            ]
+            if name == "productos" and stock_bajo_state["n"]:
+                controles.append(ft.Container(
+                    content=ft.Text(str(stock_bajo_state["n"]), color="#ffffff", size=11,
+                                    weight=ft.FontWeight.W_800),
+                    bgcolor="#c0392b" if stock_bajo_state["critico"] else "#d97706",
+                    border_radius=999,
+                    padding=ft.Padding.symmetric(horizontal=7, vertical=1),
+                    tooltip=f'{stock_bajo_state["n"]} producto(s) con stock bajo',
+                ))
+            btn.content = ft.Row(controles, spacing=8, tight=True)
             btn.bgcolor = PRIMARY if on else None
             btn.padding = ft.Padding.symmetric(horizontal=16, vertical=10)
+
+    def refrescar_insignia_stock():
+        """Insignia de stock bajo en Productos: ambar, roja si alguno llego a 0.
+        Sin dato (sin conexion, sin inventario, Developer) no hay insignia."""
+        n, critico = 0, False
+        if not core_session.es_developer() and inventario_on():
+            try:
+                bajos = backend.list_low_stock_products()
+                n = len(bajos)
+                critico = any(int(p.get("stock") or 0) <= 0 for p in bajos)
+            except Exception:
+                n, critico = 0, False
+        if (n, critico) != (stock_bajo_state["n"], stock_bajo_state["critico"]):
+            stock_bajo_state.update(n=n, critico=critico)
+            paint_tabs(current_view["name"])
 
     def _colors():
         """Paleta activa como diccionario para las vistas nuevas."""
@@ -2819,6 +3252,7 @@ def main(page: ft.Page, restore=None):
         state = {
             "theme": name,
             "ticket_id": current_ticket_id,
+            "descuentos": {tid: dict(est) for tid, est in descuentos_ticket.items()},
             "last_sale": dict(last_sale),
             "search": search_input.value or "",
             "view": current_view["name"],
@@ -2835,6 +3269,8 @@ def main(page: ft.Page, restore=None):
 
     def on_config_saved(cfg):
         """Tras Guardar en Configuracion: nombre del negocio en la barra."""
+        if core_session.es_developer():
+            return
         new_name = (cfg.get("business_name") or "Mi POS").strip() or "Mi POS"
         brand_name.value = new_name
         brand_initial.value = (new_name[:1] or "M").upper()
@@ -2878,7 +3314,7 @@ def main(page: ft.Page, restore=None):
             b.disabled = read_only()
         productos_view.set_read_only(read_only() or not core_session.es_admin())
         reportes_view.set_read_only(read_only())
-        fiados_view.set_read_only(read_only())
+        clientes_view.set_read_only(read_only())
         mesas_view.set_read_only(read_only())
         compras_view.set_read_only(read_only())
 
@@ -2911,9 +3347,24 @@ def main(page: ft.Page, restore=None):
         expand=True,
     )
     config_card = _card(config_view, expand=True)
-    fiados_view = FiadosView(page, _colors(), backend)
-    fiados_card = _card(fiados_view, expand=True)
-    compras_view = ComprasView(page, _colors(), backend)
+    def usar_cliente_en_ticket(cliente_id):
+        """Desde la ficha de Clientes: lo deja elegido en la venta y vuelve al POS."""
+        if blocked():
+            return
+        tid = ensure_ticket()
+        if tid is None:
+            return
+        try:
+            backend.set_ticket_cliente(tid, cliente_id)
+        except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
+            _cliente_error(exc)
+            return
+        apply_view("pos")
+
+    clientes_view = ClientesView(page, _colors(), backend, fiados_enabled=fiados_enabled,
+                                 on_usar_cliente=usar_cliente_en_ticket)
+    clientes_card = _card(clientes_view, expand=True)
+    compras_view = ComprasView(page, _colors(), backend, on_stock_changed=refrescar_insignia_stock)
     compras_card = _card(compras_view, expand=True)
 
     async def open_table_from_mesas(name):
@@ -2928,16 +3379,34 @@ def main(page: ft.Page, restore=None):
         """Fase W: pestañas y botones segun el rol de la sesion."""
         u = core_session.actual()
         admin = core_session.es_admin()
+        dev = core_session.es_developer()
         user_lbl.value = f'{u["nombre"]} · {u["rol"]}' if u else "Sin sesión"
-        nav_rep_btn.visible = admin  # Reportes trae ganancia y margen
-        nav_cfg_btn.visible = admin
-        nav_com_btn.visible = admin and inventario_on()  # Fase AD: compras solo admin; Fase AN: con inventario
+        # Developer: sin permiso a nada más que Boleta electrónica.
+        for btn, *_ in tabs:
+            btn.visible = not dev
+        nav_rep_btn.visible = admin and not dev  # Reportes trae ganancia y margen
+        nav_cfg_btn.visible = admin and not dev
+        nav_com_btn.visible = admin and not dev and inventario_on()  # Fase AD: compras solo admin; Fase AN: con inventario
+        nav_mes_btn.visible = (not dev) and tables_mode_on()
+        nav_fia_btn.visible = (not dev) and clientes_visible_inicial
         users_btn.visible = admin and not backend.is_remote  # los usuarios viven en la Caja 1
-        productos_view.set_read_only(read_only() or not admin)  # cajero: ver productos y stock
-        if not admin and current_view["name"] in ("reportes", "config", "compras"):
+        ayuda_pill.visible = not dev
+        paint_licencia_badge()
+        if dev:
+            lic_badge.visible = False
+        productos_view.set_read_only(read_only() or not admin or backend.is_remote)  # cajero/caja adicional: solo ver
+        config_view.refresh_boleta_session()
+        if dev:
+            apply_view("config")
+        elif not admin and current_view["name"] in ("reportes", "config", "compras"):
             apply_view("pos")
 
     def after_login():
+        if core_session.es_developer():
+            # Directo a Boleta electrónica: sin turno, sin stock, sin primer inicio.
+            paint_session()
+            page.update()
+            return
         if backend.is_remote and not conn["online"]:
             retry_connection()  # la conexion pudo corregirse desde el login
         paint_session()
@@ -2951,7 +3420,7 @@ def main(page: ft.Page, restore=None):
                 page, _colors(), on_done=lambda tipo: _pedir_turno_si_falta())
             return
         _pedir_turno_si_falta()
-        _avisar_stock_bajo()
+        refrescar_insignia_stock()  # sin popup: solo la insignia en Productos
 
     def _pedir_turno_si_falta():
         # Fase Y: tras login, si no hay turno abierto, pedir fondo inicial.
@@ -2962,20 +3431,6 @@ def main(page: ft.Page, restore=None):
             sin_turno = False  # sin conexion o caja rechazada: no se abre turno (ya se ve el motivo)
         if sin_turno:
             turnos_view.open_turn_dialog(page, lambda: page.update(), backend)
-
-    def _avisar_stock_bajo():
-        """Una vez por sesion, solo admin con inventario y en la Caja 1."""
-        if aviso_stock_mostrado["si"] or backend.is_remote:
-            return
-        if not core_session.es_admin() or not inventario_on() or any_dialog_open():
-            return
-        try:
-            texto = aviso_stock_bajo(core_products.list_low_stock_products())
-        except Exception:
-            return  # el aviso nunca bloquea la entrada
-        if texto:
-            aviso_stock_mostrado["si"] = True
-            show_message(texto)
 
     async def _atajos_teclado(e):
         accion = atajo_accion(getattr(e, "key", ""), any_dialog_open(), current_view["name"])
@@ -2999,16 +3454,19 @@ def main(page: ft.Page, restore=None):
 
     def apply_view(name):
         """Muestra la vista `name` en el area central (sin foco)."""
-        if backend.is_remote and name == "productos":
+        if core_session.es_developer():
+            name = "config"  # Developer: solo Boleta electrónica
+        if name in ("reportes", "compras") and not core_session.es_admin():
+            name = "pos"  # Fase W: solo admin (ganancia, licencia); Fase AD: compras
+        if name == "config" and not (core_session.es_admin() or core_session.es_developer()):
             name = "pos"
-        if name in ("reportes", "config", "compras") and not core_session.es_admin():
-            name = "pos"  # Fase W: solo admin (ganancia, configuracion, licencia); Fase AD: compras
         if name == "mesas" and not tables_mode_on():
             name = "pos"
         nav_com_btn.visible = core_session.es_admin() and inventario_on(refrescar=True)
         if name == "compras" and not nav_com_btn.visible:
             name = "pos"  # Fase AN: sin inventario no hay pestaña Compras
         current_view["name"] = name
+        refrescar_insignia_stock()
         paint_tabs(name)
         if name == "mesas":
             content_area.controls = [mesas_card]
@@ -3025,10 +3483,10 @@ def main(page: ft.Page, restore=None):
         elif name == "config":
             content_area.controls = [config_card]
             tickets_box.visible = False
-        elif name == "fiados":
-            content_area.controls = [fiados_card]
+        elif name == "clientes":
+            content_area.controls = [clientes_card]
             tickets_box.visible = False
-            fiados_view.load_data()
+            clientes_view.load_data()
         elif name == "compras":
             content_area.controls = [compras_card]
             tickets_box.visible = False
@@ -3042,6 +3500,14 @@ def main(page: ft.Page, restore=None):
         page.update()
 
     async def show_view(name):
+        # Salir de Configuración con cambios sin guardar pregunta antes:
+        # Guardar / Descartar / Seguir editando (lo resuelve ConfigView).
+        if (current_view["name"] == "config" and name != "config"
+                and config_view.hay_cambios_pendientes()):
+            async def salir():
+                await show_view(name)
+            config_view.confirmar_salida(salir)
+            return
         apply_view(name)
         if name == "productos":
             await productos_view.focus_search()
@@ -3060,8 +3526,8 @@ def main(page: ft.Page, restore=None):
     async def show_config(e):
         await show_view("config")
 
-    async def show_fiados(e):
-        await show_view("fiados")
+    async def show_clientes(e):
+        await show_view("clientes")
 
     async def show_compras(e):
         await show_view("compras")
@@ -3077,7 +3543,7 @@ def main(page: ft.Page, restore=None):
     nav_prod_btn.on_click = show_productos
     nav_rep_btn.on_click = show_reportes
     nav_cfg_btn.on_click = show_config
-    nav_fia_btn.on_click = show_fiados
+    nav_fia_btn.on_click = show_clientes
     nav_com_btn.on_click = show_compras
     nav_mes_btn.on_click = show_mesas
     lic_badge.on_click = show_config
@@ -3186,8 +3652,10 @@ def main(page: ft.Page, restore=None):
 
     # Si la Caja 1 esta apagada al abrir, la caja cliente abre igual y muestra
     # "sin conexion" (no hay modo offline: espera y deja reintentar).
+    _dev_inicio = core_session.es_developer()
     try:
-        ensure_ticket()
+        if not _dev_inicio:
+            ensure_ticket()
     except SinConexion:
         set_offline()
     except ApiError as exc:
@@ -3195,10 +3663,11 @@ def main(page: ft.Page, restore=None):
             raise
         set_offline(str(exc))
     search_input.value = restore.get("search", "")
-    refresh_grid()
-    refresh_hoy()
-    refresh_ui()
-    if not backend.is_remote:
+    if not _dev_inicio:
+        refresh_grid()
+        refresh_hoy()
+        refresh_ui()
+    if not backend.is_remote and not _dev_inicio:
         # Productos y Reportes leen la base local directo: en una caja cliente
         # no se cargan (llegan por API en la Fase 5.2).
         productos_view.load_data()

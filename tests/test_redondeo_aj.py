@@ -274,7 +274,7 @@ def test_pantalla_cobra_redondeado_en_caja_cliente(cliente):  # noqa: F811
     asyncio.run(search.on_submit(None))
     _cobrar_btn(page).on_click(None)
     dlg = _dialogs(page)[-1]
-    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "RadioGroup")
+    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
     assert dlg.content.controls[1].value == "$1.940"
     recibido = dlg.content.controls[dlg.content.controls.index(metodo) + 1]
     recibido.value = "1.940"  # justo lo redondeado alcanza

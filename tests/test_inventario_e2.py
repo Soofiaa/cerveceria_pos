@@ -165,7 +165,8 @@ def test_config_view_bloque_inventario(temp_db, tmp_path, monkeypatch):
 
     page = FakePage()
     colors = {"text": "#000000", "secondary": "#666666", "primary": "#6c3483",
-              "primary_text": "#ffffff", "danger": "#c0392b", "surface": "#ffffff"}
+              "primary_text": "#ffffff", "danger": "#c0392b", "surface": "#ffffff",
+              "surface2": "#f3e8f7", "border": "#d8c7e3"}
 
     view = ConfigView(page, colors, lambda n: None, lambda c: None)
 
@@ -239,7 +240,8 @@ def test_config_view_qr_no_se_muestra_sin_src(temp_db, tmp_path, monkeypatch):
 
     page = FakePage()
     colors = {"text": "#000000", "secondary": "#666666", "primary": "#6c3483",
-              "primary_text": "#ffffff", "danger": "#c0392b", "surface": "#ffffff"}
+              "primary_text": "#ffffff", "danger": "#c0392b", "surface": "#ffffff",
+              "surface2": "#f3e8f7", "border": "#d8c7e3"}
 
     view = ConfigView(page, colors, lambda n: None, lambda c: None)
 

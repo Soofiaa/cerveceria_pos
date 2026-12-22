@@ -106,9 +106,10 @@ CREATE TABLE IF NOT EXISTS open_ticket_items (
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY,
   nombre TEXT NOT NULL UNIQUE,
-  rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero')),
+  rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero', 'developer')),
   pin_hash TEXT NOT NULL,
-  activo INTEGER NOT NULL DEFAULT 1
+  activo INTEGER NOT NULL DEFAULT 1,
+  pin_pendiente INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_users_nombre ON users (nombre);
 
@@ -191,7 +192,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 6  # 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina en sales
+SCHEMA_VERSION = 10  # 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -679,6 +680,11 @@ def migrate_compras_ad():
               nombre TEXT NOT NULL UNIQUE COLLATE NOCASE,
               rut TEXT,
               telefono TEXT,
+              contacto TEXT,
+              correo TEXT,
+              sitio_web TEXT,
+              direccion TEXT,
+              notas TEXT,
               activo INTEGER NOT NULL DEFAULT 1
             )""")
         con.execute("""
@@ -763,6 +769,79 @@ def migrate_propina():
     with get_conn() as con:
         if not _column_exists(con, "sales", "propina"):
             con.execute("ALTER TABLE sales ADD COLUMN propina INTEGER NOT NULL DEFAULT 0")
+        con.commit()
+
+
+def migrate_proveedores_ficha():
+    """Ficha de proveedores: contacto, correo, sitio, dirección y notas. Idempotente."""
+    with get_conn() as con:
+        for columna in ("contacto", "correo", "sitio_web", "direccion", "notas"):
+            if not _column_exists(con, "proveedores", columna):
+                con.execute(f"ALTER TABLE proveedores ADD COLUMN {columna} TEXT")
+        con.commit()
+
+
+def migrate_clientes_notas_ticket():
+    """Cliente opcional del ticket: notas en clientes_fiado y cliente en
+    open_tickets (cada ticket/mesa lleva el suyo). Idempotente."""
+    with get_conn() as con:
+        if not _column_exists(con, "clientes_fiado", "notas"):
+            con.execute("ALTER TABLE clientes_fiado ADD COLUMN notas TEXT")
+        if not _column_exists(con, "open_tickets", "cliente_fiado_id"):
+            con.execute("ALTER TABLE open_tickets ADD COLUMN cliente_fiado_id "
+                        "INTEGER REFERENCES clientes_fiado(id)")
+        con.commit()
+
+
+def migrate_users_rol_developer():
+    """Rol developer (solo Boleta electrónica): las bases anteriores tienen el
+    CHECK de roles sin él; se reconstruye users conservando ids y datos."""
+    with get_conn() as con:
+        fila = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
+        if fila and "'developer'" not in (fila[0] or ""):
+            con.execute("PRAGMA foreign_keys=OFF;")
+            con.executescript("""
+            BEGIN IMMEDIATE;
+            CREATE TABLE users_new (
+              id INTEGER PRIMARY KEY,
+              nombre TEXT NOT NULL UNIQUE,
+              rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero', 'developer')),
+              pin_hash TEXT NOT NULL,
+              activo INTEGER NOT NULL DEFAULT 1
+            );
+            INSERT INTO users_new (id, nombre, rol, pin_hash, activo)
+              SELECT id, nombre, rol, pin_hash, activo FROM users;
+            DROP TABLE users;
+            ALTER TABLE users_new RENAME TO users;
+            COMMIT;
+            """)
+            con.execute("PRAGMA foreign_keys=ON;")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_users_nombre ON users (nombre)")
+        con.commit()
+
+
+def migrate_developer_oculto():
+    """El código crea solo el Developer oculto (solo Boleta electrónica),
+    sin PIN utilizable: fila inactiva con pin_pendiente=1 y hash aleatorio
+    que no calza con ningún PIN. Sofia define el PIN al instalar (o después
+    entrando como Developer) y recién ahí se activa. Nada de PIN en el
+    código. Idempotente: no duplica ni pisa un Developer ya activado.
+    Solo se crea cuando ya existe admin (en instalación nueva, al crearlo),
+    para no impedir crear el primer administrador."""
+    with get_conn() as con:
+        if not _column_exists(con, "users", "pin_pendiente"):
+            con.execute("ALTER TABLE users ADD COLUMN pin_pendiente INTEGER NOT NULL DEFAULT 0")
+        hay_admin = con.execute(
+            "SELECT 1 FROM users WHERE rol = 'admin' AND activo = 1").fetchone()
+        hay_developer = con.execute(
+            "SELECT 1 FROM users WHERE rol = 'developer'").fetchone()
+        nombre_ocupado = con.execute(
+            "SELECT 1 FROM users WHERE nombre = 'Developer' COLLATE NOCASE").fetchone()
+        if hay_admin and not hay_developer and not nombre_ocupado:
+            con.execute(
+                "INSERT INTO users (nombre, rol, pin_hash, activo, pin_pendiente) "
+                "VALUES ('Developer', 'developer', ?, 0, 1)",
+                (f"sin-pin${os.urandom(32).hex()}",))
         con.commit()
 
 
@@ -1059,9 +1138,10 @@ def migrar():
             CREATE TABLE IF NOT EXISTS users (
               id INTEGER PRIMARY KEY,
               nombre TEXT NOT NULL UNIQUE,
-              rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero')),
+              rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero', 'developer')),
               pin_hash TEXT NOT NULL,
-              activo INTEGER NOT NULL DEFAULT 1
+              activo INTEGER NOT NULL DEFAULT 1,
+              pin_pendiente INTEGER NOT NULL DEFAULT 0
             );
         """)
         con.execute("CREATE INDEX IF NOT EXISTS idx_users_nombre ON users (nombre);")
@@ -1087,6 +1167,7 @@ def migrar():
               id INTEGER PRIMARY KEY,
               nombre TEXT NOT NULL UNIQUE COLLATE NOCASE,
               telefono TEXT,
+              notas TEXT,
               activo INTEGER NOT NULL DEFAULT 1
             );
         """)
@@ -1114,6 +1195,10 @@ def migrar():
     migrate_envases_as()
     migrate_packs_at()
     migrate_propina()
+    migrate_proveedores_ficha()
+    migrate_clientes_notas_ticket()
+    migrate_users_rol_developer()
+    migrate_developer_oculto()
 
     ensure_common_product_exists()
     with get_conn() as con:

@@ -183,7 +183,7 @@ def _abrir_ticket(cur, ticket_id, seleccion):
     Con seleccion (Fase AM) solo esas lineas, revalidando que la cantidad siga en el ticket: si otra
     caja ya cobro parte, aqui se rechaza."""
     from core.venta_peso import fmt_qty
-    t = cur.execute("SELECT COALESCE(pay_method,''), table_name FROM open_tickets WHERE id=?",
+    t = cur.execute("SELECT COALESCE(pay_method,''), table_name, cliente_fiado_id FROM open_tickets WHERE id=?",
                     (ticket_id,)).fetchone()
     if not t:
         raise ValueError("Ticket no existe.")
@@ -196,7 +196,7 @@ def _abrir_ticket(cur, ticket_id, seleccion):
     if not rows:
         raise ValueError("El ticket no tiene ítems.")
     if seleccion is None:
-        return t[0], t[1], [r[:7] + (r[2],) for r in rows]
+        return t[0], t[1], [r[:7] + (r[2],) for r in rows], t[2]
     por_id = {r[0]: r for r in rows}
     lineas = []
     for iid, qty in seleccion.items():
@@ -206,7 +206,7 @@ def _abrir_ticket(cur, ticket_id, seleccion):
         if qty > int(r[2]):
             raise ValueError(f"De «{r[7]}» quedan {fmt_qty(r[2], r[6])} en la cuenta.")
         lineas.append((r[0], r[1], qty) + tuple(r[3:7]) + (r[2],))
-    return t[0], t[1], lineas
+    return t[0], t[1], lineas, t[2]
 
 
 def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
@@ -438,7 +438,7 @@ def cobrar_ticket(
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        ticket_pay_method, table_name, lineas = _abrir_ticket(cur, ticket_id, seleccion)
+        ticket_pay_method, table_name, lineas, cliente_ticket = _abrir_ticket(cur, ticket_id, seleccion)
         subtotal = sum(_line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas)
 
         # expected_total es el subtotal (precio de lista) que vio la cajera.
@@ -466,18 +466,20 @@ def cobrar_ticket(
         if propina and final_pay_method == "fiado":
             raise ValueError("La propina no se puede fiar: cóbrala en efectivo o tarjeta, o déjala en $0.")
 
-        # Fase Z: el fiado exige un cliente activo; los demas medios no guardan cliente.
+        # Cliente del ticket: la venta lo guarda pague como pague. El fiado
+        # además exige fiados encendido y un cliente elegido.
+        if cliente_fiado_id is None:
+            cliente_fiado_id = cliente_ticket
         if final_pay_method == "fiado":
             if not core_config.fiados_enabled():
                 raise ValueError("Los fiados están desactivados en este local.")
             if cliente_fiado_id is None:
                 raise ValueError("Elige o crea un cliente para fiar.")
+        if cliente_fiado_id is not None:
             cur.execute("SELECT activo FROM clientes_fiado WHERE id=?", (int(cliente_fiado_id),))
             c = cur.fetchone()
             if not c or not c[0]:
-                raise ValueError("El cliente de fiado no existe o está desactivado.")
-        else:
-            cliente_fiado_id = None
+                raise ValueError("El cliente no existe o está desactivado.")
 
         # Fase AC: el mixto guarda las dos partes; los demas medios las dejan NULL.
         monto_tarjeta = None
@@ -570,7 +572,7 @@ def cobrar_por_monto(
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        _tpm, table_name, lineas = _abrir_ticket(cur, ticket_id, None)
+        _tpm, table_name, lineas, cliente_ticket = _abrir_ticket(cur, ticket_id, None)
         subtotal = sum(_line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas)
         if expected_total is not None and subtotal != expected_total:
             raise ValueError("El ticket cambió, revisa el total.")
@@ -590,8 +592,13 @@ def cobrar_por_monto(
             validos[-1] = (medio, monto + redondeo)
             if validos[-1][1] <= 0:
                 raise ValueError("Con el redondeo, el último pagador quedaría en $0: ajusta los montos.")
+        if cliente_ticket is not None:
+            c = cur.execute("SELECT activo FROM clientes_fiado WHERE id=?", (int(cliente_ticket),)).fetchone()
+            if not c or not c[0]:
+                raise ValueError("El cliente no existe o está desactivado.")
         venta = dict(
             total=neto + redondeo, pay_method="dividido", table_name=table_name, user_id=user_id,
+            cliente_fiado_id=cliente_ticket,
             turno_id=turno_id, descuento_motivo=motivo, descuento_autorizado_por=autorizado_por,
             redondeo=redondeo, deposito_envases=deposito, devolucion_envases=dev_envases, propina=propina)
         sale_id, warnings = _registrar_venta(cur, lineas, subtotal, descuento, venta, env_items)
@@ -923,7 +930,7 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
         if pay_method == "fiado" and cliente_id is not None:
             from core.fiado_service import _SALDO_SQL
             row = cur.execute(_SALDO_SQL + " WHERE c.id = ?", (int(cliente_id),)).fetchone()
-            monto_deuda = max(0, min(monto_total, int(row[4] or 0) if row else 0))
+            monto_deuda = max(0, min(monto_total, int(row[5] or 0) if row else 0))
 
         cur.execute("""
             INSERT INTO devoluciones (sale_id, user_id, turno_id, creado_en, medio, monto_total, monto_deuda, motivo,

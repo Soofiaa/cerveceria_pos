@@ -20,7 +20,7 @@ from core import product_service as ps
 from core import db_manager
 from flet_app import main as pos_main
 from flet_app import reportes_view as rv
-from flet_app.config_view import ConfigView, PREFIXES
+from flet_app.config_view import ConfigView
 from flet_app.reportes_view import ReportesView, parse_range
 from flet_app.theme import THEMES, get_theme
 
@@ -150,10 +150,6 @@ def test_guardar_y_cargar_config_con_mesa_y_oscuro(cfg_file):
     assert back["ticket_prefix"] == "Mesa"
     assert back["theme"] == "noche"
     assert json.loads(cfg_file.read_text(encoding="utf-8"))["theme"] == "noche"
-
-
-def test_prefijos_validos():
-    assert PREFIXES == ("Ticket", "Mesa")
 
 
 def test_arranque_sin_theme_usa_lila(temp_db, cfg_file):
@@ -351,7 +347,6 @@ def test_datepicker_se_abre_con_show_dialog(temp_db, cfg_file):
 
 def test_dropdowns_de_configuracion_usan_on_select(temp_db, cfg_file):
     view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None)
-    assert view.dd_prefix.on_select is not None
     assert view.dd_mode.on_select is not None
 
 
@@ -378,11 +373,17 @@ def test_cambio_de_tema_conserva_busqueda_ticket_y_vista(temp_db, cfg_file):
     new_view = _area(page).controls[0].content
     assert isinstance(new_view, ConfigView) and new_view is not view
     assert new_view.in_name.value == "Escrito sin guardar"
+    # Lo sin guardar sigue marcado pendiente tras el cambio de tema.
+    assert new_view.banner_pendiente.visible is True
     # El ticket no se toco en la base.
     assert [t["id"] for t in ts.list_open_tickets()] == [tid]
     assert len(ts.list_items(tid)) == 1
-    # La busqueda sigue escrita en el POS nuevo.
+    # Salir pregunta por los cambios sin guardar; descartando se sale.
     asyncio.run(_pestanas(page)["POS"].on_click(None))
+    dlg = page.overlay[-1]
+    assert dlg.title.value == "Cambios sin guardar"
+    asyncio.run(next(b for b in dlg.actions if b.content == "Descartar").on_click(None))
+    # La busqueda sigue escrita en el POS nuevo.
     assert _search_input(page).value == "rub"
 
 
@@ -436,13 +437,23 @@ def test_boton_nuevo_ticket_crea_mesa(temp_db, cfg_file):
     assert "Mesa 2" in nombres
 
 
-# ---------- 9. M1: el selector de prefijo tiene nombre accesible ----------
-def test_selector_de_prefijo_tiene_nombre_accesible(temp_db, cfg_file):
+# ---------- 9. Venta sin sección Cuentas ----------
+def test_venta_no_tiene_seccion_cuentas(temp_db, cfg_file):
     view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None)
-    # Flet publica `tooltip` como etiqueta de accesibilidad del desplegable:
-    # sin el, el lector de pantalla ve un boton sin nombre.
-    assert view.dd_prefix.tooltip == "Cómo se llaman las cuentas"
-    assert view.dd_prefix.label == "Cómo se llaman las cuentas"
+    assert not hasattr(view, "dd_prefix")
+    textos = []
+    def juntar(control):
+        valor = getattr(control, "value", None)
+        if isinstance(valor, str):
+            textos.append(valor)
+        for hijo in getattr(control, "controls", []) or []:
+            juntar(hijo)
+        contenido = getattr(control, "content", None)
+        if contenido is not None and not isinstance(contenido, str):
+            juntar(contenido)
+    juntar(view._secciones["Venta"])
+    assert "CUENTAS" not in textos
+    assert "Cómo se llaman las cuentas" not in textos
 
 
 # ---------- 10. M2: fecha invalida = aviso amigable, sin error crudo ----------
@@ -549,7 +560,8 @@ def test_primer_arranque_fija_tamano_inicial_de_la_ventana(temp_db, cfg_file):
     pos_main.main(page)
     w = page.window
     assert (w.width, w.height, w.min_width, w.min_height) == (1280, 720, 1000, 650)
-    assert w.maximized is False
+    # Parte en pantalla completa (maximizada); 1280x720 es el tamaño al restaurar.
+    assert w.maximized is True
 
 
 def test_cambio_de_tema_conserva_ventana_maximizada(temp_db, cfg_file):
@@ -570,6 +582,7 @@ def test_cambio_de_tema_conserva_ventana_maximizada(temp_db, cfg_file):
 def test_cambio_de_tema_conserva_el_tamano_que_puso_la_cajera(temp_db, cfg_file):
     page = FakePage()
     pos_main.main(page)
+    page.window.maximized = False       # la cajera restaura la ventana
     page.window.width, page.window.height = 1500, 860   # redimensionada a mano
     page.window.writes.clear()
 

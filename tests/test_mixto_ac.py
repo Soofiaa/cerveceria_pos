@@ -136,7 +136,7 @@ def test_cobro_mixto_por_api(api):  # noqa: F811
 def _cobrar_mixto(page, efectivo):
     _cobrar_btn(page).on_click(None)
     dlg = _dialogs(page)[-1]
-    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "RadioGroup")
+    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
     metodo.value = "mixto"
     asyncio.run(metodo.on_change(None))
     campo = dlg.content.controls[dlg.content.controls.index(metodo) + 3]

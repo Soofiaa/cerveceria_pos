@@ -68,6 +68,7 @@ class LocalBackend:
 
     # productos
     list_products = staticmethod(ps.list_products)
+    list_low_stock_products = staticmethod(ps.list_low_stock_products)
     find_product_by_exact_code_or_name = staticmethod(ps.find_product_by_exact_code_or_name)
     get_product = staticmethod(ps.get_product)
     shopping_list = staticmethod(ps.shopping_list)
@@ -80,6 +81,7 @@ class LocalBackend:
     tables_state = staticmethod(ts.tables_state)
     delete_ticket = staticmethod(ts.delete_ticket)
     set_pay_method = staticmethod(ts.set_pay_method)
+    set_ticket_cliente = staticmethod(ts.set_ticket_cliente)
     list_items = staticmethod(ts.list_items)
     get_item = staticmethod(ts.get_item)
     add_item = staticmethod(ts.add_item)
@@ -143,6 +145,8 @@ class LocalBackend:
     # compras y kardex (Fase AD)
     list_proveedores = staticmethod(cs.list_proveedores)
     create_proveedor = staticmethod(cs.create_proveedor)
+    update_proveedor = staticmethod(cs.update_proveedor)
+    get_proveedor = staticmethod(cs.get_proveedor)
     list_compras = staticmethod(cs.list_compras)
     registrar_compra = staticmethod(cs.registrar_compra)
     detalle_compra = staticmethod(cs.detalle_compra)
@@ -160,6 +164,8 @@ class LocalBackend:
     # fiados (Fase Z)
     list_clientes_fiado = staticmethod(fs.list_clientes)
     create_cliente_fiado = staticmethod(fs.create_cliente)
+    update_cliente_fiado = staticmethod(fs.update_cliente)
+    get_cliente_fiado = staticmethod(fs.get_cliente)
     historial_fiado = staticmethod(fs.historial)
 
     def registrar_abono(self, cliente_id, monto, medio):

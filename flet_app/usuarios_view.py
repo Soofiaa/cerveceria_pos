@@ -49,6 +49,47 @@ def _pin_field(label="PIN"):
     return campo
 
 
+def _pedir_pin_developer(page, al_definir, al_saltar=None,
+                         texto_saltar="Ahora no", texto_guardar="Guardar PIN"):
+    """Define el PIN del Developer oculto que el código ya creó sin PIN
+    utilizable. Saltar no bloquea: queda pendiente para definirlo después
+    entrando con otro nombre -> Developer."""
+    pin1, pin2 = _pin_field("PIN de soporte (4 a 6 dígitos)"), _pin_field("Repite el PIN")
+    err = ft.Text("", color=ft.Colors.RED_700, size=12)
+    dlg = ft.AlertDialog(
+        modal=True, title=ft.Text("PIN de soporte Developer"),
+        content=ft.Column([
+            ft.Text("El usuario Developer ya quedó creado y oculto: solo puede "
+                    "configurar la boleta electrónica. Define su PIN ahora y "
+                    "guárdalo: no queda escrito en el programa.", size=13),
+            pin1, pin2, err], tight=True, width=320))
+
+    def guardar(e=None):
+        if (pin1.value or "") != (pin2.value or ""):
+            err.value = "Los PIN no coinciden."
+            page.update()
+            return
+        try:
+            uid = us.crear_developer(pin1.value)
+        except (ValueError, PermissionError) as exc:
+            err.value = getattr(exc, "mensaje", None) or str(exc)
+            page.update()
+            return
+        _close(page, dlg)
+        al_definir(uid)
+
+    def saltar(e=None):
+        _close(page, dlg)
+        if al_saltar is not None:
+            al_saltar()
+
+    pin2.on_submit = guardar
+    dlg.actions = [ft.TextButton(texto_saltar, on_click=saltar),
+                   ft.FilledButton(texto_guardar, on_click=guardar)]
+    _open(page, dlg)
+    return dlg
+
+
 def open_first_admin(page, on_done):
     """Sin usuarios todavia: crear el administrador (nombre y PIN)."""
     nombre = ft.TextField(label="Nombre del administrador", width=300, autofocus=True)
@@ -67,7 +108,14 @@ def open_first_admin(page, on_done):
             page.update()
             return
         _close(page, dlg)
-        on_done(us.get_user(uid))
+        admin = us.get_user(uid)
+        if us.developer_pin_pendiente():
+            # Instalación: el Developer ya se creó solo; soporte pone su PIN
+            # ahora o lo salta y lo define después. No bloquea la instalación.
+            _pedir_pin_developer(page, lambda _uid: on_done(admin),
+                                 al_saltar=lambda: on_done(admin))
+        else:
+            on_done(admin)
 
     pin2.on_submit = crear
     dlg = ft.AlertDialog(
@@ -100,10 +148,36 @@ def open_login(page, backend, on_done, on_cancel=None):
                                    for u in users],
                           value=users[0]["nombre"] if len(users) == 1 else None)
     pin = _pin_field()
+    # Ingreso discreto escribiendo el nombre (solo Caja 1): así entra el
+    # Developer oculto, que nunca sale en la lista. En caja adicional no.
+    nombre_manual = ft.TextField(label="Nombre de usuario", width=300, visible=False)
+    btn_otro_nombre = ft.TextButton("Ingresar con otro nombre", visible=not backend.is_remote)
+
+    def _toggle_manual(e=None):
+        nombre_manual.visible = not nombre_manual.visible
+        elegido.visible = not nombre_manual.visible
+        btn_otro_nombre.text = "Elegir de la lista" if nombre_manual.visible else "Ingresar con otro nombre"
+        page.update()
+
+    btn_otro_nombre.on_click = _toggle_manual
+
+    def _crear_developer():
+        dlg.open = False
+        _pedir_pin_developer(
+            page,
+            lambda uid: (_close(page, dlg), on_done(us.get_user(uid))),
+            al_saltar=lambda: (setattr(dlg, "open", True), page.update()),
+            texto_saltar="Cancelar", texto_guardar="Guardar y entrar")
 
     def entrar(e=None):
+        nombre = (nombre_manual.value or "").strip() if nombre_manual.visible else elegido.value
+        if (not backend.is_remote and nombre
+                and nombre.casefold() == us.DEVELOPER_NOMBRE.casefold()
+                and (not us.existe_developer() or us.developer_pin_pendiente())):
+            _crear_developer()
+            return
         try:
-            user = backend.login(elegido.value, pin.value)
+            user = backend.login(nombre, pin.value)
         except (SinConexion, ApiError) as exc:
             error.value = _motivo_login(exc)
             page.update()
@@ -135,7 +209,7 @@ def open_login(page, backend, on_done, on_cancel=None):
     dlg = ft.AlertDialog(
         modal=True,
         title=ft.Text("Iniciar sesión"),
-        content=ft.Column([elegido, pin, error], tight=True, width=320),
+        content=ft.Column([elegido, nombre_manual, pin, btn_otro_nombre, error], tight=True, width=320),
         actions=actions,
     )
     _open(page, dlg)
