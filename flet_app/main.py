@@ -59,7 +59,8 @@ from flet_app.multicaja import ensure_api_token, get_caja_settings  # noqa: E402
 from flet_app import productos_view as productos_view_module  # noqa: E402
 from flet_app.productos_view import ProductosView, foto_img  # noqa: E402
 from flet_app.reportes_view import ReportesView  # noqa: E402
-from flet_app.config_view import ConfigView  # noqa: E402
+from flet_app.config_view import ConfigView
+from flet_app.envases_view import MOSTRAR_ENVASES  # noqa: E402
 from flet_app.fiados_view import FiadosView  # noqa: E402
 from flet_app.mesas_view import MesasView, hace_cuanto  # noqa: E402
 from flet_app.compras_view import ComprasView  # noqa: E402
@@ -1177,7 +1178,7 @@ def main(page: ft.Page, restore=None):
                                  ft.Text(fmt_money(deposito - dev_total), color=TEXT, font_family=MONO,
                                          weight=ft.FontWeight.W_700)]))
         envases_col.controls = filas
-        envases_box.visible = bool(lineas or devs)
+        envases_box.visible = MOSTRAR_ENVASES and bool(lineas or devs)
 
     def envase_linea_row(l):
         """Una linea con envase: su monto, un toque para marcar que trajo todos y un campo parcial (0..corresponden)."""
@@ -1322,7 +1323,7 @@ def main(page: ft.Page, restore=None):
             dividir_btn.disabled = True
         neto_aviso.visible = neto_negativo
         # Fase AS: boton "Devolver envases" solo si hay tipos configurados; sin tipos nada estorba.
-        devolver_env_btn.visible = bool(envases_tipos(solo_activos=False)) and not read_only()
+        devolver_env_btn.visible = MOSTRAR_ENVASES and bool(envases_tipos(solo_activos=False)) and not read_only()
         product_ids = []
         for item in items:
             if item["product_id"] not in product_ids:

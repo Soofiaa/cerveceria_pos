@@ -23,6 +23,7 @@ from core import config as core_config
 from core import licencia
 from flet_app.api_client import ApiError, SinConexion
 from flet_app.backend import LocalBackend, inventario_enabled
+from flet_app.envases_view import MOSTRAR_ENVASES
 from flet_app.lista_compras_pdf import build_lista_compras_pdf
 from core.utils_format import fmt_fecha, fmt_fecha_hora, fmt_money as _fmt_money
 from core.venta_peso import fmt_qty, parse_peso
@@ -342,7 +343,7 @@ class ReportesView(ft.Column):
         except (SinConexion, ApiError):
             envases = []
             self.msg.value = (self.msg.value + " · Sin conexión: no se pudieron leer los envases.").strip(" ·")
-        self.envases_box.visible = bool(envases)
+        self.envases_box.visible = MOSTRAR_ENVASES and bool(envases)
         self.envases_table.rows = [
             ft.DataRow(cells=[
                 ft.DataCell(ft.Text(e["nombre"])),

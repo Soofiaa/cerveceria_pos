@@ -38,6 +38,7 @@ from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
 from flet_app.backend import LocalBackend
 from flet_app.config_view import _ip_local, _qr_svg, INVENTARIO_PUERTO
+from flet_app.envases_view import MOSTRAR_ENVASES
 from flet_app.etiquetas_pdf import abrir_pdf as _abrir_pdf_etiquetas, generar_pdf_etiquetas
 
 TEXT = "#1c2833"
@@ -369,7 +370,7 @@ class ProductosView(ft.Column):
         sin_stock = (lambda xs: xs) if inventario else (lambda xs: xs[:4] + xs[6:])
         # Fase AS: columna Envase solo si hay envases activos o algun producto ya lleva uno (al final:
         # no mueve los indices de las demas).
-        con_envase = bool(self.backend.listar_envase_tipos(solo_activos=True)) or any(p.get("envase_tipo_id") for p in prods)
+        con_envase = MOSTRAR_ENVASES and bool(self.backend.listar_envase_tipos(solo_activos=True)) or any(p.get("envase_tipo_id") for p in prods)
         self.table.columns = sin_stock(list(self._columnas)) + (
             [ft.DataColumn(ft.Text("Envase", color=TEXT, weight=ft.FontWeight.BOLD))] if con_envase else [])
         self.btn_telefono.visible = inventario
@@ -533,7 +534,7 @@ class ProductosView(ft.Column):
         envase_box = ft.Row([in_envase, in_envase_cant], spacing=10)
 
         def sync_envase(e=None):
-            envase_box.visible = (bool(tipos_envase) and in_mode.value == UNIDAD
+            envase_box.visible = MOSTRAR_ENVASES and (bool(tipos_envase) and in_mode.value == UNIDAD
                                   and not (data and is_common_product(data)))
             in_envase_cant.visible = bool(in_envase.value)
 

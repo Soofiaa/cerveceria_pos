@@ -29,7 +29,7 @@ from flet_app import boletas as bol
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
 from flet_app import primer_inicio
-from flet_app.envases_view import EnvasesConfig
+from flet_app.envases_view import MOSTRAR_ENVASES, EnvasesConfig
 from flet_app.theme import THEMES
 
 THEME_LABELS = {
@@ -437,6 +437,7 @@ class ConfigView(ft.Column):
         self.envases_box = EnvasesConfig(page, colors) if not self.is_remote else ft.Column(
             [_caps("Envases retornables", colors),
              ft.Text("Los envases se configuran en la Caja 1.", size=12, color=colors["secondary"])], tight=True)
+        self.envases_box.visible = MOSTRAR_ENVASES
 
         # Tipo de negocio: reaplicar el perfil de primer inicio sin borrar datos.
         self.tipo_negocio_lbl = ft.Text("", size=13, color=colors["text"])
