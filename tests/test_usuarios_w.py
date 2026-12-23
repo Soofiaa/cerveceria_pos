@@ -66,20 +66,22 @@ def test_primer_admin_aun_en_solo_lectura(sin_usuarios):
 
 @pytest.mark.parametrize("pin", ["123", "1234567", "abcd", "", "12 4"])
 def test_pin_invalido(temp_db, pin):
+    # Solo el admin usa PIN: su formato se valida al crearlo.
     with pytest.raises(ValueError):
-        us.create_user("X", "cajero", pin)
+        us.create_user("X", "admin", pin)
 
 
 def test_pin_correcto_e_incorrecto(temp_db):
-    us.create_user("Ana", "cajero", "4321")
+    us.create_user("Ana", "admin", "4321")
     assert us.authenticate("Ana", "4321")["nombre"] == "Ana"
     assert us.authenticate("Ana", "1234") is None
+    assert us.authenticate("Ana") is None  # admin sin PIN no entra
     assert us.authenticate("Nadie", "4321") is None
 
 
 def test_hash_no_contiene_el_pin_y_usa_sal(temp_db):
-    a = us.create_user("Ana", "cajero", "987654")
-    b = us.create_user("Beto", "cajero", "987654")
+    a = us.create_user("Ana", "admin", "987654")
+    b = us.create_user("Beto", "admin", "987654")
     assert "987654" not in _pin_hash(a)
     assert _pin_hash(a) != _pin_hash(b)  # sal distinta por usuario
 
@@ -216,8 +218,7 @@ def test_cobro_remoto_guarda_usuario(api):
     
     cliente = ApiClient('http://caja1:8780', _FlaskSession(api), token=TOKEN)
     session.cerrar()  # la sesion de la caja cliente parte vacia
-    assert cliente.login('Remota', '0000') is None
-    user = cliente.login('Remota', '2468')
+    user = cliente.login('Remota', '')  # cajera: entra sin PIN
     assert user['rol'] == 'cajero'
     session.iniciar(user)
     # Ahora cobrar, mandando el turno_id si el API lo recibe, o el servidor lo busca?

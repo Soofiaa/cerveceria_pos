@@ -45,7 +45,14 @@ def has_admin() -> bool:
         return (cur.fetchone()[0] or 0) > 0
 
 
-def create_user(nombre: str, rol: str, pin: str, activo: int = 1) -> int:
+def _hash_sin_pin() -> str:
+    """Hash inutilizable para quien no usa PIN (cajero): la columna es
+    obligatoria, pero ningún PIN de 4-6 dígitos calza con un secreto
+    aleatorio largo. Si pasa a admin se le crea un PIN de verdad."""
+    return _hash_pin(os.urandom(32).hex())
+
+
+def create_user(nombre: str, rol: str, pin: str = "", activo: int = 1) -> int:
     if has_admin():
         exigir_escritura()
         session.exigir_admin()
@@ -61,8 +68,10 @@ def create_user(nombre: str, rol: str, pin: str, activo: int = 1) -> int:
         raise ValueError("Ese nombre está reservado.")
     if rol not in ("admin", "cajero"):
         raise ValueError("Rol inválido.")
-    pin = validate_pin_format(pin)
-    pin_hash = _hash_pin(pin)
+    # Solo el administrador usa PIN (decisión de Sofia, 2026-12-23): el
+    # cajero entra tocando su nombre. Un PIN que venga para un cajero se
+    # ignora, no se guarda como clave.
+    pin_hash = _hash_pin(validate_pin_format(pin)) if rol == "admin" else _hash_sin_pin()
 
     with get_conn() as con:
         cur = con.cursor()
@@ -82,10 +91,13 @@ def create_user(nombre: str, rol: str, pin: str, activo: int = 1) -> int:
     return uid
 
 
-def authenticate(nombre: str, pin: str) -> Optional[Dict[str, Any]]:
+def authenticate(nombre: str, pin: str = "") -> Optional[Dict[str, Any]]:
+    """Entra un usuario activo. El cajero entra solo con su nombre, sin
+    PIN (aunque su fila vieja guarde uno); admin y Developer exigen su
+    PIN correcto."""
     nombre = str(nombre or "").strip()
     pin = str(pin or "").strip()
-    if not nombre or not pin:
+    if not nombre:
         return None
     with get_conn() as con:
         cur = con.cursor()
@@ -105,7 +117,7 @@ def authenticate(nombre: str, pin: str) -> Optional[Dict[str, Any]]:
         if not row:
             return None
         user_id, uname, urol, upin_hash, uactivo = row
-        if verify_pin(pin, upin_hash):
+        if urol == "cajero" or (pin and verify_pin(pin, upin_hash)):
             return {
                 "id": user_id,
                 "nombre": uname,
@@ -146,7 +158,8 @@ def list_users(solo_activos: bool = False) -> List[Dict[str, Any]]:
         query += "ORDER BY (rol <> 'admin'), nombre COLLATE NOCASE"
         cur.execute(query)
         return [
-            {"id": r[0], "nombre": r[1], "rol": r[2], "activo": r[3]}
+            {"id": r[0], "nombre": r[1], "rol": r[2], "activo": r[3],
+             "requiere_pin": r[2] == "admin"}
             for r in cur.fetchall()
         ]
 
@@ -220,6 +233,9 @@ def update_user_pin(user_id: int, new_pin: str) -> None:
     exigir_escritura()
     session.exigir_admin()
     _exigir_no_developer(user_id)
+    u = get_user(int(user_id))
+    if u and u.get("rol") == "cajero":
+        raise ValueError("El cajero no usa PIN: entra tocando su nombre.")
     new_pin = validate_pin_format(new_pin)
     pin_hash = _hash_pin(new_pin)
     with get_conn() as con:
@@ -251,7 +267,10 @@ def update_user_status(user_id: int, activo: int) -> None:
         con.commit()
 
 
-def update_user_role(user_id: int, rol: str) -> None:
+def update_user_role(user_id: int, rol: str, pin: str = "") -> None:
+    """Cambia el rol. Cajero→admin exige crear su PIN en el mismo paso
+    (antes no tenía); admin→cajero borra su PIN guardado, porque el
+    cajero entra sin PIN."""
     exigir_escritura()
     session.exigir_admin()
     _exigir_no_developer(user_id)
@@ -259,14 +278,21 @@ def update_user_role(user_id: int, rol: str) -> None:
         raise ValueError("Rol inválido.")
     with get_conn() as con:
         cur = con.cursor()
-        if rol == "cajero":
-            cur.execute("SELECT rol, activo FROM users WHERE id = ?", (user_id,))
-            u = cur.fetchone()
-            if u and u[0] == "admin" and u[1] == 1:
-                cur.execute("SELECT COUNT(*) FROM users WHERE rol = 'admin' AND activo = 1 AND id <> ?", (user_id,))
-                if cur.fetchone()[0] == 0:
-                    raise ValueError("No se puede cambiar el rol del último administrador activo.")
-        cur.execute("UPDATE users SET rol = ? WHERE id = ?", (rol, user_id))
-        if cur.rowcount == 0:
+        cur.execute("SELECT rol, activo FROM users WHERE id = ?", (user_id,))
+        u = cur.fetchone()
+        if not u:
             raise ValueError("Usuario no existe.")
+        if rol == "cajero" and u[0] == "admin" and u[1] == 1:
+            cur.execute("SELECT COUNT(*) FROM users WHERE rol = 'admin' AND activo = 1 AND id <> ?", (user_id,))
+            if cur.fetchone()[0] == 0:
+                raise ValueError("No se puede cambiar el rol del último administrador activo.")
+        if rol == "admin" and u[0] != "admin":
+            pin_hash = _hash_pin(validate_pin_format(pin))
+            cur.execute("UPDATE users SET rol = ?, pin_hash = ? WHERE id = ?",
+                        (rol, pin_hash, user_id))
+        elif rol == "cajero" and u[0] != "cajero":
+            cur.execute("UPDATE users SET rol = ?, pin_hash = ? WHERE id = ?",
+                        (rol, _hash_sin_pin(), user_id))
+        else:
+            cur.execute("UPDATE users SET rol = ? WHERE id = ?", (rol, user_id))
         con.commit()

@@ -84,13 +84,14 @@ class ApiClient:
         return self._request("GET", "/api/users")
 
     def login(self, nombre, pin):
-        """Usuario si nombre + PIN son validos en la Caja 1, o None.
+        """Usuario si el ingreso es valido en la Caja 1, o None. El cajero
+        entra solo con su nombre (pin vacio); el admin exige su PIN.
 
         Al entrar bien guarda el token de sesion que emite la Caja 1 (en
-        memoria) y lo manda en adelante; el dict devuelto no lo trae. Un PIN
-        malo (403) no toca la sesion anterior: cambiar de usuario y cancelar
-        o equivocarse deja a quien estaba. El bloqueo por intentos (429) se
-        propaga como ApiError para mostrar su mensaje.
+        memoria) y lo manda en adelante; el dict devuelto no lo trae. Un
+        ingreso rechazado (403) no toca la sesion anterior: cambiar de
+        usuario y cancelar o equivocarse deja a quien estaba. El bloqueo
+        por intentos (429) se propaga como ApiError para mostrar su mensaje.
         """
         try:
             user = self._request("POST", "/api/login", json={"nombre": nombre, "pin": pin})
