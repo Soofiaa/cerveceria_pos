@@ -60,9 +60,8 @@ def _cuenta_ventas():
 
 
 def _cajero():
-    uid = us.create_user("Caje", "cajero", "1357")
-    turno_service.open_turn(uid, "Caja 1", 0)
-    return uid
+    # Un solo turno por caja: hereda el turno abierto, no abre otro.
+    return us.create_user("Caje", "cajero", "1357")
 
 
 # ---------- calculo ----------
@@ -334,7 +333,7 @@ def test_api_cajero_pin_y_errores(api):
     jefa = us.create_user("Jefa", "admin", "2468")
     uid = _cajero()
     from conftest import CAJA_ID_TESTS  # Fase AR: cobra en el turno de su caja cliente
-    turno_service.open_turn(uid, "Caja 2", 0, caja_id=CAJA_ID_TESTS)
+    # hereda el turno abierto de su caja cliente (conftest)
     c = app.test_client()
 
     def charge(body):

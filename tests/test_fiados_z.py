@@ -192,7 +192,8 @@ def caja_cliente(temp_db, tmp_path, monkeypatch):
     core_config.save_config(dict(core_config.DEFAULT_CONFIG, api_token=TOKEN))
     uid = us.create_user("Remota", "cajero", "2468")
     from conftest import CAJA_ID_TESTS  # Fase AR: el turno del cajero remoto es de su caja cliente
-    turno = turno_service.open_turn(uid, "Caja 2", 0, caja_id=CAJA_ID_TESTS)
+    # Un solo turno por caja: la caja cliente ya tiene el suyo (conftest) y el cajero lo hereda.
+    turno = turno_service.get_open_turn(uid, caja_id=CAJA_ID_TESTS)["id"]
     tid, pid = _ticket(4000)  # productos y ticket los arma el admin antes de pasar al cajero
     cliente = ApiClient("http://caja1:8780", _FlaskSession(create_app().test_client()), token=TOKEN)
     session.cerrar()

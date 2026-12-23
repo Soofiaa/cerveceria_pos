@@ -192,7 +192,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 10  # 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente
+SCHEMA_VERSION = 11  # 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente; 11: reembolsos de anulacion en movimientos_caja
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -961,6 +961,15 @@ def migrate_movimientos_caja_ag():
               anulado_en TEXT
             )""")
         con.execute("CREATE INDEX IF NOT EXISTS idx_movimientos_caja_turno ON movimientos_caja(turno_id)")
+        # QA 0.2.2: un reembolso por anulacion es una salida con su medio
+        # (efectivo/tarjeta/transferencia) y, si era fiado con abonos, el
+        # cliente al que se le devolvio. Los movimientos de siempre quedan
+        # en efectivo y sin venta ni cliente.
+        for col, ddl in (("medio", "TEXT NOT NULL DEFAULT 'efectivo'"),
+                         ("sale_id", "INTEGER REFERENCES sales(id)"),
+                         ("cliente_fiado_id", "INTEGER REFERENCES clientes_fiado(id)")):
+            if not _column_exists(con, "movimientos_caja", col):
+                con.execute(f"ALTER TABLE movimientos_caja ADD COLUMN {col} {ddl}")
         con.commit()
 
 

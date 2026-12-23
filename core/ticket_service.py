@@ -3,6 +3,7 @@ import sqlite3
 from typing import List, Dict, Optional, Any, Tuple
 from core.db_manager import get_conn, ensure_common_product_exists
 from core.licencia import exigir_escritura
+from core import config as core_config
 from core import session
 from core.time_utils import now_local_str
 from core.venta_peso import UNIDAD, line_total as _peso_line_total, sql_line_total
@@ -20,14 +21,20 @@ _SQL_DEPOSITO_LINEA = """
 
 
 def deposito_ticket(ticket_id: int) -> int:
-    """Fase AS: deposito de envases del ticket (sin contar las devoluciones hechas)."""
+    """Fase AS: deposito de envases del ticket (sin contar las devoluciones hechas).
+    Con los envases escondidos es 0 aunque haya una asignacion vieja."""
+    if not core_config.envases_enabled():
+        return 0
     with get_conn() as con:
         r = con.execute(_SQL_DEPOSITO_LINEA, (int(ticket_id),)).fetchone()
     return int(r[0] or 0)
 
 
 def envase_neto_ticket(cur, ticket_id: int) -> int:
-    """Fase AS: depositos cobrados - devoluciones de envase hechas, del ticket abierto."""
+    """Fase AS: depositos cobrados - devoluciones de envase hechas, del ticket abierto.
+    Escondidos: 0, el total del ticket no lleva deposito invisible."""
+    if not core_config.envases_enabled():
+        return 0
     dep = cur.execute(_SQL_DEPOSITO_LINEA, (int(ticket_id),)).fetchone()[0]
     dev = cur.execute("SELECT COALESCE(SUM(d.cantidad*d.deposito_unitario), 0) "
                       "FROM open_ticket_devoluciones_envase d WHERE d.ticket_id=?",
@@ -37,7 +44,10 @@ def envase_neto_ticket(cur, ticket_id: int) -> int:
 
 def envases_de_ticket(ticket_id: int) -> Dict[str, Any]:
     session.exigir_no_developer()
-    """Para la UI del ticket: deposito por linea y devoluciones de envase del ticket."""
+    """Para la UI del ticket: deposito por linea y devoluciones de envase del ticket.
+    Escondidos: vacio (la asignacion vieja no se muestra ni se cobra)."""
+    if not core_config.envases_enabled():
+        return {"lineas": [], "deposito": 0, "devoluciones": []}
     from core import envase_service as es
     with get_conn() as con:
         rows = con.execute("""

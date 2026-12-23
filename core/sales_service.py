@@ -147,8 +147,8 @@ def _inicio_cobro(user_id, turno_id, descuento_tipo, pin_admin):
         turn = turno_service.get_turn_by_id(turno_id)
         if not turn or turn["cerrado"]:
             raise ValueError("El turno no existe o ya está cerrado.")
-        if turn["user_id"] != user_id:
-            raise ValueError("El turno no pertenece al usuario actual.")
+        # El turno es de la caja: puede haberlo abierto otra persona y quien
+        # cobra hereda ese turno; la venta queda a nombre de quien cobra.
     else:
         turno = turno_service.get_open_turn(user_id, "Caja 1")
         if not turno:
@@ -319,7 +319,12 @@ def _envases_cobro(cur, ticket_id, lineas, parcial):
     """Fase AS: envases de las lineas que se cobran y devoluciones de envase del ticket.
     Dividir por consumo: el deposito sigue a su linea (proporcional a la cantidad cobrada, y los
     traidos se reparten primero a lo cobrado); las devoluciones del ticket quedan en el resto.
-    Devuelve (envases_por_item, deposito, devolucion, devoluciones_ticket)."""
+    Devuelve (envases_por_item, deposito, devolucion, devoluciones_ticket).
+    Con los envases escondidos (config) no se cobra deposito aunque el
+    producto conserve una asignacion vieja, ni se acredita una devolucion
+    de ticket que nadie ve: los datos quedan guardados tal cual."""
+    if not core_config.envases_enabled():
+        return {}, 0, 0, []
     por_item, deposito = {}, 0
     for iid, product_id, qty, _p, _g, _n, sale_mode, en_ticket in lineas:
         r = cur.execute("""
@@ -348,6 +353,16 @@ def _queda_resto(cur, ticket_id, lineas):
     """Fase AM/AS: tras una subcuenta, ¿queda algo en el ticket?"""
     total = cur.execute("SELECT COUNT(*) FROM open_ticket_items WHERE ticket_id=?", (ticket_id,)).fetchone()[0]
     return total > sum(1 for ln in lineas if int(ln[2]) >= int(ln[7]))
+
+
+def _validar_packs_con_receta(cur, lineas):
+    """QA 0.2.2: un pack sin componentes no se vende (cobraría sin descontar
+    stock). Se bloquea con aviso antes de registrar nada."""
+    for _iid, product_id, _qty, _p, _g, _n, _m, _q in lineas:
+        if ps.es_pack(product_id, cur) and not ps.receta_de_pack(product_id, cur):
+            nombre = cur.execute("SELECT name FROM products WHERE id=?", (product_id,)).fetchone()[0]
+            raise ValueError(f"«{nombre}» es un pack sin componentes: agrégalos en Productos "
+                             "antes de venderlo.")
 
 
 def _redondeo_neto(total: int) -> int:
@@ -439,6 +454,7 @@ def cobrar_ticket(
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
         ticket_pay_method, table_name, lineas, cliente_ticket = _abrir_ticket(cur, ticket_id, seleccion)
+        _validar_packs_con_receta(cur, lineas)
         subtotal = sum(_line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas)
 
         # expected_total es el subtotal (precio de lista) que vio la cajera.
@@ -573,6 +589,7 @@ def cobrar_por_monto(
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
         _tpm, table_name, lineas, cliente_ticket = _abrir_ticket(cur, ticket_id, None)
+        _validar_packs_con_receta(cur, lineas)
         subtotal = sum(_line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas)
         if expected_total is not None and subtotal != expected_total:
             raise ValueError("El ticket cambió, revisa el total.")
@@ -618,72 +635,139 @@ def pagos_de_venta(sale_id: int) -> List[Dict[str, Any]]:
     return [{"orden": r[0], "medio": r[1], "monto": r[2]} for r in rows]
 
 
-def annul_sale(sale_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
-    """
-    Anula una venta:
-    - Pasa status a 'anulada' y asigna annulled_at local.
-    - Devuelve el stock de cada producto (excepto 'Producto común'). En una
-      línea por peso qty son gramos: vuelven los gramos exactos (Fase AE).
-    - Lanza ValueError si no existe o ya está anulada.
-    - Solo un admin puede anular (SinPermisoError para cajero).
+def _partes_pago_venta(cur, sale_id, pay_method, total, monto_efectivo, monto_tarjeta):
+    """[(medio, monto)] de lo que el cliente pago: efectivo/tarjeta/transferencia.
+    Fiado devuelve [] (su plata son los abonos, se tratan aparte)."""
+    if pay_method == "efectivo":
+        partes = [("efectivo", int(total))]
+    elif pay_method in ("credito", "debito"):
+        partes = [("tarjeta", int(total))]
+    elif pay_method == "transferencia":
+        partes = [("transferencia", int(total))]
+    elif pay_method == "mixto":
+        partes = [("efectivo", int(monto_efectivo or 0)), ("tarjeta", int(monto_tarjeta or 0))]
+    elif pay_method == "dividido":
+        filas = cur.execute("SELECT medio, SUM(monto) FROM venta_pagos WHERE sale_id=? GROUP BY medio",
+                            (int(sale_id),)).fetchall()
+        partes = [("tarjeta" if m in ("credito", "debito") else m, int(x)) for m, x in filas]
+    else:
+        partes = []
+    agrupadas = {}
+    for medio, monto in partes:
+        if monto:
+            agrupadas[medio] = agrupadas.get(medio, 0) + monto
+    return [(m, x) for m, x in agrupadas.items() if x]
 
-    user_id: quien anula. Si no se pasa, se toma de la sesión local (Caja 1);
-    la caja cliente lo manda explícito porque la sesión vive en su máquina.
+
+def annul_sale(sale_id: int, user_id: Optional[int] = None, caja: str = "Caja 1",
+               caja_id: Optional[str] = None) -> Dict[str, Any]:
     """
+    Anula una venta (solo admin):
+    - status 'anulada', stock de vuelta (pack: sus componentes), envases revertidos.
+    - Plata (QA 0.2.2): si la venta es del turno abierto de esta caja, al
+      dejar de contar el cierre ya cuadra y no hace falta movimiento. Si es
+      de otro turno (cerrado u otra caja), el reembolso se registra como
+      salida en el turno ACTUAL segun el medio (efectivo/tarjeta/
+      transferencia), con la venta en el motivo: el cierre cuadra y la
+      causa se ve en los movimientos del turno. Sin turno abierto en esta
+      caja se bloquea con mensaje: primero hay que abrir uno.
+    - Fiada con abonos: solo se devuelve el exceso que dejaria el saldo del
+      cliente en negativo, segun el medio de cada abono (del mas nuevo al
+      mas viejo), registrado en el turno actual y ligado al cliente, asi
+      el saldo nunca queda negativo ni la plata huerfana.
+
+    user_id/caja/caja_id: quien anula y desde que caja (la cliente los manda
+    explicitos porque su sesion vive en su maquina).
+    Devuelve la venta con "reembolsos": [{medio, monto}] registrados.
+    """
+    from core.caja_service import _turno_abierto, registrar_reembolso_anulacion
+    from core.utils_format import fmt_money
+
     exigir_escritura()
     uid = session.exigir_admin_de(user_id)["id"]
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
 
-        cur.execute("SELECT id, status FROM sales WHERE id=?", (sale_id,))
-        row = cur.fetchone()
+        row = cur.execute("SELECT status, pay_method, total, turno_id, cliente_fiado_id, "
+                          "monto_efectivo, monto_tarjeta FROM sales WHERE id=?", (sale_id,)).fetchone()
         if not row:
             raise ValueError("La venta no existe.")
-        _, status = row
+        status, pay_method, total, turno_venta, cliente_id, monto_ef, monto_tj = row
         if status == 'anulada':
             raise ValueError("La venta ya está anulada.")
         # Fase AF: anular devolveria otra vez el stock y la plata ya devueltos.
         if cur.execute("SELECT 1 FROM devoluciones WHERE sale_id=? LIMIT 1", (sale_id,)).fetchone():
             raise ValueError("La venta tiene devoluciones: no se puede anular. Devuelve lo que queda.")
 
+        turno_actual = _turno_abierto(cur, uid, caja, caja_id)
+        reembolsos = []  # (medio, monto, cliente_fiado_id o None, motivo)
+        if pay_method == "fiado" and cliente_id is not None:
+            from core.fiado_service import _SALDO_SQL
+            saldo = int(cur.execute(_SALDO_SQL + " WHERE c.id = ?", (int(cliente_id),)).fetchone()[5] or 0)
+            exceso = max(0, int(total) - saldo)  # lo que el saldo quedaria bajo cero
+            if exceso:
+                if turno_actual is None:
+                    raise ValueError(
+                        f"Esta venta fiada tiene abonos: hay que devolverle {fmt_money(exceso)} "
+                        "al cliente. Abre un turno en esta caja y vuelve a anularla, para que "
+                        "el reembolso quede registrado en ese turno.")
+                quedan = exceso
+                abonos = cur.execute("SELECT monto, medio FROM abonos WHERE cliente_fiado_id=? "
+                                     "ORDER BY id DESC", (int(cliente_id),)).fetchall()
+                for monto_abono, medio_abono in abonos:
+                    if not quedan:
+                        break
+                    parte = min(quedan, int(monto_abono))
+                    reembolsos.append((medio_abono, parte, int(cliente_id),
+                                       f"Reembolso de abono por anulación de la venta #{sale_id} fiada"))
+                    quedan -= parte
+                if quedan:  # datos inconsistentes: igual se devuelve, en efectivo
+                    reembolsos.append(("efectivo", quedan, int(cliente_id),
+                                       f"Reembolso de abono por anulación de la venta #{sale_id} fiada"))
+        elif turno_venta != turno_actual:
+            partes = _partes_pago_venta(cur, sale_id, pay_method, total, monto_ef, monto_tj)
+            if partes and turno_actual is None:
+                raise ValueError(
+                    "Esta venta es de un turno ya cerrado: para anularla hay que devolver "
+                    f"{fmt_money(sum(x for _m, x in partes))} y registrarlo en el turno actual. "
+                    "Abre un turno en esta caja y vuelve a anularla.")
+            for medio, monto in partes:
+                if monto > 0:
+                    reembolsos.append((medio, monto, None,
+                                       f"Anulación de la venta #{sale_id} de otro turno: "
+                                       f"devolución en {medio}"))
+                else:  # total negativo (mas envases devueltos que compra): el cliente devuelve
+                    reembolsos.append((medio, monto, None,
+                                       f"Anulación de la venta #{sale_id} de otro turno"))
+
         annulled_at = now_local_str()
-        cur.execute("""
-            UPDATE sales
-               SET status='anulada',
-                   annulled_at=?
-             WHERE id=?
-        """, (annulled_at, sale_id))
+        cur.execute("UPDATE sales SET status='anulada', annulled_at=? WHERE id=?",
+                    (annulled_at, sale_id))
+        for medio, monto, cliente_reemb, motivo in reembolsos:
+            if monto > 0:
+                registrar_reembolso_anulacion(cur, turno_actual, uid, int(sale_id), monto, medio,
+                                              motivo, cliente_fiado_id=cliente_reemb)
+            else:
+                cur.execute("INSERT INTO movimientos_caja (turno_id, user_id, creado_en, tipo, monto, "
+                            "motivo, medio, sale_id) VALUES (?, ?, ?, 'entrada', ?, ?, ?, ?)",
+                            (turno_actual, uid, annulled_at, -monto, motivo, medio, int(sale_id)))
 
-        # ID de producto común
-        cur.execute("SELECT id FROM products WHERE name='Producto común' LIMIT 1")
-        common_row = cur.fetchone()
+        common_row = cur.execute("SELECT id FROM products WHERE name='Producto común' LIMIT 1").fetchone()
         common_product_id = common_row[0] if common_row else None
-
-        # Ítems para devolver stock
-        cur.execute("""
-            SELECT product_id, qty
-            FROM sale_items
-            WHERE sale_id=?
-        """, (sale_id,))
-        items = cur.fetchall()
-
+        items = cur.execute("SELECT id, product_id, qty FROM sale_items WHERE sale_id=?",
+                            (sale_id,)).fetchall()
         inventario = core_config.inventario_enabled()  # Fase AN: apagado, anular no devuelve stock
-        for product_id, qty in items:
-            # Fase AT: el pack no tiene stock propio; sus componentes se devuelven abajo.
-            if product_id != common_product_id and inventario and not ps.es_pack(product_id, cur):
-                mover_stock(cur, product_id, int(qty), "anulacion_venta", uid, ref_tipo="venta", ref_id=sale_id)
-
-        # Fase AT: los componentes de los packs de esta venta vuelven al stock (nada se borra:
-        # pack_venta_componentes guarda el snapshot exacto de lo vendido).
-        cur.execute("""
-            SELECT si.id, si.product_id, si.qty
-            FROM sale_items si
-            WHERE si.sale_id=?
-        """, (sale_id,))
-        for item_id, product_id, qty in cur.fetchall():
-            if inventario and ps.es_pack(product_id, cur):
-                _revertir_componentes_pack(cur, item_id, int(qty), 0, int(qty), uid, "anulacion_venta", sale_id)
+        for item_id, product_id, qty in items:
+            if not inventario or product_id == common_product_id:
+                continue
+            if ps.es_pack(product_id, cur):
+                # Fase AT: vuelven los componentes (snapshot), no el pack.
+                _revertir_componentes_pack(cur, item_id, int(qty), 0, int(qty), uid,
+                                           "anulacion_venta", sale_id)
+            else:
+                mover_stock(cur, product_id, int(qty), "anulacion_venta", uid,
+                            ref_tipo="venta", ref_id=sale_id)
 
         # Fase AS: los envases de la venta se revierten con una fila de anulacion por movimiento (nada se borra).
         cur.execute("""
@@ -695,21 +779,12 @@ def annul_sale(sale_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
         """, (uid, annulled_at, sale_id))
 
         con.commit()
-
-        # Devolver dict actualizado de la venta
-        cur.execute("""
-            SELECT id, created_at, subtotal, total, pay_method, status, annulled_at
-            FROM sales WHERE id=?
-        """, (sale_id,))
-        r = cur.fetchone()
+        r = cur.execute("SELECT id, created_at, subtotal, total, pay_method, status, annulled_at "
+                        "FROM sales WHERE id=?", (sale_id,)).fetchone()
         return {
-            "id": r[0],
-            "created_at": r[1],
-            "subtotal": r[2],
-            "total": r[3],
-            "pay_method": r[4],
-            "status": r[5],
-            "annulled_at": r[6],
+            "id": r[0], "created_at": r[1], "subtotal": r[2], "total": r[3],
+            "pay_method": r[4], "status": r[5], "annulled_at": r[6],
+            "reembolsos": [{"medio": m, "monto": x} for m, x, _c, _mot in reembolsos if x > 0],
         }
 
 

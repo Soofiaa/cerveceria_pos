@@ -101,7 +101,7 @@ def test_pin_developer_no_autoriza_descuentos(temp_db, developer):
     ts.add_item(tid, p, 1, 2000)
     cajero = us.get_user(us.create_user("Caja", "cajero", "1111"))
     session.iniciar(cajero)
-    turno = turno_service.open_turn(cajero["id"], "Caja 1", 0)
+    turno = turno_service.get_open_turn(cajero["id"], "Caja 1")["id"]  # hereda el de la caja
     with pytest.raises(SinPermisoError):
         sales_service.cobrar_ticket(tid, turno_id=turno, descuento_tipo="porcentaje",
                                     descuento_valor=10, pin_admin="2468")

@@ -670,7 +670,7 @@ def create_app():
         # Anular es solo de admin: lo valida el servicio con el usuario que manda la caja.
         uid = _user_id()
         try:
-            sale = ss.annul_sale(sale_id, user_id=uid if uid is not None else 0)
+            sale = ss.annul_sale(sale_id, user_id=uid if uid is not None else 0, caja_id=_caja_id())
         except ValueError as exc:
             msg = str(exc)
             if "no existe" in msg:

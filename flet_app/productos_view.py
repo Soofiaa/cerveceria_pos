@@ -417,9 +417,11 @@ class ProductosView(ft.Column):
             ids_bajos = {p["id"] for p in bajos}
             prods = [p for p in prods if p["id"] in ids_bajos]
         sin_stock = (lambda xs: xs) if inventario else (lambda xs: xs[:4] + xs[6:])
-        # Fase AS: columna Envase solo si hay envases activos o algun producto ya lleva uno (al final:
-        # no mueve los indices de las demas).
-        con_envase = MOSTRAR_ENVASES and bool(self.backend.listar_envase_tipos(solo_activos=True)) or any(p.get("envase_tipo_id") for p in prods)
+        # Fase AS: columna Envase solo con envases visibles y (tipos activos o
+        # algun producto con uno). Escondidos, una asignacion vieja no la hace
+        # reaparecer (QA 0.2.2: el `or` quedaba fuera del MOSTRAR_ENVASES).
+        con_envase = MOSTRAR_ENVASES and (bool(self.backend.listar_envase_tipos(solo_activos=True))
+                                          or any(p.get("envase_tipo_id") for p in prods))
         self.table.columns = sin_stock(list(self._columnas)) + (
             [ft.DataColumn(ft.Text("Envase", color=TEXT, weight=ft.FontWeight.BOLD))] if con_envase else [])
         self.btn_telefono.visible = inventario
@@ -793,6 +795,15 @@ class ProductosView(ft.Column):
                     pack_err.value = "Agrega al menos un componente al pack."
                     self._page.update()
                     return
+                # Receta completa validada ANTES de crear/guardar el producto:
+                # un componente repetido no deja un pack creado sin receta.
+                try:
+                    componentes = ps.validar_receta_pack(
+                        componentes, pack_id=product_id if is_edit else None)
+                except ValueError as exc:
+                    pack_err.value = str(exc)
+                    self._page.update()
+                    return
             try:
                 if is_edit:
                     ps.update_product(
@@ -806,7 +817,8 @@ class ProductosView(ft.Column):
                         category_id=category_id,
                         sale_mode=sale_mode,
                     )
-                    self.backend.asignar_envase_a_producto(product_id, envase_tipo, envase_cant)
+                    if MOSTRAR_ENVASES:  # escondidos: la asignacion vieja queda guardada, no se toca
+                        self.backend.asignar_envase_a_producto(product_id, envase_tipo, envase_cant)
                 else:
                     pid = ps.create_product(
                         name,
@@ -818,7 +830,7 @@ class ProductosView(ft.Column):
                         category_id=category_id,
                         sale_mode=sale_mode,
                     )
-                    if envase_tipo:
+                    if envase_tipo and MOSTRAR_ENVASES:
                         self.backend.asignar_envase_a_producto(pid, envase_tipo, envase_cant)
                 pack_pid = product_id if is_edit else pid
                 if es_pack_val:

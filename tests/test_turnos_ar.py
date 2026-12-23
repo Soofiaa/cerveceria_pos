@@ -148,7 +148,8 @@ def test_cliente_sin_turno_no_usa_el_de_otra_caja(red):
     a, b = _remota(c, A), _remota(c, B)
     _como(ana)
     b.abrir_turno(0)
-    turno_service.open_turn(ana, "Caja 1", 0)  # tambien tiene uno en la Caja 1 local
+    # La Caja 1 local ya tiene su turno abierto (conftest) y Ana lo heredaria ahi;
+    # eso no le da turno en la caja A.
     tid = a.create_ticket()
     a.add_item(tid, p["u1000"], 1, 1000)
     with pytest.raises(ApiError) as e:

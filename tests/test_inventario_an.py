@@ -326,7 +326,6 @@ def test_solo_lectura_no_cambia_el_switch(cfg):
 def test_cajero_no_ve_configuracion_ni_el_switch(cfg):
     uid = us.create_user("Caje", "cajero", "1357")
     session.iniciar(us.get_user(uid))
-    turno_service.open_turn(uid, "Caja 1", 0)
     page = FakePage()
     pos_main.main(page)
     tabs = _pestanas(page)

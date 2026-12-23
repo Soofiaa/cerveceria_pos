@@ -21,6 +21,14 @@ from tests.test_flet_reportes_config import FakePage
 from tests.test_usuarios_w import _FlaskSession
 
 HOY = datetime.now().strftime("%Y-%m-%d")
+
+@pytest.fixture(autouse=True)
+def _envases_encendidos(monkeypatch):
+    """Estos tests prueban la funcion envases: en produccion parten escondidos
+    (envases_enabled=False) y no cobran deposito."""
+    from core import config as _cfg
+    monkeypatch.setattr(_cfg, "envases_enabled", lambda cfg=None: True)
+
 ADMIN = {"id": 1, "nombre": "AdminTest", "rol": "admin", "activo": 1}
 
 

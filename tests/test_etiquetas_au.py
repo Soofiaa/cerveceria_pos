@@ -16,6 +16,14 @@ from core import product_service as ps
 from core import session as core_session
 from flet_app.etiquetas_pdf import generar_pdf_etiquetas
 
+
+@pytest.fixture(autouse=True)
+def _envases_encendidos(monkeypatch):
+    """Estos tests prueban la funcion envases: en produccion parten escondidos
+    (envases_enabled=False) y no cobran deposito."""
+    from core import config as _cfg
+    monkeypatch.setattr(_cfg, "envases_enabled", lambda cfg=None: True)
+
 ADMIN = {"id": 1, "nombre": "AdminTest", "rol": "admin", "activo": 1}
 CAJERO = {"id": 2, "nombre": "CajeroTest", "rol": "cajero", "activo": 1}
 API_TOKEN = "token-etiquetas-au"

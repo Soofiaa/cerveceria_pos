@@ -56,9 +56,8 @@ def _fechar_apertura(turno_id, valor):
 
 
 def _cajero():
-    uid = us.create_user("Caje", "cajero", "1357")
-    turno_service.open_turn(uid, "Caja 1", 0)
-    return uid
+    # Un solo turno por caja: hereda el abierto, no abre otro.
+    return us.create_user("Caje", "cajero", "1357")
 
 
 # ---------- migracion y cierre ----------
@@ -225,7 +224,8 @@ def test_api_permisos_rango_y_solo_lectura(api):
     assert c.get("/api/turnos?from=hoy&to=x", headers={"X-Caja-Token": TOKEN, "X-User-Id": "1"}).status_code == 400
     licencia.set_modo(licencia.SOLO_LECTURA)
     assert cliente.detalle_turno(tid)["id"] == tid
-    assert len(cliente.list_turns(HOY, HOY)) == 2
+    # Un solo turno por caja: el cajero no abrio un segundo turno en la Caja 1.
+    assert len(cliente.list_turns(HOY, HOY)) == 1
 
 
 # ---------- interfaz ----------

@@ -120,7 +120,7 @@ def test_venta_guarda_user_id_y_reporte_muestra_quien(temp_db):
     tid = _ticket()  # crear productos es de admin
     cajero = us.get_user(us.create_user("Caja", "cajero", "1111"))
     session.iniciar(cajero)
-    turno_id = turno_service.open_turn(cajero["id"], "Caja 1", 5000)
+    turno_id = turno_service.get_open_turn(cajero["id"], "Caja 1")["id"]  # hereda el de la caja
     sale_id, _ = sales_service.cobrar_ticket(tid, turno_id=turno_id)
     with db_manager.get_conn() as con:
         assert con.execute("SELECT user_id FROM sales WHERE id=?", (sale_id,)).fetchone()[0] == cajero["id"]
@@ -211,7 +211,7 @@ def test_cobro_remoto_guarda_usuario(api):
     # Abrir turno para la caja cliente en el servidor
     # El usuario debe estar autenticado o pasar el id. Para el test, usar turno_service directamente.
     from conftest import CAJA_ID_TESTS  # Fase AR: el turno es de la caja cliente, no de la Caja 1
-    turno_id = turno_service.open_turn(uid, 'Caja 2', 10000, caja_id=CAJA_ID_TESTS)
+    turno_id = turno_service.get_open_turn(uid, caja_id=CAJA_ID_TESTS)['id']  # hereda el de su caja
     
     cliente = ApiClient('http://caja1:8780', _FlaskSession(api), token=TOKEN)
     session.cerrar()  # la sesion de la caja cliente parte vacia
@@ -321,9 +321,10 @@ def test_login_de_caja_cliente_permite_corregir_la_conexion(api, tmp_path, monke
     assert sorted([o.key for o in elegido.options]) == ["AdminTest", "Remota"]  # ya conecta con la Caja 1 nueva
     elegido.value, pin.value = "Remota", "2468"
     _boton(login2, "Entrar").on_click(None)
-    # Fase AR: la cajera no tiene turno en esta caja cliente: se le pide abrirlo (en la Caja 1)
+    # Un solo turno por caja: esta caja cliente ya tiene el suyo abierto
+    # (conftest), la cajera lo hereda y no se le pide fondo.
     assert session.actual()["nombre"] == "Remota"
-    assert [d.title.value for d in _abiertos(page)] == ["Abrir Turno"]
+    assert _abiertos(page) == []
 
 
 def test_conexion_invalida_no_se_guarda(api, tmp_path, monkeypatch):
@@ -414,7 +415,7 @@ def test_ui_login_cierra_el_dialogo(temp_db, tmp_path, monkeypatch):
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
     cajero = us.create_user("Caja", "cajero", "1111")
     # Este test mide solo el cierre del login: con turno ya abierto no se pide el fondo.
-    turno_service.open_turn(cajero, "Caja 1", 5000)
+    # la caja ya tiene turno abierto (conftest): lo hereda, no se pide fondo
     session.cerrar()
     page = _main()
     (dlg,) = _abiertos(page)
@@ -458,7 +459,7 @@ def test_cajero_no_anula_en_servicio_con_turno(temp_db, turno_abierto):
     
     cajero = us.get_user(us.create_user('Caja', 'cajero', '1111'))
     session.iniciar(cajero)
-    turno_cajero = turno_service.open_turn(cajero['id'], 'Caja 1', 5000)
+    turno_cajero = turno_service.get_open_turn(cajero['id'], 'Caja 1')['id']  # hereda el de la caja
     
     with pytest.raises(SinPermisoError):
         sales_service.annul_sale(1)
@@ -470,7 +471,7 @@ def test_venta_guarda_user_id_y_turno_id(temp_db):
     tid = _ticket()
     cajero = us.get_user(us.create_user('Caja', 'cajero', '1111'))
     session.iniciar(cajero)
-    turno_cajero = turno_service.open_turn(cajero['id'], 'Caja 1', 5000)
+    turno_cajero = turno_service.get_open_turn(cajero['id'], 'Caja 1')['id']  # hereda el de la caja
     
     sale_id, _ = sales_service.cobrar_ticket(tid, turno_id=turno_cajero)
     with db_manager.get_conn() as con:

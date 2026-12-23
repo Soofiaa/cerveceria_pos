@@ -46,8 +46,7 @@ def _archivos():
 
 
 def _cajero():
-    uid = us.create_user("Caje", "cajero", "1357")
-    turno_service.open_turn(uid, "Caja 1", 0)
+    uid = us.create_user("Caje", "cajero", "1357")  # hereda el turno de la caja
     session.iniciar(us.get_user(uid))
     return uid
 

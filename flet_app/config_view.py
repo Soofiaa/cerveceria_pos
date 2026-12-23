@@ -76,6 +76,15 @@ def _qr_svg(texto):
     return img.to_string(encoding="unicode")
 
 
+def _color(colors, *claves):
+    """Primer color presente; un tema sin clave de aviso no revienta la vista
+    (colors.get(k, colors["warning"]) evalua el default igual y da KeyError)."""
+    for k in claves:
+        if colors.get(k):
+            return colors[k]
+    return colors.get("text")
+
+
 def _caps(text, colors):
     return ft.Text(text.upper(), size=11, weight=ft.FontWeight.W_800, color=colors["secondary"])
 
@@ -201,7 +210,7 @@ class ConfigView(ft.Column):
                                 on_change=self._sync_dte_warning)
         self.dte_warning = ft.Text(
             "Faltan nombre o RUT del negocio: debe completarlos el administrador en Configuración → Negocio.",
-            size=12, color=colors.get("warning", colors["danger"]),
+            size=12, color=_color(colors, "warning", "danger"),
         )
         # Fase AA: proveedor real (OpenFactura) o simulacion; sandbox por defecto.
         self.dd_dte_proveedor = ft.Dropdown(
@@ -473,14 +482,14 @@ class ConfigView(ft.Column):
         self._pendiente = False
         self.banner_pendiente = ft.Container(
             content=ft.Row([
-                ft.Icon(ft.Icons.WARNING_AMBER, size=24, color=colors.get("warn_text", colors["warning"])),
+                ft.Icon(ft.Icons.WARNING_AMBER, size=24, color=_color(colors, "warn_text", "warning", "danger")),
                 ft.Text("Tienes cambios sin guardar. Toca Guardar para aplicarlos; "
                         "si sales sin guardar, se perderán.",
                         size=15, weight=ft.FontWeight.BOLD, expand=True,
-                        color=colors.get("warn_text", colors["warning"])),
+                        color=_color(colors, "warn_text", "warning", "danger")),
             ], spacing=10),
-            bgcolor=colors.get("warn_bg", colors["surface2"]),
-            border=ft.Border.all(2, colors.get("warn_badge", colors["warning"])),
+            bgcolor=_color(colors, "warn_bg", "surface2", "surface"),
+            border=ft.Border.all(2, _color(colors, "warn_badge", "warning", "danger")),
             border_radius=12, padding=14, visible=False,
         )
 
@@ -688,7 +697,7 @@ class ConfigView(ft.Column):
         self.btn_guardar.content = "Guardar cambios" if pendiente else "Guardar"
         self.btn_guardar.icon = ft.Icons.WARNING_AMBER if pendiente else None
         self.btn_guardar.style = ft.ButtonStyle(
-            bgcolor=c.get("warn_badge", c["warning"]) if pendiente else c["primary"],
+            bgcolor=_color(c, "warn_badge", "warning", "danger") if pendiente else c["primary"],
             color="#ffffff" if pendiente else c["primary_text"],
         )
         if cambio:
@@ -1463,12 +1472,12 @@ class ConfigView(ft.Column):
             tf.color = colors["text"]
         self.no_printers.color = colors["danger"]
         if hasattr(self, "banner_pendiente"):
-            self.banner_pendiente.bgcolor = colors.get("warn_bg", colors["surface2"])
+            self.banner_pendiente.bgcolor = _color(colors, "warn_bg", "surface2", "surface")
             self.banner_pendiente.border = ft.Border.all(
-                2, colors.get("warn_badge", colors["warning"]))
+                2, _color(colors, "warn_badge", "warning", "danger"))
             fila = self.banner_pendiente.content
-            fila.controls[0].color = colors.get("warn_text", colors["warning"])
-            fila.controls[1].color = colors.get("warn_text", colors["warning"])
+            fila.controls[0].color = _color(colors, "warn_text", "warning", "danger")
+            fila.controls[1].color = _color(colors, "warn_text", "warning", "danger")
         self._refrescar_aviso_pendientes()
 
     # ---------- Avisos ----------

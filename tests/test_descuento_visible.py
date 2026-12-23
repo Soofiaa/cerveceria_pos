@@ -205,7 +205,7 @@ def test_cajero_sin_pin_no_cobra_y_con_pin_autoriza(temp_db, tmp_path, monkeypat
     jefa = us.create_user("Jefa", "admin", "2468")
     cajero = us.create_user("Cajero", "cajero", "1357")
     _ticket()
-    turno_service.open_turn(cajero, "Caja 1", 0)
+    # hereda el turno abierto de la caja
     session.iniciar(us.get_user(cajero))
     page = _abrir(tmp_path, monkeypatch)
     _chip(page, "10%").on_click(None)
@@ -287,7 +287,7 @@ def test_cajero_sin_pin_cuadro_bloqueado_con_mensaje(temp_db, tmp_path, monkeypa
     us.create_user("Jefa", "admin", "2468")
     cajero = us.create_user("Cajero", "cajero", "1357")
     _ticket()
-    turno_service.open_turn(cajero, "Caja 1", 0)
+    # hereda el turno abierto de la caja
     session.iniciar(us.get_user(cajero))
     page = _abrir(tmp_path, monkeypatch)
     _chip(page, "10%").on_click(None)
@@ -307,7 +307,7 @@ def test_cajero_sin_pin_dividir_por_monto_bloqueado(temp_db, tmp_path, monkeypat
     us.create_user("Jefa", "admin", "2468")
     cajero = us.create_user("Cajero", "cajero", "1357")
     _ticket()
-    turno_service.open_turn(cajero, "Caja 1", 0)
+    # hereda el turno abierto de la caja
     session.iniciar(us.get_user(cajero))
     page = _abrir(tmp_path, monkeypatch)
     _chip(page, "10%").on_click(None)

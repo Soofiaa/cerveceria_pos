@@ -19,7 +19,8 @@ from core.time_utils import now_local_str
 TIPOS = ("entrada", "salida")
 
 _SELECT = """
-    SELECT m.id, m.turno_id, m.creado_en, m.tipo, m.monto, m.motivo, m.estado, u.nombre, a.nombre, m.anulado_en
+    SELECT m.id, m.turno_id, m.creado_en, m.tipo, m.monto, m.motivo, m.estado, u.nombre, a.nombre, m.anulado_en,
+           m.medio, m.sale_id, m.cliente_fiado_id
     FROM movimientos_caja m
     LEFT JOIN users u ON u.id = m.user_id
     LEFT JOIN users a ON a.id = m.anulado_por
@@ -28,26 +29,53 @@ _SELECT = """
 
 def _dict(r) -> Dict[str, Any]:
     return {"id": r[0], "turno_id": r[1], "fecha": r[2], "tipo": r[3], "monto": r[4], "motivo": r[5],
-            "estado": r[6], "usuario": r[7], "anulado_por": r[8], "anulado_en": r[9]}
+            "estado": r[6], "usuario": r[7], "anulado_por": r[8], "anulado_en": r[9],
+            "medio": r[10] if len(r) > 10 else "efectivo",
+            "sale_id": r[11] if len(r) > 11 else None,
+            "cliente_fiado_id": r[12] if len(r) > 12 else None}
 
 
 def _turno_abierto(cur, user_id: int, caja: str = "Caja 1", caja_id: Optional[str] = None):
-    """Fase AR: una caja cliente se identifica por su caja_id (Fase AQ), no por un nombre;
-    la Caja 1 local (caja_id NULL) por su nombre."""
+    """El turno abierto DE LA CAJA (QA 0.2.2): uno solo por caja, lo hereda quien
+    entre despues en la misma caja sin pedir fondo ni abrir otro; cada venta,
+    abono o movimiento queda a nombre de quien lo hace (user_id se conserva en
+    la firma por compatibilidad, no filtra). Fase AR: una caja cliente se
+    identifica por su caja_id (Fase AQ), no por un nombre; la Caja 1 local
+    (caja_id NULL) por su nombre. Si una base vieja tuviera dos abiertos en la
+    misma caja, manda el mas antiguo y no se abre ninguno mas."""
     if caja_id is not None:
-        row = cur.execute("SELECT id FROM turnos WHERE user_id=? AND caja_id=? AND cerrado_en IS NULL",
-                          (user_id, caja_id)).fetchone()
+        row = cur.execute("SELECT id FROM turnos WHERE caja_id=? AND cerrado_en IS NULL ORDER BY id LIMIT 1",
+                          (caja_id,)).fetchone()
     else:
-        row = cur.execute("SELECT id FROM turnos WHERE user_id=? AND caja_id IS NULL AND caja=? "
-                          "AND cerrado_en IS NULL", (user_id, caja)).fetchone()
+        row = cur.execute("SELECT id FROM turnos WHERE caja_id IS NULL AND caja=? "
+                          "AND cerrado_en IS NULL ORDER BY id LIMIT 1", (caja,)).fetchone()
     return row[0] if row else None
 
 
 def neto_turno(cur, turno_id: int) -> int:
-    """Entradas vigentes menos salidas vigentes del turno (lo que suma al efectivo esperado)."""
+    """Entradas menos salidas EN EFECTIVO vigentes (lo que suma al efectivo
+    esperado). Un reembolso de anulacion en tarjeta/transferencia queda
+    registrado en el turno pero no toca el efectivo de la caja."""
     row = cur.execute("SELECT SUM(CASE tipo WHEN 'entrada' THEN monto ELSE -monto END) FROM movimientos_caja "
-                      "WHERE turno_id=? AND estado='vigente'", (turno_id,)).fetchone()
+                      "WHERE turno_id=? AND estado='vigente' AND medio='efectivo'", (turno_id,)).fetchone()
     return int(row[0] or 0)
+
+
+MEDIOS_REEMBOLSO = ("efectivo", "tarjeta", "transferencia")
+
+
+def registrar_reembolso_anulacion(cur, turno_id, user_id, sale_id, monto, medio, motivo,
+                                  cliente_fiado_id=None):
+    """Salida del turno actual por anular una venta cuya plata ya no sale de
+    ese turno (turno cerrado, otra caja, o abonos de un fiado). Es la causa
+    visible en el cierre: motivo con la venta, medio y monto. No se anula
+    a mano (anular_movimiento lo rechaza) para no dejar la plata huerfana."""
+    if medio not in MEDIOS_REEMBOLSO or int(monto) <= 0:
+        raise ValueError("Reembolso de anulación inválido.")
+    cur.execute("INSERT INTO movimientos_caja (turno_id, user_id, creado_en, tipo, monto, motivo, "
+                "medio, sale_id, cliente_fiado_id) VALUES (?, ?, ?, 'salida', ?, ?, ?, ?, ?)",
+                (turno_id, user_id, now_local_str(), int(monto), motivo, medio, sale_id, cliente_fiado_id))
+    return cur.lastrowid
 
 
 def registrar_movimiento(tipo, monto, motivo, user_id: Optional[int] = None, caja: str = "Caja 1",
@@ -82,10 +110,13 @@ def anular_movimiento(mov_id: int, user_id: Optional[int] = None) -> Dict[str, A
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        r = cur.execute("SELECT m.estado, t.cerrado_en FROM movimientos_caja m JOIN turnos t ON t.id = m.turno_id "
-                        "WHERE m.id=?", (int(mov_id),)).fetchone()
+        r = cur.execute("SELECT m.estado, t.cerrado_en, m.sale_id FROM movimientos_caja m "
+                        "JOIN turnos t ON t.id = m.turno_id WHERE m.id=?", (int(mov_id),)).fetchone()
         if not r:
             raise ValueError("El movimiento no existe.")
+        if r[2] is not None:
+            raise ValueError("Ese movimiento es el reembolso de una anulación: no se anula, "
+                             "porque la plata ya se devolvió.")
         if r[0] == "anulado":
             raise ValueError("El movimiento ya está anulado.")
         if r[1] is not None:

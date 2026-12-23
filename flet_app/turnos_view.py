@@ -53,6 +53,8 @@ def open_turn_dialog(page, on_done, backend=None):
 def _linea_movimiento(m):
     signo = '+' if m['tipo'] == 'entrada' else '-'
     txt = f'{fmt_fecha(m["fecha"])} · {m["tipo"].capitalize()} {signo}{fmt_money(m["monto"])} · {m["motivo"]}'
+    if m.get('medio') and m['medio'] != 'efectivo':
+        txt += f' · {m["medio"]}'
     if m.get('usuario'):
         txt += f' · {m["usuario"]}'
     if m['estado'] == 'anulado':

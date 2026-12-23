@@ -1,8 +1,11 @@
 # core/fiado_service.py
 """Clientes (Fase Z + notas): deuda/fiados, ventas asociadas y abonos.
 
-Saldo = ventas fiadas no anuladas - abonos. No se guarda: se calcula, asi
-anular una venta fiada rebaja la deuda sin tocar nada mas.
+Saldo = ventas fiadas no anuladas - abonos - deuda rebajada por devoluciones
++ abonos reembolsados al anular (movimientos_caja con cliente). No se guarda:
+se calcula. Anular una venta fiada con abonos devuelve el exceso en el turno
+actual segun el medio de cada abono, asi el saldo nunca queda negativo ni
+la plata huerfana (QA 0.2.2).
 La venta fiada la registra sales_service.cobrar_ticket(pay_method='fiado').
 """
 import sqlite3
@@ -23,7 +26,10 @@ _SALDO_SQL = """
                        AND s.status <> 'anulada'), 0)
          - COALESCE((SELECT SUM(a.monto) FROM abonos a WHERE a.cliente_fiado_id = c.id), 0)
          - COALESCE((SELECT SUM(d.monto_deuda) FROM devoluciones d JOIN sales s ON s.id = d.sale_id
-                     WHERE s.cliente_fiado_id = c.id AND s.pay_method = 'fiado'), 0) AS saldo
+                     WHERE s.cliente_fiado_id = c.id AND s.pay_method = 'fiado'), 0)
+         + COALESCE((SELECT SUM(m.monto) FROM movimientos_caja m
+                     WHERE m.cliente_fiado_id = c.id AND m.estado = 'vigente'
+                       AND m.tipo = 'salida'), 0) AS saldo
     FROM clientes_fiado c
 """
 
@@ -156,6 +162,12 @@ def historial(cliente_id: int) -> Dict[str, Any]:
             WHERE s.cliente_fiado_id = ? AND s.pay_method = 'fiado'
             ORDER BY d.creado_en DESC, d.id DESC
         """, (int(cliente_id),)).fetchall()
+        reembolsos = con.execute("""
+            SELECT m.id, m.creado_en, m.monto, m.medio, m.sale_id, u.nombre FROM movimientos_caja m
+            LEFT JOIN users u ON u.id = m.user_id
+            WHERE m.cliente_fiado_id = ? AND m.estado = 'vigente' AND m.tipo = 'salida'
+            ORDER BY m.creado_en DESC, m.id DESC
+        """, (int(cliente_id),)).fetchall()
         ventas = con.execute("""
             SELECT id, created_at, total, status, pay_method FROM sales
             WHERE cliente_fiado_id = ?
@@ -171,6 +183,8 @@ def historial(cliente_id: int) -> Dict[str, Any]:
                    for r in abonos],
         "devoluciones": [{"id": r[0], "sale_id": r[1], "fecha": r[2], "monto": int(r[3]), "monto_deuda": int(r[4]),
                           "medio": r[5], "usuario": r[6]} for r in devoluciones],
+        "reembolsos": [{"id": r[0], "fecha": r[1], "monto": int(r[2]), "medio": r[3],
+                        "sale_id": r[4], "usuario": r[5]} for r in reembolsos],
     }
 
 
