@@ -234,10 +234,11 @@ def test_api_fiados_valida_entrada_y_usuario(caja_cliente):
     with pytest.raises(ApiError) as exc:
         cliente.historial_fiado(999)
     assert exc.value.status == 404
-    session.cerrar()  # sin usuario la API no muestra deudas
+    session.cerrar()
+    cliente.cerrar_sesion_api()  # sin token de sesion la API no muestra deudas (QA 0.2.2)
     with pytest.raises(ApiError) as exc:
         cliente.list_clientes_fiado()
-    assert exc.value.status == 403
+    assert exc.value.status == 401
 
 
 def test_api_solo_lectura_bloquea_fiar_y_abonar(caja_cliente):

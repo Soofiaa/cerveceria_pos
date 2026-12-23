@@ -3397,7 +3397,9 @@ def main(page: ft.Page, restore=None):
         if dev:
             lic_badge.visible = False
         productos_view.set_read_only(read_only() or not admin or backend.is_remote)  # cajero/caja adicional: solo ver
+        productos_view.sync_telefono(inventario_on())  # QR solo admin en la Caja 1
         config_view.refresh_boleta_session()
+        config_view.refresh_inventario_session()  # clave/QR solo admin local; nota en caja adicional
         if dev:
             apply_view("config")
         elif not admin and current_view["name"] in ("reportes", "config", "compras"):
@@ -3456,6 +3458,11 @@ def main(page: ft.Page, restore=None):
         if backend.is_remote and not conn["online"]:
             retry_connection()  # la conexion pudo corregirse desde el login
         paint_session()
+        if backend.is_remote:
+            # Recien con sesion (token emitido en el login) se toca el negocio:
+            # ticket, grilla y la vista actual se cargan ahora. Tambien cubre
+            # sesion vencida: Cambiar usuario y entrar de nuevo deja todo listo.
+            apply_view(current_view["name"])
         refresh_hoy()
         page.update()
         # Primer inicio: el admin elige el modo antes de abrir turno. No es
@@ -3696,9 +3703,12 @@ def main(page: ft.Page, restore=None):
 
     # Si la Caja 1 esta apagada al abrir, la caja cliente abre igual y muestra
     # "sin conexion" (no hay modo offline: espera y deja reintentar).
+    # QA 0.2.2: en caja adicional sin sesion no se toca ningun endpoint de
+    # negocio (exigen token de login); after_login carga ticket y vistas.
     _dev_inicio = core_session.es_developer()
+    _sin_sesion_remota = backend.is_remote and core_session.actual() is None
     try:
-        if not _dev_inicio:
+        if not _dev_inicio and not _sin_sesion_remota:
             ensure_ticket()
     except SinConexion:
         set_offline()
@@ -3707,7 +3717,7 @@ def main(page: ft.Page, restore=None):
             raise
         set_offline(str(exc))
     search_input.value = restore.get("search", "")
-    if not _dev_inicio:
+    if not _dev_inicio and not _sin_sesion_remota:
         refresh_grid()
         refresh_hoy()
         refresh_ui()
@@ -3721,10 +3731,10 @@ def main(page: ft.Page, restore=None):
             reportes_view.in_desde.value = restore["desde"]
             reportes_view.in_hasta.value = restore["hasta"]
         config_view.restore(restore.get("cfg_fields"))
-        if restore.get("view") and restore["view"] != "pos":
+        if restore.get("view") and restore["view"] != "pos" and not _sin_sesion_remota:
             apply_view(restore["view"])
         page.update()
-    elif inicio_en_mesas():
+    elif inicio_en_mesas() and not _sin_sesion_remota:
         apply_view("mesas")  # Fase AK: el local abre en el salon
     # Fase W: sin sesion no se vende. La sesion sobrevive al cambio de tema.
     paint_session()

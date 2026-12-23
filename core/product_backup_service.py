@@ -1,4 +1,5 @@
 # core/product_backup_service.py
+import io
 import os
 import csv
 from core.db_manager import get_conn
@@ -12,9 +13,12 @@ CSV_HEADER = ["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarras", "Stock", 
               "ModoVenta"]
 
 
-def export_products_csv(path: str):
+def products_csv_text() -> str:
     """
-    Exporta la tabla de productos a un CSV.
+    La tabla de productos como texto CSV (sin BOM; quien escribe el archivo
+    lo pone con utf-8-sig). Lo usa la Caja 1 local y la API: una caja
+    adicional pide este texto y solo escribe el archivo elegido, sin tocar
+    ninguna base local (QA 0.2.2 punto 10).
     Formato columnas:
         Nombre;PrecioVenta;PrecioCompra;CodigoBarras;Stock;StockMinimo;Categoria;Activo;ModoVenta
 
@@ -42,22 +46,29 @@ def export_products_csv(path: str):
         """)
         rows = cur.fetchall()
 
+    salida = io.StringIO(newline="")
+    writer = csv.writer(salida, delimiter=";")
+    writer.writerow(CSV_HEADER)
+    for name, sale_price, purchase_price, barcode, stock, min_stock, category, is_active, sale_mode in rows:
+        writer.writerow([
+            name or "",
+            int(sale_price or 0),
+            int(purchase_price or 0),
+            barcode or "",
+            int(stock or 0),
+            int(min_stock or 0),
+            category or "",
+            1 if is_active else 0,
+            sale_mode or "unidad",
+        ])
+    return salida.getvalue()
+
+
+def export_products_csv(path: str):
+    """Exporta la tabla de productos a un archivo CSV (Caja 1 local)."""
     # utf-8 con BOM: Excel lo reconoce y no pierde tildes, ñ ni emojis
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
-        writer = csv.writer(f, delimiter=";")
-        writer.writerow(CSV_HEADER)
-        for name, sale_price, purchase_price, barcode, stock, min_stock, category, is_active, sale_mode in rows:
-            writer.writerow([
-                name or "",
-                int(sale_price or 0),
-                int(purchase_price or 0),
-                barcode or "",
-                int(stock or 0),
-                int(min_stock or 0),
-                category or "",
-                1 if is_active else 0,
-                sale_mode or "unidad",
-            ])
+        f.write(products_csv_text())
 
 
 def import_products_csv(path: str):

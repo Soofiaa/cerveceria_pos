@@ -22,6 +22,7 @@ from core import dte_service as dte
 from core import envase_service as es
 from core import etiquetas_service as etq
 from core import fiado_service as fs
+from core import product_backup_service as pbs
 from core import product_service as ps
 from core import report_service as rs
 from core import sales_service as ss
@@ -72,6 +73,11 @@ class LocalBackend:
     find_product_by_exact_code_or_name = staticmethod(ps.find_product_by_exact_code_or_name)
     get_product = staticmethod(ps.get_product)
     shopping_list = staticmethod(ps.shopping_list)
+
+    def export_products_csv(self, path):
+        # Caja 1 local: lee su propia base. En caja adicional lo arma la
+        # Caja 1 por API (ApiClient.export_products_csv), sin base local.
+        return pbs.export_products_csv(path)
 
     # tickets y lineas
     list_open_tickets = staticmethod(ts.list_open_tickets)

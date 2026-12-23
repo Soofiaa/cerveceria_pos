@@ -133,7 +133,10 @@ def open_first_admin(page, on_done):
 
 
 def _motivo_login(exc):
-    """401 de la Caja 1 (clave mala o caja sin cupo, Fase AQ): su mensaje; si no, sin conexion."""
+    """401 de la Caja 1 (clave mala o caja sin cupo, Fase AQ) y 429 (demasiados
+    PIN fallidos): su mensaje; si no, sin conexion."""
+    if isinstance(exc, ApiError) and exc.status == 429 and str(exc):
+        return str(exc)
     if isinstance(exc, ApiError) and exc.status == 401 and str(exc):
         return f"{exc} No se puede iniciar sesión."
     return "Sin conexión con la Caja 1: no se puede iniciar sesión."
@@ -147,9 +150,13 @@ def open_login(page, backend, on_done, on_cancel=None):
     except (SinConexion, ApiError) as exc:
         users = []
         error.value = _motivo_login(exc)
+    # En caja adicional sin sesion de admin la API solo entrega nombres (sin
+    # id ni rol, QA 0.2.2); en la Caja 1 la lista local trae el rol.
     elegido = ft.Dropdown(label="Usuario", width=300, tooltip="Usuario",
-                          options=[ft.DropdownOption(key=u["nombre"], text=f'{u["nombre"]} ({u["rol"]})')
-                                   for u in users],
+                          options=[ft.DropdownOption(
+                              key=u["nombre"],
+                              text=f'{u["nombre"]} ({u["rol"]})' if u.get("rol") else u["nombre"])
+                              for u in users],
                           value=users[0]["nombre"] if len(users) == 1 else None)
     pin = _pin_field()
     # Ingreso discreto escribiendo el nombre (solo Caja 1): así entra el
@@ -233,6 +240,8 @@ def open_connection(page, backend, login_dlg, reabrir_login):
         # Se aplica al momento: el login vuelve a intentar con la Caja 1 corregida.
         backend.base_url = nueva_url
         backend._headers["X-Caja-Token"] = nueva_clave  # conserva el id de la caja (Fase AQ)
+        if hasattr(backend, "cerrar_sesion_api"):
+            backend.cerrar_sesion_api()  # el token anterior era de la otra conexion
         _close(page, sub)
         reabrir_login()
 

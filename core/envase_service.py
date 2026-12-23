@@ -96,11 +96,16 @@ def actualizar_tipo(tipo_id: int, deposito: Optional[int] = None, activo: Option
                                       (int(tipo_id),)).fetchone())
 
 
-def asignar_envase_a_producto(product_id: int, tipo_id: Optional[int], cantidad: int = 1) -> None:
-    """Liga un producto por unidad a un tipo de envase. tipo_id=None quita el envase."""
+def asignar_envase_a_producto(product_id: int, tipo_id: Optional[int], cantidad: int = 1,
+                              user_id: Optional[int] = None) -> None:
+    """Liga un producto por unidad a un tipo de envase. tipo_id=None quita el envase.
+
+    Solo admin: en la Caja 1 manda la sesion local; por API, el usuario
+    autenticado con token de sesion (user_id), nunca la sesion de la Caja 1.
+    """
     exigir_escritura()
     _exigir_envases()  # escondidos: la asignacion vieja se preserva, no se cambia
-    session.exigir_admin()
+    session.exigir_admin_de(user_id)
     if isinstance(cantidad, bool) or not isinstance(cantidad, int) or cantidad < 1:
         raise ValueError("La cantidad de envases por unidad debe ser un entero mayor que 0.")
     with get_conn() as con:

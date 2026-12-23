@@ -46,10 +46,14 @@ def _datos_cliente(nombre, telefono, notas):
     return nombre, (str(telefono or "").strip() or None), (str(notas or "").strip() or None)
 
 
-def create_cliente(nombre: str, telefono: Optional[str] = None, notas: Optional[str] = None) -> int:
-    """Crear cliente ya no depende de fiados: sirve también para notas e historial."""
+def create_cliente(nombre: str, telefono: Optional[str] = None, notas: Optional[str] = None,
+                   user_id: Optional[int] = None) -> int:
+    """Crear cliente ya no depende de fiados: sirve también para notas e historial.
+
+    user_id: quien opera en una caja cliente (la API no usa la sesion de la Caja 1).
+    """
     exigir_escritura()
-    session.exigir_sesion()
+    session.exigir_sesion_de(user_id)
     nombre, telefono, notas = _datos_cliente(nombre, telefono, notas)
     with get_conn() as con:
         try:
@@ -62,10 +66,13 @@ def create_cliente(nombre: str, telefono: Optional[str] = None, notas: Optional[
 
 
 def update_cliente(cliente_id: int, nombre: str, telefono: Optional[str] = None,
-                   notas: Optional[str] = None) -> Dict[str, Any]:
-    """Editar nombre/teléfono/notas (cajero incluido: es operativo). No desactiva."""
+                   notas: Optional[str] = None, user_id: Optional[int] = None) -> Dict[str, Any]:
+    """Editar nombre/teléfono/notas (cajero incluido: es operativo). No desactiva.
+
+    user_id: quien opera en una caja cliente (la API no usa la sesion de la Caja 1).
+    """
     exigir_escritura()
-    session.exigir_sesion()
+    session.exigir_sesion_de(user_id)
     nombre, telefono, notas = _datos_cliente(nombre, telefono, notas)
     with get_conn() as con:
         if not con.execute("SELECT 1 FROM clientes_fiado WHERE id=?", (int(cliente_id),)).fetchone():

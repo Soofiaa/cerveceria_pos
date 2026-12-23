@@ -90,6 +90,24 @@ def ensure_api_token():
     return token
 
 
+def ensure_api_session_secret():
+    """Secreto SOLO de la Caja 1 para firmar tokens de sesión de la API (QA 0.2.2).
+
+    Nunca se copia a una caja adicional ni se muestra en la interfaz: sin él,
+    una caja con la clave compartida no puede fabricar una sesión de admin.
+    Se genera una vez y queda en el config.json de la Caja 1, así las sesiones
+    vigentes sobreviven a un reinicio de la aplicación principal.
+    """
+    cfg = dict(core_config.load_config())  # copia: load_config puede devolver DEFAULT_CONFIG
+    secret = str(cfg.get("api_session_secret") or "").strip()
+    if secret:
+        return secret
+    secret = secrets.token_urlsafe(32)
+    cfg["api_session_secret"] = secret
+    core_config.save_config(cfg, interno=True)  # arranque: nunca bloquea en solo lectura
+    return secret
+
+
 def ensure_caja_id():
     """Fase AQ: id unico de esta caja cliente, generado una sola vez y guardado en config.json.
     No es una clave (la clave sigue siendo api_token): solo identifica la caja para los cupos."""

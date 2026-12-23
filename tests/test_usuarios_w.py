@@ -102,7 +102,7 @@ def test_cajero_no_anula_por_api(api):
     sale_id, _ = sales_service.cobrar_ticket(_ticket(), turno_id=turno_id)
     cajero = us.create_user("Caja", "cajero", "1111")
     assert api.post(f"/api/sales/{sale_id}/annul", headers=_h(cajero)).status_code == 403
-    assert api.post(f"/api/sales/{sale_id}/annul", headers=_h()).status_code == 403  # sin usuario
+    assert api.post(f"/api/sales/{sale_id}/annul", headers=_h()).status_code == 401  # sin sesion (QA 0.2.2)
     assert api.post(f"/api/sales/{sale_id}/annul", headers=_h(1)).status_code == 200  # admin
 
 
@@ -171,9 +171,10 @@ def test_usuario_desactivado_no_entra(temp_db, api):
     us.update_user_status(uid, 0)
     assert us.authenticate("Caja", "1111") is None
     assert api.post("/api/login", json={"nombre": "Caja", "pin": "1111"}, headers=_h()).status_code == 403
-    # ni puede cobrar por API aunque la caja mande su id
+    # ni puede cobrar por API aunque la caja mande su id: sin token de
+    # sesion valido no hay identidad (QA 0.2.2)
     r = api.post(f"/api/tickets/{_ticket()}/charge", json={"pay_method": "efectivo"}, headers=_h(uid))
-    assert r.status_code == 403
+    assert r.status_code == 401
 
 
 def test_solo_lectura_bloquea_tambien_al_admin(temp_db):

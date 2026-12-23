@@ -216,7 +216,7 @@ def test_api_permisos_rango_y_solo_lectura(api):
     c = app.test_client()
     assert c.get(f"/api/turnos?from={HOY}&to={HOY}").status_code == 401
     sin_usuario = c.get(f"/api/turnos?from={HOY}&to={HOY}", headers={"X-Caja-Token": TOKEN, "X-User-Id": ""})
-    assert sin_usuario.status_code == 403
+    assert sin_usuario.status_code == 401  # sin token de sesion (QA 0.2.2)
     uid = _cajero()
     h = {"X-Caja-Token": TOKEN, "X-User-Id": str(uid)}
     assert c.get(f"/api/turnos?from={HOY}&to={HOY}", headers=h).status_code == 403

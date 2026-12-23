@@ -244,7 +244,10 @@ def test_remota_cajero_y_solo_lectura_bloqueados(remota):
     assert exc.value.status == 403
     assert remota.datos_etiquetas([p])[0]["nombre"] == "Arroz"  # ver sí
     licencia.set_modo("normal")
-    core_session.iniciar(CAJERO)
+    # Cajero real con sesion API valida: el bloqueo es por rol (403), no por
+    # sesion invalida (QA 0.2.2).
+    from core import user_service as us
+    core_session.iniciar(us.get_user(us.create_user("CajeroRemoto", "cajero", "1111")))
     for llamada in (lambda: remota.datos_etiquetas([p]),
                     lambda: remota.asignar_codigos_internos([p])):
         with pytest.raises(ApiError) as exc:

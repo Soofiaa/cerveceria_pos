@@ -234,7 +234,7 @@ def test_api_errores_y_permisos(api):
         assert exc.value.status == status
     assert app.test_client().get("/api/caja/movimientos").status_code == 401
     sin_usuario = app.test_client().get("/api/caja/movimientos", headers={"X-Caja-Token": TOKEN, "X-User-Id": ""})
-    assert sin_usuario.status_code == 403
+    assert sin_usuario.status_code == 401  # sin token de sesion (QA 0.2.2)
     uid = _cajero()
     session.iniciar(us.get_user(uid))
     with pytest.raises(ApiError) as exc:

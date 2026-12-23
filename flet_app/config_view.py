@@ -368,11 +368,14 @@ class ConfigView(ft.Column):
             tight=True,
         )
 
-        # ---------- Inventario en el telefono (solo modo servidor) ----------
-        self._inventory_key_completo = str(multicaja.ensure_inventory_key() or "")
+        # ---------- Inventario en el telefono (solo admin, solo Caja 1 servidor) ----------
+        # QA 0.2.2: la clave NO se genera al construir la vista (antes del
+        # login, como cajero o en una caja adicional). La carga
+        # refresh_inventario_session() recien con sesion de admin local.
+        self._inventory_key_completo = ""
         self.txt_inv_key = ft.TextField(
             label="Clave de inventario del telefono",
-            value=self._mascarar_token(self._inventory_key_completo),
+            value="",
             read_only=True, width=340, color=colors["text"],
             hint_text="Se genera al iniciar la Caja 1",
         )
@@ -402,7 +405,12 @@ class ConfigView(ft.Column):
                         size=12, color=colors["secondary"]),
             ],
             tight=True,
-            visible=self.dd_caja_mode.value == "server",
+            visible=False,
+        )
+        self.inv_nota_remota = ft.Text(
+            "El enlace y el QR de inventario se generan en la Caja 1 "
+            "(Configuración → Cajas o Productos → Ver en el teléfono).",
+            size=12.5, color=colors["secondary"], visible=False,
         )
         self._sync_caja_visibility()
 
@@ -514,6 +522,7 @@ class ConfigView(ft.Column):
                         size=12, color=colors["secondary"]),
                 self.dd_caja_mode, ft.Row([self.in_caja_name, self.in_caja_number], spacing=12),
                 self.caja_server_box, self.caja_token_box, ft.Divider(), self.inv_box,
+                self.inv_nota_remota,
             ], tight=True, spacing=10, visible=False),
             "Impresora": ft.Column([
                 _caps("Impresora de boletas", colors),
@@ -643,6 +652,8 @@ class ConfigView(ft.Column):
         self._seccion_actual = nombre
         for n, seccion in self._secciones.items():
             seccion.visible = n == nombre
+        if nombre == "Cajas":
+            self.refresh_inventario_session(armar=True)
         self._pintar_tabs()
         self._page.update()
 
@@ -877,13 +888,47 @@ class ConfigView(ft.Column):
         self._on_theme_change(name)
 
     # ---------- Modo de la caja ----------
+    def _puede_qr_inventario(self):
+        """QR/clave de inventario: solo admin en la Caja 1 en modo servidor."""
+        return (not self.is_remote and core_session.es_admin()
+                and self.dd_caja_mode.value == "server")
+
+    def refresh_inventario_session(self, armar=False):
+        """Carga la clave/QR solo con sesion de admin en la Caja 1.
+
+        Sin esa sesion (login pendiente, cajero, Developer) o en una caja
+        adicional, limpia clave/enlace/QR y no genera nada local; en caja
+        adicional deja la nota de que se genera en la Caja 1.
+        """
+        if not hasattr(self, "inv_box"):
+            return
+        if self.is_remote:
+            inventario = self._server_cfg.get("inventario_enabled", True) is not False
+        else:
+            inventario = core_config.inventario_enabled()
+        puede = self._puede_qr_inventario()
+        self.inv_box.visible = bool(puede and inventario)
+        self.inv_nota_remota.visible = bool(
+            self.is_remote and core_session.es_admin() and inventario)
+        if puede:
+            self._inventory_key_completo = str(multicaja.ensure_inventory_key() or "")
+            self.txt_inv_key.value = self._mascarar_token(self._inventory_key_completo)
+            if armar and inventario:
+                self._armar_inv_url()
+        else:
+            self._inventory_key_completo = ""
+            self.txt_inv_key.value = ""
+            self.inv_url.value = ""
+            self.qr_img.src = ""
+            self.qr_img.visible = False
+            self.qr_no_img.visible = False
+
     def _sync_caja_visibility(self, e=None):
         # La direccion de la Caja 1 solo se pide en una caja adicional.
         self.caja_server_box.visible = self.dd_caja_mode.value == "client"
         # La clave generada solo se muestra en la Caja 1 (la que sirve la API).
         self.caja_token_box.visible = self.dd_caja_mode.value == "server"
-        # El bloque de inventario solo se muestra en la Caja 1 (servidor) y con inventario (Fase AN).
-        self.inv_box.visible = self.dd_caja_mode.value == "server" and core_config.inventario_enabled()
+        self.refresh_inventario_session(armar=e is not None)
         if e is not None:
             self._page.update()
 
@@ -900,6 +945,8 @@ class ConfigView(ft.Column):
         self._page.update()
 
     async def _copy_inv_key(self, e=None):
+        if not self._puede_qr_inventario():
+            return
         key = self._inventory_key_completo or ""
         if not key:
             self.msg.value = "Aún no hay clave de inventario: se genera al iniciar la Caja 1."
@@ -912,6 +959,8 @@ class ConfigView(ft.Column):
         self._page.update()
 
     async def _ask_regenerar_inv_key(self, e=None):
+        if not self._puede_qr_inventario():
+            return
         dlg = ft.AlertDialog(
             title=ft.Text("Regenerar clave de inventario", color=self.colors["text"]),
             content=ft.Text("Los telefonos con el enlace anterior dejaran de funcionar. ¿Continuar?",
@@ -936,6 +985,8 @@ class ConfigView(ft.Column):
         self._open_message(dlg)
 
     def _regenerar_inv_key(self):
+        if not self._puede_qr_inventario():
+            return
         try:
             key = multicaja.ensure_inventory_key(regenerate=True)
         except core_licencia.SoloLecturaError as exc:
@@ -952,6 +1003,16 @@ class ConfigView(ft.Column):
         self._page.update()
 
     def _armar_inv_url(self):
+        if not self._puede_qr_inventario():
+            # Caja adicional/cajero/Developer: ni clave ni IP locales.
+            self.inv_url.value = ""
+            self.qr_img.src = ""
+            self.qr_img.visible = False
+            self.qr_no_img.visible = False
+            return
+        if not self._inventory_key_completo:
+            self._inventory_key_completo = str(multicaja.ensure_inventory_key() or "")
+            self.txt_inv_key.value = self._mascarar_token(self._inventory_key_completo)
         clave = self._inventory_key_completo or ""
         ip = _ip_local()
         url = f"http://{ip}:{INVENTARIO_PUERTO}/inventario?clave={clave}"
