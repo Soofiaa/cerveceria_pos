@@ -25,7 +25,6 @@ import flet as ft
 
 import base64
 from core import foto_service as fotos
-from core import product_backup_service as pbs
 from core import product_service as ps
 from core import category_service as cs
 from core import config as core_config
@@ -217,6 +216,12 @@ class ProductosView(ft.Column):
             on_click=self._open_telefono_dialog,
             style=ft.ButtonStyle(color=PRIMARY),
         )
+        # QA 0.2.2: el QR de inventario es solo del admin en la Caja 1. En una
+        # caja adicional no se genera clave ni IP locales: queda esta nota.
+        self.nota_telefono = ft.Text(
+            "El QR de inventario se genera en la Caja 1.",
+            color=MUTED, size=12.5, visible=False,
+        )
         # Fase AU: al final de la fila, para no mover los controles de antes.
         self.btn_etiquetas = ft.TextButton(
             "Etiquetas",
@@ -253,6 +258,7 @@ class ProductosView(ft.Column):
                         style=ft.ButtonStyle(color=PRIMARY),
                     ),
                     self.btn_etiquetas,
+                    self.nota_telefono,
                 ]
             ),
             self.stock_bajo_bar,
@@ -275,8 +281,8 @@ class ProductosView(ft.Column):
 
     # ---------- Solo lectura (Fase U) ----------
     def set_read_only(self, value):
-        """Deshabilita crear/editar/quitar/reactivar y categorias. Ver, buscar,
-        exportar y el telefono siguen disponibles."""
+        """Deshabilita crear/editar/quitar/reactivar y categorias. Ver, buscar
+        y exportar siguen disponibles; el telefono, solo admin en la Caja 1."""
         self.read_only = bool(value)
         self.btn_add.disabled = self.read_only
         self.btn_categories.disabled = self.read_only
@@ -417,12 +423,14 @@ class ProductosView(ft.Column):
             ids_bajos = {p["id"] for p in bajos}
             prods = [p for p in prods if p["id"] in ids_bajos]
         sin_stock = (lambda xs: xs) if inventario else (lambda xs: xs[:4] + xs[6:])
-        # Fase AS: columna Envase solo si hay envases activos o algun producto ya lleva uno (al final:
-        # no mueve los indices de las demas).
-        con_envase = MOSTRAR_ENVASES and bool(self.backend.listar_envase_tipos(solo_activos=True)) or any(p.get("envase_tipo_id") for p in prods)
+        # Fase AS: columna Envase solo con envases visibles y (tipos activos o
+        # algun producto con uno). Escondidos, una asignacion vieja no la hace
+        # reaparecer (QA 0.2.2: el `or` quedaba fuera del MOSTRAR_ENVASES).
+        con_envase = MOSTRAR_ENVASES and (bool(self.backend.listar_envase_tipos(solo_activos=True))
+                                          or any(p.get("envase_tipo_id") for p in prods))
         self.table.columns = sin_stock(list(self._columnas)) + (
             [ft.DataColumn(ft.Text("Envase", color=TEXT, weight=ft.FontWeight.BOLD))] if con_envase else [])
-        self.btn_telefono.visible = inventario
+        self.sync_telefono(inventario)
         rows = []
         for p in prods:
             pid = p["id"]
@@ -488,6 +496,19 @@ class ProductosView(ft.Column):
         self.count_lbl.value = f"Mostrando {len(prods)} producto(s)."
         self.empty_lbl.visible = not prods
         self._page.update()
+
+    def sync_telefono(self, inventario=None):
+        """QR de inventario: solo admin en la Caja 1 (QA 0.2.2 punto 11).
+
+        Cajero: ni boton ni nota. Admin en caja adicional: nota de que se
+        genera en la Caja 1, sin clave ni IP de esta maquina.
+        """
+        if inventario is None:
+            inventario = backend_inventario_enabled(self.backend)
+        admin = core_session.es_admin()
+        remoto = bool(getattr(self.backend, "is_remote", False))
+        self.btn_telefono.visible = bool(inventario and admin and not remoto)
+        self.nota_telefono.visible = bool(inventario and admin and remoto)
 
     # ---------- Crear / editar ----------
     # Flet solo hace await de un handler si el handler mismo es async def.
@@ -793,6 +814,15 @@ class ProductosView(ft.Column):
                     pack_err.value = "Agrega al menos un componente al pack."
                     self._page.update()
                     return
+                # Receta completa validada ANTES de crear/guardar el producto:
+                # un componente repetido no deja un pack creado sin receta.
+                try:
+                    componentes = ps.validar_receta_pack(
+                        componentes, pack_id=product_id if is_edit else None)
+                except ValueError as exc:
+                    pack_err.value = str(exc)
+                    self._page.update()
+                    return
             try:
                 if is_edit:
                     ps.update_product(
@@ -806,7 +836,8 @@ class ProductosView(ft.Column):
                         category_id=category_id,
                         sale_mode=sale_mode,
                     )
-                    self.backend.asignar_envase_a_producto(product_id, envase_tipo, envase_cant)
+                    if MOSTRAR_ENVASES:  # escondidos: la asignacion vieja queda guardada, no se toca
+                        self.backend.asignar_envase_a_producto(product_id, envase_tipo, envase_cant)
                 else:
                     pid = ps.create_product(
                         name,
@@ -818,7 +849,7 @@ class ProductosView(ft.Column):
                         category_id=category_id,
                         sale_mode=sale_mode,
                     )
-                    if envase_tipo:
+                    if envase_tipo and MOSTRAR_ENVASES:
                         self.backend.asignar_envase_a_producto(pid, envase_tipo, envase_cant)
                 pack_pid = product_id if is_edit else pid
                 if es_pack_val:
@@ -1266,7 +1297,9 @@ class ProductosView(ft.Column):
 
     def _save_csv_to(self, path):
         try:
-            pbs.export_products_csv(path)
+            # Local: su base. Caja adicional: lo arma la Caja 1 por API y
+            # aqui solo se escribe el archivo, sin crear base local vacia.
+            self.backend.export_products_csv(path)
         except Exception as exc:
             self._show_message(f"No se pudo guardar la lista: {exc}")
             return
@@ -1274,6 +1307,14 @@ class ProductosView(ft.Column):
 
     # ---------- Telefono (QR) ----------
     def _open_telefono_dialog(self, e=None):
+        if getattr(self.backend, "is_remote", False):
+            # Nunca generar clave/IP de esta caja: el enlace valido es el de la Caja 1.
+            self._show_message("El QR de inventario se genera en la Caja 1, "
+                               "en Productos o en Configuración → Cajas.")
+            return
+        if not core_session.es_admin():
+            self._show_message("Solo un administrador puede ver el QR de inventario.")
+            return
         inv_key = multicaja.ensure_inventory_key()
         ip = _ip_local()
         url = f"http://{ip}:{INVENTARIO_PUERTO}/inventario?clave={inv_key}"

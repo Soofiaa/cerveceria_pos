@@ -70,3 +70,7 @@ Los tests se ejecutan con bases temporales aisladas sin tocar `~/MiPOS`. La list
 
 **Sofía Menzel** - Ingeniera en Ejecución Informática (PUCV, 2025)  
 [LinkedIn](https://www.linkedin.com/in/sofia-menzel-madrid/) · [Portafolio](https://portafolio-web-theta-coral.vercel.app) · [GitHub](https://github.com/Soofiaa)
+
+## Licencia
+
+Mi POS es software propietario de Sofia Menzel: todos los derechos reservados. Su uso solo está permitido con autorización de la autora o bajo una licencia comercial otorgada por ella; sin permiso no se puede copiar, distribuir ni modificar. Ver [LICENSE](LICENSE). Las versiones anteriores publicadas bajo AGPL-3.0 conservan esa licencia para quienes las recibieron.

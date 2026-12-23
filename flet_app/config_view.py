@@ -76,6 +76,15 @@ def _qr_svg(texto):
     return img.to_string(encoding="unicode")
 
 
+def _color(colors, *claves):
+    """Primer color presente; un tema sin clave de aviso no revienta la vista
+    (colors.get(k, colors["warning"]) evalua el default igual y da KeyError)."""
+    for k in claves:
+        if colors.get(k):
+            return colors[k]
+    return colors.get("text")
+
+
 def _caps(text, colors):
     return ft.Text(text.upper(), size=11, weight=ft.FontWeight.W_800, color=colors["secondary"])
 
@@ -201,7 +210,7 @@ class ConfigView(ft.Column):
                                 on_change=self._sync_dte_warning)
         self.dte_warning = ft.Text(
             "Faltan nombre o RUT del negocio: debe completarlos el administrador en Configuración → Negocio.",
-            size=12, color=colors.get("warning", colors["danger"]),
+            size=12, color=_color(colors, "warning", "danger"),
         )
         # Fase AA: proveedor real (OpenFactura) o simulacion; sandbox por defecto.
         self.dd_dte_proveedor = ft.Dropdown(
@@ -359,11 +368,14 @@ class ConfigView(ft.Column):
             tight=True,
         )
 
-        # ---------- Inventario en el telefono (solo modo servidor) ----------
-        self._inventory_key_completo = str(multicaja.ensure_inventory_key() or "")
+        # ---------- Inventario en el telefono (solo admin, solo Caja 1 servidor) ----------
+        # QA 0.2.2: la clave NO se genera al construir la vista (antes del
+        # login, como cajero o en una caja adicional). La carga
+        # refresh_inventario_session() recien con sesion de admin local.
+        self._inventory_key_completo = ""
         self.txt_inv_key = ft.TextField(
             label="Clave de inventario del telefono",
-            value=self._mascarar_token(self._inventory_key_completo),
+            value="",
             read_only=True, width=340, color=colors["text"],
             hint_text="Se genera al iniciar la Caja 1",
         )
@@ -393,7 +405,12 @@ class ConfigView(ft.Column):
                         size=12, color=colors["secondary"]),
             ],
             tight=True,
-            visible=self.dd_caja_mode.value == "server",
+            visible=False,
+        )
+        self.inv_nota_remota = ft.Text(
+            "El enlace y el QR de inventario se generan en la Caja 1 "
+            "(Configuración → Cajas o Productos → Ver en el teléfono).",
+            size=12.5, color=colors["secondary"], visible=False,
         )
         self._sync_caja_visibility()
 
@@ -473,14 +490,14 @@ class ConfigView(ft.Column):
         self._pendiente = False
         self.banner_pendiente = ft.Container(
             content=ft.Row([
-                ft.Icon(ft.Icons.WARNING_AMBER, size=24, color=colors.get("warn_text", colors["warning"])),
+                ft.Icon(ft.Icons.WARNING_AMBER, size=24, color=_color(colors, "warn_text", "warning", "danger")),
                 ft.Text("Tienes cambios sin guardar. Toca Guardar para aplicarlos; "
                         "si sales sin guardar, se perderán.",
                         size=15, weight=ft.FontWeight.BOLD, expand=True,
-                        color=colors.get("warn_text", colors["warning"])),
+                        color=_color(colors, "warn_text", "warning", "danger")),
             ], spacing=10),
-            bgcolor=colors.get("warn_bg", colors["surface2"]),
-            border=ft.Border.all(2, colors.get("warn_badge", colors["warning"])),
+            bgcolor=_color(colors, "warn_bg", "surface2", "surface"),
+            border=ft.Border.all(2, _color(colors, "warn_badge", "warning", "danger")),
             border_radius=12, padding=14, visible=False,
         )
 
@@ -505,6 +522,7 @@ class ConfigView(ft.Column):
                         size=12, color=colors["secondary"]),
                 self.dd_caja_mode, ft.Row([self.in_caja_name, self.in_caja_number], spacing=12),
                 self.caja_server_box, self.caja_token_box, ft.Divider(), self.inv_box,
+                self.inv_nota_remota,
             ], tight=True, spacing=10, visible=False),
             "Impresora": ft.Column([
                 _caps("Impresora de boletas", colors),
@@ -623,12 +641,19 @@ class ConfigView(ft.Column):
                        ft.FilledButton("Guardar", on_click=guardar)]
         self._open_message(dlg)
 
+    def mostrar_seccion(self, nombre):
+        """Muestra una pestaña de Configuración (p. ej. Licencia desde el
+        diálogo de primer inicio sin licencia)."""
+        self._mostrar_seccion(nombre)
+
     def _mostrar_seccion(self, nombre):
         if self._es_developer():
             nombre = "Boleta electrónica"  # sin permiso a nada más
         self._seccion_actual = nombre
         for n, seccion in self._secciones.items():
             seccion.visible = n == nombre
+        if nombre == "Cajas":
+            self.refresh_inventario_session(armar=True)
         self._pintar_tabs()
         self._page.update()
 
@@ -683,7 +708,7 @@ class ConfigView(ft.Column):
         self.btn_guardar.content = "Guardar cambios" if pendiente else "Guardar"
         self.btn_guardar.icon = ft.Icons.WARNING_AMBER if pendiente else None
         self.btn_guardar.style = ft.ButtonStyle(
-            bgcolor=c.get("warn_badge", c["warning"]) if pendiente else c["primary"],
+            bgcolor=_color(c, "warn_badge", "warning", "danger") if pendiente else c["primary"],
             color="#ffffff" if pendiente else c["primary_text"],
         )
         if cambio:
@@ -756,15 +781,16 @@ class ConfigView(ft.Column):
         mesas (atender mesas, listado/editor, página inicial Mesas) ni la
         propina, que son de restorán. No hay ajustes solo-local en
         Configuración: fiados e inventario son comunes y se ven en ambos.
-        Sin modo elegido (o caja adicional sin conexión) se muestra todo,
-        para no esconder nada a ciegas. Solo visibilidad: datos intactos."""
+        Sin modo elegido tampoco se ven: mesas y propina solo aparecen con
+        Modo restorán elegido, nunca las dos por accidente mientras el
+        primer inicio está pendiente. Solo visibilidad: datos intactos."""
         if actual is None:
             actual = self._modo_actual()
-        es_local = actual == "local"
-        self.tables_box.visible = not es_local
-        self.divider_mesas.visible = not es_local
-        self.propina_box.visible = not es_local
-        self.divider_propina.visible = not es_local
+        es_restoran = actual == "restoran"
+        self.tables_box.visible = es_restoran
+        self.divider_mesas.visible = es_restoran
+        self.propina_box.visible = es_restoran
+        self.divider_propina.visible = es_restoran
         self.divider_envases.visible = MOSTRAR_ENVASES
     def _paint_modo(self):
         actual = self._modo_actual()
@@ -779,6 +805,28 @@ class ConfigView(ft.Column):
                 shape=ft.RoundedRectangleBorder(radius=12),
             )
 
+    def sincronizar_modo(self, cfg):
+        """Deja los controles como el modo ya guardado en cfg.
+
+        Lo usa el primer inicio (el diálogo aplica el modo fuera de esta
+        vista, que ya existía con los valores de antes) y _aplicar_modo:
+        sin esto, un Guardar posterior pisaría mesas/página/modo con los
+        controles viejos. La lista de mesas y la propina no las toca
+        aplicar_modo, así que no se pisan ediciones sin guardar de esos
+        campos. El tema del perfil sí se sincroniza: Guardar lo escribe."""
+        self.sw_tables.value = bool(cfg.get("tables_enabled"))
+        self.dd_pagina.value = cfg.get("pagina_inicial") or "productos"
+        self.sw_fiados.value = bool(cfg.get("fiados_enabled", True))
+        self.sw_inventario.value = core_config.inventario_enabled(cfg)
+        if cfg.get("theme") in THEMES:
+            self.theme_active = cfg["theme"]
+            self._paint_theme_buttons()
+        # El modo ya se guardó al tiro: esos controles no quedan pendientes
+        # (otros cambios sin guardar que hubiera siguen pendientes).
+        if hasattr(self, "_base_guardada"):
+            self._marcar_base(("sw_tables", "dd_pagina", "sw_fiados", "sw_inventario"))
+        self._paint_modo()
+
     def _aplicar_modo(self, modo):
         if self.is_remote or self._es_developer():
             return
@@ -790,17 +838,7 @@ class ConfigView(ft.Column):
             self.msg.color = self.colors["danger"]
             self._page.update()
             return
-        # Sincronizar los controles de Venta: si no, un Guardar posterior
-        # reescribiría mesas/página/fiados/inventario con los valores viejos.
-        self.sw_tables.value = bool(cfg.get("tables_enabled"))
-        self.dd_pagina.value = cfg.get("pagina_inicial") or "productos"
-        self.sw_fiados.value = bool(cfg.get("fiados_enabled", True))
-        self.sw_inventario.value = core_config.inventario_enabled(cfg)
-        # El modo ya se guardó al tiro: esos controles no quedan pendientes
-        # (otros cambios sin guardar que hubiera siguen pendientes).
-        if hasattr(self, "_base_guardada"):
-            self._marcar_base(("sw_tables", "dd_pagina", "sw_fiados", "sw_inventario"))
-        self._paint_modo()
+        self.sincronizar_modo(cfg)
         self.msg.value = (f"{core_config.MODOS[modo]['etiqueta']} aplicado. "
                           "Revisa la pestaña Venta.")
         self.msg.color = self.colors["primary"]
@@ -850,13 +888,47 @@ class ConfigView(ft.Column):
         self._on_theme_change(name)
 
     # ---------- Modo de la caja ----------
+    def _puede_qr_inventario(self):
+        """QR/clave de inventario: solo admin en la Caja 1 en modo servidor."""
+        return (not self.is_remote and core_session.es_admin()
+                and self.dd_caja_mode.value == "server")
+
+    def refresh_inventario_session(self, armar=False):
+        """Carga la clave/QR solo con sesion de admin en la Caja 1.
+
+        Sin esa sesion (login pendiente, cajero, Developer) o en una caja
+        adicional, limpia clave/enlace/QR y no genera nada local; en caja
+        adicional deja la nota de que se genera en la Caja 1.
+        """
+        if not hasattr(self, "inv_box"):
+            return
+        if self.is_remote:
+            inventario = self._server_cfg.get("inventario_enabled", True) is not False
+        else:
+            inventario = core_config.inventario_enabled()
+        puede = self._puede_qr_inventario()
+        self.inv_box.visible = bool(puede and inventario)
+        self.inv_nota_remota.visible = bool(
+            self.is_remote and core_session.es_admin() and inventario)
+        if puede:
+            self._inventory_key_completo = str(multicaja.ensure_inventory_key() or "")
+            self.txt_inv_key.value = self._mascarar_token(self._inventory_key_completo)
+            if armar and inventario:
+                self._armar_inv_url()
+        else:
+            self._inventory_key_completo = ""
+            self.txt_inv_key.value = ""
+            self.inv_url.value = ""
+            self.qr_img.src = ""
+            self.qr_img.visible = False
+            self.qr_no_img.visible = False
+
     def _sync_caja_visibility(self, e=None):
         # La direccion de la Caja 1 solo se pide en una caja adicional.
         self.caja_server_box.visible = self.dd_caja_mode.value == "client"
         # La clave generada solo se muestra en la Caja 1 (la que sirve la API).
         self.caja_token_box.visible = self.dd_caja_mode.value == "server"
-        # El bloque de inventario solo se muestra en la Caja 1 (servidor) y con inventario (Fase AN).
-        self.inv_box.visible = self.dd_caja_mode.value == "server" and core_config.inventario_enabled()
+        self.refresh_inventario_session(armar=e is not None)
         if e is not None:
             self._page.update()
 
@@ -873,6 +945,8 @@ class ConfigView(ft.Column):
         self._page.update()
 
     async def _copy_inv_key(self, e=None):
+        if not self._puede_qr_inventario():
+            return
         key = self._inventory_key_completo or ""
         if not key:
             self.msg.value = "Aún no hay clave de inventario: se genera al iniciar la Caja 1."
@@ -885,6 +959,8 @@ class ConfigView(ft.Column):
         self._page.update()
 
     async def _ask_regenerar_inv_key(self, e=None):
+        if not self._puede_qr_inventario():
+            return
         dlg = ft.AlertDialog(
             title=ft.Text("Regenerar clave de inventario", color=self.colors["text"]),
             content=ft.Text("Los telefonos con el enlace anterior dejaran de funcionar. ¿Continuar?",
@@ -909,6 +985,8 @@ class ConfigView(ft.Column):
         self._open_message(dlg)
 
     def _regenerar_inv_key(self):
+        if not self._puede_qr_inventario():
+            return
         try:
             key = multicaja.ensure_inventory_key(regenerate=True)
         except core_licencia.SoloLecturaError as exc:
@@ -925,6 +1003,16 @@ class ConfigView(ft.Column):
         self._page.update()
 
     def _armar_inv_url(self):
+        if not self._puede_qr_inventario():
+            # Caja adicional/cajero/Developer: ni clave ni IP locales.
+            self.inv_url.value = ""
+            self.qr_img.src = ""
+            self.qr_img.visible = False
+            self.qr_no_img.visible = False
+            return
+        if not self._inventory_key_completo:
+            self._inventory_key_completo = str(multicaja.ensure_inventory_key() or "")
+            self.txt_inv_key.value = self._mascarar_token(self._inventory_key_completo)
         clave = self._inventory_key_completo or ""
         ip = _ip_local()
         url = f"http://{ip}:{INVENTARIO_PUERTO}/inventario?clave={clave}"
@@ -1445,12 +1533,12 @@ class ConfigView(ft.Column):
             tf.color = colors["text"]
         self.no_printers.color = colors["danger"]
         if hasattr(self, "banner_pendiente"):
-            self.banner_pendiente.bgcolor = colors.get("warn_bg", colors["surface2"])
+            self.banner_pendiente.bgcolor = _color(colors, "warn_bg", "surface2", "surface")
             self.banner_pendiente.border = ft.Border.all(
-                2, colors.get("warn_badge", colors["warning"]))
+                2, _color(colors, "warn_badge", "warning", "danger"))
             fila = self.banner_pendiente.content
-            fila.controls[0].color = colors.get("warn_text", colors["warning"])
-            fila.controls[1].color = colors.get("warn_text", colors["warning"])
+            fila.controls[0].color = _color(colors, "warn_text", "warning", "danger")
+            fila.controls[1].color = _color(colors, "warn_text", "warning", "danger")
         self._refrescar_aviso_pendientes()
 
     # ---------- Avisos ----------

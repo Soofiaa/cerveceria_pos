@@ -15,6 +15,14 @@ from core.turno_service import get_open_turn, open_turn
 from core.venta_peso import UNIDAD
 
 
+
+@pytest.fixture(autouse=True)
+def _envases_encendidos(monkeypatch):
+    """Estos tests prueban la funcion envases: en produccion parten escondidos
+    (envases_enabled=False) y no cobran deposito."""
+    from core import config as _cfg
+    monkeypatch.setattr(_cfg, "envases_enabled", lambda cfg=None: True)
+
 ADMIN = {"id": 1, "nombre": "AdminTest", "rol": "admin", "activo": 1}
 
 
@@ -585,7 +593,7 @@ def test_migracion_desde_base_v4(tmp_path):
         db_manager.migrar()
         db_manager.migrar()  # idempotente
         with db_manager.get_conn() as con:
-            assert con.execute("PRAGMA user_version").fetchone()[0] == db_manager.SCHEMA_VERSION == 10
+            assert con.execute("PRAGMA user_version").fetchone()[0] == db_manager.SCHEMA_VERSION == 11
             con.execute("SELECT es_pack FROM products").fetchall()
             con.execute("SELECT pack_id, componente_id, cantidad FROM pack_componentes").fetchall()
             con.execute("SELECT sale_item_id, componente_id, qty, costo_unitario, line_total, sale_mode "

@@ -111,7 +111,6 @@ def test_aviso_suave_y_filtro_solo_bajos(temp_db):
 def test_cajero_ve_insignia_sin_popup(temp_db, tmp_path, monkeypatch):
     ps.create_product("Pan", 500, stock=1, min_stock=5)
     cajero = us.create_user("Cajero", "cajero", "1357")
-    turno_service.open_turn(cajero, "Caja 1", 0)
     session.iniciar(us.get_user(cajero))
     page = _abrir(tmp_path, monkeypatch)
     assert _dialogs(page) == []

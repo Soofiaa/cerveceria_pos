@@ -132,8 +132,7 @@ def test_subcuenta_fiada_mixta_con_descuento_y_redondeo(temp_db):
 
 def test_cajero_subcuenta_con_descuento_pide_pin(temp_db):
     us.create_user("Jefa", "admin", "2468")
-    uid = us.create_user("Caje", "cajero", "1357")
-    turno_service.open_turn(uid, "Caja 1", 0)
+    uid = us.create_user("Caje", "cajero", "1357")  # hereda el turno abierto de la caja
     tid, (a,) = _ticket([(1000, 2, "unidad")])
     with pytest.raises(session.SinPermisoError):
         ss.cobrar_ticket(tid, pay_method="debito", user_id=uid, descuento_tipo="monto", descuento_valor=100,
@@ -225,6 +224,7 @@ def test_por_monto_ticket_cambiado_o_solo_lectura(temp_db):
 def test_por_monto_sin_turno_no_cobra(temp_db):
     uid = us.create_user("Caje", "cajero", "1357")
     tid, _ = _ticket([(1000, 2, "unidad")])
+    turno_service.close_turn(_turno(), 0, 1)  # la caja queda sin turno abierto
     with pytest.raises(ValueError, match="turno"):
         ss.cobrar_por_monto(tid, [{"medio": "debito", "monto": 1000}] * 2, user_id=uid)
 

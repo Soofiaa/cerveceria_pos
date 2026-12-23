@@ -16,10 +16,20 @@
 """
 from typing import Any, Dict, List, Optional
 
+from core import config as core_config
 from core import session
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
+
+
+MSG_ENVASES_ESCONDIDOS = ("Los envases retornables están desactivados en este local: "
+                          "no se cobra ni se devuelve depósito.")
+
+
+def _exigir_envases():
+    if not core_config.envases_enabled():
+        raise ValueError(MSG_ENVASES_ESCONDIDOS)
 
 
 # ---------- tipos de envase (solo admin) ----------
@@ -86,10 +96,16 @@ def actualizar_tipo(tipo_id: int, deposito: Optional[int] = None, activo: Option
                                       (int(tipo_id),)).fetchone())
 
 
-def asignar_envase_a_producto(product_id: int, tipo_id: Optional[int], cantidad: int = 1) -> None:
-    """Liga un producto por unidad a un tipo de envase. tipo_id=None quita el envase."""
+def asignar_envase_a_producto(product_id: int, tipo_id: Optional[int], cantidad: int = 1,
+                              user_id: Optional[int] = None) -> None:
+    """Liga un producto por unidad a un tipo de envase. tipo_id=None quita el envase.
+
+    Solo admin: en la Caja 1 manda la sesion local; por API, el usuario
+    autenticado con token de sesion (user_id), nunca la sesion de la Caja 1.
+    """
     exigir_escritura()
-    session.exigir_admin()
+    _exigir_envases()  # escondidos: la asignacion vieja se preserva, no se cambia
+    session.exigir_admin_de(user_id)
     if isinstance(cantidad, bool) or not isinstance(cantidad, int) or cantidad < 1:
         raise ValueError("La cantidad de envases por unidad debe ser un entero mayor que 0.")
     with get_conn() as con:
@@ -116,6 +132,7 @@ def deposito_de_linea(qty: int, envase_cantidad: int, traidos: int, deposito_uni
 def set_envases_traidos(item_id: int, traidos: int) -> None:
     """Marca cuantos envases trajo la persona en una linea del ticket (0..qty*envase_cantidad)."""
     exigir_escritura()
+    _exigir_envases()
     if isinstance(traidos, bool) or not isinstance(traidos, int) or traidos < 0:
         raise ValueError("Los envases traídos deben ser un entero mayor o igual que 0.")
     with get_conn() as con:
@@ -139,6 +156,7 @@ def devolucion_a_ticket(ticket_id: int, tipo_id: int, cantidad: int, user_id: Op
     """Credito al ticket abierto: descuenta el total a pagar. Tipo activo e inactivo (envases antiguos).
     user_id: quien opera en una caja cliente (la API no usa la sesion de la Caja 1)."""
     exigir_escritura()
+    _exigir_envases()
     session.exigir_sesion_de(user_id)
     if isinstance(cantidad, bool) or not isinstance(cantidad, int) or cantidad <= 0:
         raise ValueError("La cantidad de envases a devolver debe ser un entero mayor que 0.")
@@ -184,6 +202,7 @@ def devolucion_sola(tipo_id: int, cantidad: int, user_id: Optional[int] = None,
     """Devolucion sola en efectivo: plata que sale del turno de quien la registra.
     Exige turno abierto. Se aceptan envases antiguos (saldo negativo permitido)."""
     exigir_escritura()
+    _exigir_envases()
     uid = session.exigir_sesion_de(user_id)["id"]
     if isinstance(cantidad, bool) or not isinstance(cantidad, int) or cantidad <= 0:
         raise ValueError("La cantidad de envases a devolver debe ser un entero mayor que 0.")

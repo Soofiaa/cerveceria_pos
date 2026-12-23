@@ -15,6 +15,7 @@ asignación van por la API de la Caja 1 y el PDF se genera localmente
 con esos datos; nunca se toca una base local de la caja cliente.
 """
 
+from core import config as core_config
 from core import product_service as ps
 from core import session
 from core.db_manager import get_conn
@@ -93,7 +94,7 @@ def _etiqueta_de(p):
     if modo == PESO:
         precio = f"{precio} / kilo"
     deposito = None
-    if p.get("envase_tipo_id") and int(p.get("envase_deposito") or 0) > 0:
+    if core_config.envases_enabled() and p.get("envase_tipo_id") and int(p.get("envase_deposito") or 0) > 0:
         total = int(p["envase_deposito"]) * int(p.get("envase_cantidad") or 1)
         deposito = f"+ depósito {fmt_money(total)}"
     return {

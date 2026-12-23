@@ -14,8 +14,6 @@ from urllib.parse import quote
 
 import requests
 
-from core import session
-
 CONNECT_TIMEOUT = 2.0   # s: detectar rapido que la Caja 1 no esta
 READ_TIMEOUT = 6.0      # s: una venta no debe quedar colgada
 
@@ -37,6 +35,9 @@ class ApiClient:
         self.base_url = base_url.rstrip("/")
         self._session = session or requests.Session()
         self._headers = {"X-Caja-Token": token} if token else {}
+        # Token de sesion del usuario (QA 0.2.2): lo emite la Caja 1 al entrar
+        # con PIN y vive SOLO en memoria de esta caja; nunca se guarda en disco.
+        self._session_token = ""
         if caja_id:  # Fase AQ: la Caja 1 cuenta los cupos de la licencia por este id
             self._headers["X-Caja-Id"] = caja_id
             self._headers["X-Caja-Equipo"] = quote(caja_nombre or "")  # cabecera solo admite latin-1
@@ -44,9 +45,9 @@ class ApiClient:
     # ---------- transporte ----------
     def _request(self, method, path, **kwargs):
         headers = dict(self._headers)
-        uid = session.user_id()  # Fase W: la Caja 1 valida el rol de quien opera aqui
-        if uid is not None:
-            headers["X-User-Id"] = str(uid)
+        if self._session_token:
+            # La identidad sale de este token firmado, no de un id suelto.
+            headers["X-Session-Token"] = self._session_token
         try:
             r = self._session.request(
                 method, self.base_url + path, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT),
@@ -83,13 +84,26 @@ class ApiClient:
         return self._request("GET", "/api/users")
 
     def login(self, nombre, pin):
-        """Usuario si nombre + PIN son validos en la Caja 1, o None."""
+        """Usuario si nombre + PIN son validos en la Caja 1, o None.
+
+        Al entrar bien guarda el token de sesion que emite la Caja 1 (en
+        memoria) y lo manda en adelante; el dict devuelto no lo trae. Un PIN
+        malo (403) no toca la sesion anterior: cambiar de usuario y cancelar
+        o equivocarse deja a quien estaba. El bloqueo por intentos (429) se
+        propaga como ApiError para mostrar su mensaje.
+        """
         try:
-            return self._request("POST", "/api/login", json={"nombre": nombre, "pin": pin})
+            user = self._request("POST", "/api/login", json={"nombre": nombre, "pin": pin})
         except ApiError as exc:
             if exc.status == 403:
                 return None
             raise
+        self._session_token = str(user.pop("session_token", "") or "")
+        return user
+
+    def cerrar_sesion_api(self):
+        """Olvida el token de sesion (p. ej. al corregir la conexion con otra Caja 1)."""
+        self._session_token = ""
 
     # ---------- productos ----------
     def list_products(self, q="", incluir_inactivos=False):
@@ -98,6 +112,14 @@ class ApiClient:
 
     def list_low_stock_products(self):
         return self._request("GET", "/api/products/low-stock")
+
+    def export_products_csv(self, path):
+        """«Guardar lista…» en caja adicional: el CSV lo arma la Caja 1 y
+        aqui solo se escribe el archivo elegido. Sin base local (QA 0.2.2)."""
+        texto = self._request("GET", "/api/products/export")["csv"]
+        # utf-8 con BOM, igual que la exportacion local: Excel no pierde tildes.
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            f.write(texto)
 
     def find_product_by_exact_code_or_name(self, q):
         return self._request("GET", "/api/products/exact", params={"q": q or ""})

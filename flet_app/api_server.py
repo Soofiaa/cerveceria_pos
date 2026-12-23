@@ -6,21 +6,27 @@ base: todo pasa por aqui. Los IDs de venta y el stock los decide solo este
 servidor (core.sales_service.cobrar_ticket).
 
 Alcance: solo el flujo de POS. Autenticacion por clave compartida
-(X-Caja-Token); sin TLS (shortcut: red WiFi del local, agregar TLS si deja de ser
-de confianza). El servidor no se empaqueta en esta fase.
+(X-Caja-Token) MAS sesion de usuario: /api/login valida el PIN y emite un
+token de sesion firmado (X-Session-Token) que exigen los endpoints de
+negocio. X-User-Id ya no identifica a nadie. Sin TLS (shortcut: red WiFi del
+local, agregar TLS si deja de ser de confianza).
 """
 
 import base64
 import binascii
+import hashlib
 import hmac
+import json
 import logging
 import os
+import secrets
+import threading
 import time
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from urllib.parse import unquote
 
-from flask import Flask, jsonify, request
+from flask import Flask, g, jsonify, request
 from werkzeug.serving import run_simple
 
 from core import caja_service as caja
@@ -34,6 +40,7 @@ from core import etiquetas_service as etiquetas
 from core import fiado_service as fs
 from core import foto_service as fotos
 from core import licencia
+from core import product_backup_service as pbs
 from core import product_service as ps
 from core import report_service as rs
 from core import sales_service as ss
@@ -41,12 +48,27 @@ from core import session
 from core import turno_service
 from core import ticket_service as ts
 from core import user_service
-from flet_app.multicaja import ensure_api_token, ensure_inventory_key
+from flet_app.multicaja import ensure_api_session_secret, ensure_api_token, ensure_inventory_key
 
 API_VERSION = 1
 PAY_METHODS = ss.PAY_METHODS
 _STARTED = time.time()  # para uptime_s en /api/health
 MSG_INVENTARIO_TELEFONO_APAGADO = "El inventario está desactivado en este local."
+MSG_SESION = ("Tu sesión en la Caja 1 venció o no es válida. "
+              "Vuelve a iniciar sesión con Cambiar usuario.")
+# Sesión API (QA 0.2.2 punto 6): token firmado con un secreto que solo vive
+# en la Caja 1, ligado a la caja que hizo login y válido 12 horas desde que
+# se emitió (una jornada). El rol NO viaja en el token: se lee de la base en
+# cada llamada, así degradar o desactivar a alguien rige al tiro.
+SESION_DURACION_S = 12 * 60 * 60
+# Login: 5 PIN fallidos en 10 minutos bloquean ese usuario desde esa caja/IP
+# por el resto de la ventana (429), aunque después acierte el PIN.
+LOGIN_MAX_FALLOS = 5
+LOGIN_VENTANA_S = 10 * 60
+# Rutas que una caja adicional necesita ANTES de iniciar sesión (siempre con
+# la clave de caja y su cupo): config de arranque, nombres para el login y el
+# login mismo. Todo lo demás es negocio y exige token de sesión.
+_RUTAS_SIN_SESION = ("/api/config", "/api/users", "/api/login")
 # Fase AL: la foto viaja en base64 (4/3 del archivo) dentro del JSON.
 MAX_BODY_FOTO = fotos.MAX_BYTES * 4 // 3 + 4096
 
@@ -102,17 +124,124 @@ def _json_body():
     return data if isinstance(data, dict) else {}
 
 
-def _user_id():
-    """Usuario que opera en la caja que llama (cabecera X-User-Id), o None.
-
-    La API nunca usa la sesion de este proceso: es la de quien esta en la
-    pantalla de la Caja 1, no la de la caja que llama.
-    shortcut: se confia en la cabecera de una caja con la clave valida; firmar la sesion si la red deja de ser de confianza.
-    """
+def _user_id_header():
+    """X-User-Id tal como vino, o None. YA NO identifica a nadie (QA 0.2.2):
+    solo se mira para seguir respondiendo 403 si alguien manda el id del
+    Developer, que es solo local en la Caja 1."""
     try:
         return int(request.headers.get("X-User-Id", ""))
     except ValueError:
         return None
+
+
+def _b64url(raw):
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64url_decode(texto):
+    return base64.urlsafe_b64decode(texto + "=" * (-len(texto) % 4))
+
+
+def _firmar_sesion(payload_b64):
+    secreto = ensure_api_session_secret().encode("utf-8")
+    return hmac.new(secreto, ("v1." + payload_b64).encode("ascii"), hashlib.sha256).digest()
+
+
+def _emitir_token_sesion(user_id, caja_id, ahora=None):
+    """Token de sesión para quien entró con su PIN en esa caja adicional.
+
+    Formato v1.<payload>.<firma HMAC>: el payload (usuario, caja, emisión,
+    vencimiento) se puede leer, pero sin el secreto de la Caja 1 nadie puede
+    fabricar ni alterar uno. El cliente lo guarda solo en memoria.
+    """
+    iat = int(time.time() if ahora is None else ahora)
+    payload = {"uid": int(user_id), "caja": str(caja_id), "iat": iat,
+               "exp": iat + SESION_DURACION_S, "nonce": secrets.token_hex(8)}
+    payload_b64 = _b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    return f"v1.{payload_b64}.{_b64url(_firmar_sesion(payload_b64))}"
+
+
+def _usuario_de_token_sesion(token, caja_id, ahora=None):
+    """Usuario activo dueño del token en ESTA caja, o None si no sirve.
+
+    None cubre: sin token, firma mala, vencido, emitido para otra caja,
+    usuario borrado/desactivado. El Developer devuelve su usuario para que
+    quien llama responda 403 (nunca se le emite token en el login).
+    """
+    if not token or not isinstance(token, str):
+        return None
+    partes = token.strip().split(".")
+    if len(partes) != 3 or partes[0] != "v1":
+        return None
+    # Sin secreto guardado no se emitió ningún token válido: no generar uno
+    # al validar (una caja adicional jamás debe crear este secreto).
+    if not str(core_config.load_config().get("api_session_secret") or "").strip():
+        return None
+    try:
+        firma = _b64url_decode(partes[2])
+        payload = json.loads(_b64url_decode(partes[1]).decode("utf-8"))
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        return None
+    if not hmac.compare_digest(firma, _firmar_sesion(partes[1])):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    uid, iat, exp = payload.get("uid"), payload.get("iat"), payload.get("exp")
+    if (isinstance(uid, bool) or not isinstance(uid, int)
+            or isinstance(iat, bool) or not isinstance(iat, int)
+            or isinstance(exp, bool) or not isinstance(exp, int)):
+        return None
+    ahora = int(time.time() if ahora is None else ahora)
+    if exp <= ahora or iat > ahora + 300 or payload.get("caja") != str(caja_id):
+        return None
+    user = user_service.get_user(uid)
+    if not user or not user.get("activo"):
+        return None
+    return user
+
+
+# ---------- Límite de intentos de login ----------
+_login_fallos = {}  # (ip, caja_id, nombre) -> [instantes monotonic de fallos]
+_login_lock = threading.Lock()
+
+
+def _clave_login(nombre):
+    return (request.remote_addr or "", request.headers.get("X-Caja-Id", ""),
+            str(nombre or "").strip().casefold())
+
+
+def _login_bloqueado_s(nombre):
+    """Segundos que faltan de bloqueo para ese usuario/caja, o 0 si puede intentar."""
+    ahora = time.monotonic()
+    with _login_lock:
+        fallos = [t for t in _login_fallos.get(_clave_login(nombre), [])
+                  if ahora - t < LOGIN_VENTANA_S]
+        if fallos:
+            _login_fallos[_clave_login(nombre)] = fallos
+        else:
+            _login_fallos.pop(_clave_login(nombre), None)
+        if len(fallos) < LOGIN_MAX_FALLOS:
+            return 0
+        return max(1, int(LOGIN_VENTANA_S - (ahora - fallos[0])) + 1)
+
+
+def _registrar_fallo_login(nombre):
+    ahora = time.monotonic()
+    with _login_lock:
+        # Limpieza ocasional: el dict no crece con nombres inventados viejos.
+        if len(_login_fallos) > 512:
+            for clave in [c for c, ts in _login_fallos.items()
+                          if not ts or ahora - ts[-1] >= LOGIN_VENTANA_S]:
+                _login_fallos.pop(clave, None)
+        fallos = [t for t in _login_fallos.get(_clave_login(nombre), [])
+                  if ahora - t < LOGIN_VENTANA_S]
+        fallos.append(ahora)
+        _login_fallos[_clave_login(nombre)] = fallos
+
+
+def _limpiar_fallos_login(nombre):
+    with _login_lock:
+        _login_fallos.pop(_clave_login(nombre), None)
 
 
 def _caja_id():
@@ -139,14 +268,18 @@ def create_app():
     def _auth():
         """Toda ruta exige autenticacion:
            - /api/inventory exige X-Inventory-Key (clave de inventario).
-           - Las demas rutas /api/ (salvo /api/health) exigen X-Caja-Token (token de caja).
+           - Las demas rutas /api/ (salvo /api/health) exigen X-Caja-Token (clave de caja),
+             un cupo de la licencia y, en los endpoints de negocio, el token de
+             sesion que emite /api/login al entrar con PIN (X-Session-Token).
+             X-User-Id solo no basta para actuar como nadie (QA 0.2.2).
         """
+        g.api_user = None
         if request.path in ("/api/inventory", "/inventario") and not core_config.inventario_enabled():
             # Fase AN: misma respuesta con o sin clave; la clave guardada no se borra.
             return _err(MSG_INVENTARIO_TELEFONO_APAGADO, 403)
         if request.path == "/api/health" or request.path == "/inventario":
             return None
-        
+
         if request.path == "/api/inventory":
             key = request.headers.get("X-Inventory-Key", "")
             cfg = core_config.load_config()
@@ -162,7 +295,7 @@ def create_app():
             _registrar_intento_fallido(request)
             return _err("Clave de la Caja 1 incorrecta o ausente.", 401)
         # Developer es solo local en Caja 1: su id no opera por API.
-        uid = _user_id()
+        uid = _user_id_header()
         if uid is not None:
             u = user_service.get_user(uid)
             if u and u.get("rol") == "developer":
@@ -174,6 +307,17 @@ def create_app():
                                   unquote(request.headers.get("X-Caja-Equipo", "")))  # nombre, solo para mostrar
         except cajas_service.CajaRechazada as exc:
             return _err(exc.mensaje, 401)
+        # Sesión de usuario: la identidad sale SOLO del token firmado.
+        user = _usuario_de_token_sesion(request.headers.get("X-Session-Token", ""),
+                                         request.headers.get("X-Caja-Id", ""))
+        if user is not None and user.get("rol") == "developer":
+            return _err("El usuario Developer solo puede configurar la boleta electrónica en la Caja 1.", 403)
+        g.api_user = user
+        if request.path in _RUTAS_SIN_SESION:
+            return None  # arranque/login: con clave de caja y cupo alcanza
+        if user is None:
+            _registrar_intento_fallido(request)
+            return _err(MSG_SESION, 401)
         return None
 
     @app.errorhandler(404)
@@ -251,6 +395,15 @@ def create_app():
     def products_low_stock():
         return jsonify(ps.list_low_stock_products())
 
+    @app.get("/api/products/export")
+    def products_export():
+        """CSV «Guardar lista…» armado en la Caja 1 (QA 0.2.2 punto 10).
+
+        La caja adicional solo escribe el archivo que elige la persona: no
+        lee ni crea ninguna base local.
+        """
+        return jsonify({"csv": pbs.products_csv_text()})
+
     @app.get("/api/inventory")
     def inventory():
         cfg = core_config.load_config()
@@ -279,8 +432,8 @@ def create_app():
 
     @app.put("/api/products/<int:product_id>/envase")
     def product_set_envase(product_id):
-        """Fase AS: asigna (o quita) el tipo de envase y la cantidad por unidad."""
-        _exigir_usuario()
+        """Fase AS: asigna (o quita) el tipo de envase y la cantidad por unidad. Solo admin."""
+        uid = _exigir_usuario()
         body = _json_body()
         tipo_id = body.get("tipo_id")
         try:
@@ -292,7 +445,7 @@ def create_app():
         except ValueError as exc:
             return _err(str(exc), 400)
         try:
-            envases.asignar_envase_a_producto(product_id, tipo_id, cantidad)
+            envases.asignar_envase_a_producto(product_id, tipo_id, cantidad, user_id=uid)
         except ValueError as exc:
             return _err(str(exc), 409)
         return jsonify({"ok": True})
@@ -428,8 +581,7 @@ def create_app():
 
     @app.put("/api/tickets/<int:ticket_id>/cliente")
     def ticket_cliente(ticket_id):
-        uid = _user_id()
-        session.exigir_sesion_de(uid if uid is not None else 0)
+        uid = _exigir_usuario()
         cliente_id = _json_body().get("cliente_id")
         try:
             if cliente_id is not None:
@@ -545,23 +697,45 @@ def create_app():
 
     @app.get("/api/users")
     def users_list():
-        """Usuarios activos para la pantalla de inicio de sesion (sin hash)."""
-        return jsonify(user_service.list_users(solo_activos=True))
+        """Usuarios activos para elegir en el login.
+
+        Sin sesion de admin solo van los NOMBRES: ids y roles ya no se
+        entregan a una caja que aun no entra con PIN (QA 0.2.2). Con sesion
+        de admin va la lista completa, como antes.
+        """
+        users = user_service.list_users(solo_activos=True)
+        if getattr(g, "api_user", None) and g.api_user.get("rol") == "admin":
+            return jsonify(users)
+        return jsonify([{"nombre": u["nombre"]} for u in users])
 
     @app.post("/api/login")
     def login():
         """Valida nombre + PIN contra los usuarios de la Caja 1 (Fase W).
 
-        La caja cliente llama aqui para iniciar sesion: la sesion vive en su
-        maquina, pero los usuarios y sus PIN estan solo en la Caja 1.
+        Al entrar bien emite el token de sesion firmado que la caja adicional
+        manda despues en cada endpoint de negocio. Los PIN fallidos se
+        cuentan: 5 en 10 minutos bloquean ese usuario desde esa caja (429).
         """
         body = _json_body()
-        user = user_service.authenticate(body.get("nombre"), body.get("pin"))
+        nombre = body.get("nombre")
+        espera = _login_bloqueado_s(nombre)
+        if espera:
+            _registrar_intento_fallido(request)
+            minutos = max(1, (espera + 59) // 60)
+            resp, status = _err(
+                f"Demasiados intentos fallidos. Espera {minutos} "
+                f"{'minuto' if minutos == 1 else 'minutos'} y vuelve a intentar.", 429)
+            resp.headers["Retry-After"] = str(espera)
+            return resp, status
+        user = user_service.authenticate(nombre, body.get("pin"))
         if user is not None and user.get("rol") == "developer":
             user = None  # Developer no entra en caja adicional
         if user is None:
+            _registrar_fallo_login(nombre)
+            _registrar_intento_fallido(request)
             return _err("Usuario o PIN incorrecto, o usuario desactivado.", 403)
-        return jsonify(user)
+        _limpiar_fallos_login(nombre)
+        return jsonify({**user, "session_token": _emitir_token_sesion(user["id"], _caja_id())})
 
     @app.post("/api/tickets/<int:ticket_id>/charge")
     def charge(ticket_id):
@@ -569,9 +743,8 @@ def create_app():
         method = body.get("pay_method")
         if method not in PAY_METHODS:
             return _err("Medio de pago no valido.", 400)
-        # La caja cliente manda quien cobra; sin usuario valido no vende (403).
-        user_id = _user_id()
-        session.exigir_sesion_de(user_id if user_id is not None else 0)
+        # Quien cobra sale del token de sesion validado en _auth.
+        user_id = _exigir_usuario()
         if ts.get_ticket(ticket_id) is None:
             return _err("Ticket no existe (puede haberlo cobrado otra caja).", 404)
         expected_total = body.get("expected_total")
@@ -626,8 +799,7 @@ def create_app():
     def charge_por_monto(ticket_id):
         """Fase AM: una venta pagada por varios; misma validacion que en la Caja 1 (servicio)."""
         body = _json_body()
-        user_id = _user_id()
-        session.exigir_sesion_de(user_id if user_id is not None else 0)
+        user_id = _exigir_usuario()
         if ts.get_ticket(ticket_id) is None:
             return _err("Ticket no existe (puede haberlo cobrado otra caja).", 404)
         pagos = body.get("pagos")
@@ -667,10 +839,10 @@ def create_app():
 
     @app.post("/api/sales/<int:sale_id>/annul")
     def annul_sale(sale_id):
-        # Anular es solo de admin: lo valida el servicio con el usuario que manda la caja.
-        uid = _user_id()
+        # Anular es solo de admin: lo valida el servicio con la sesion autenticada.
+        uid = _uid()
         try:
-            sale = ss.annul_sale(sale_id, user_id=uid if uid is not None else 0)
+            sale = ss.annul_sale(sale_id, user_id=uid, caja_id=_caja_id())
         except ValueError as exc:
             msg = str(exc)
             if "no existe" in msg:
@@ -682,8 +854,7 @@ def create_app():
     # ---------- Devoluciones (Fase AF) ----------
     @app.get("/api/sales/<int:sale_id>/devolucion")
     def sale_devolucion(sale_id):
-        uid = _user_id()
-        session.exigir_sesion_de(uid if uid is not None else 0)
+        uid = _exigir_usuario()
         try:
             return jsonify(ss.detalle_devolucion(sale_id))
         except ValueError as exc:
@@ -691,14 +862,14 @@ def create_app():
 
     @app.post("/api/sales/<int:sale_id>/devoluciones")
     def sale_devolver(sale_id):
-        uid = _user_id()
+        uid = _uid()
         body = _json_body()
         motivo = body.get("motivo")
         if not isinstance(body.get("lineas"), list) or (motivo is not None and not isinstance(motivo, str)):
             return _err("lineas debe ser una lista y motivo texto.", 400)
         try:
             dev = ss.devolver_venta(sale_id, body["lineas"], body.get("medio"), motivo,
-                                    user_id=uid if uid is not None else 0, caja_id=_caja_id())
+                                    user_id=uid, caja_id=_caja_id())
         except ValueError as exc:
             msg = str(exc)
             return _err(msg, 404 if "no existe" in msg else 409)
@@ -707,8 +878,8 @@ def create_app():
 
     # ---------- Compras y kardex (Fase AD): solo admin, lo valida el servicio ----------
     def _uid():
-        uid = _user_id()
-        return uid if uid is not None else 0
+        # Identidad autenticada por token de sesion (validada en _auth).
+        return g.api_user["id"] if getattr(g, "api_user", None) else 0
 
     def _err_valor(exc):
         msg = str(exc)
@@ -992,9 +1163,9 @@ def create_app():
 
     # ---------- Fiados (Fase Z) ----------
     def _exigir_usuario():
-        uid = _user_id()
-        session.exigir_sesion_de(uid if uid is not None else 0)
-        return uid
+        # _auth ya exigio token de sesion en los endpoints de negocio; esto
+        # deja la identidad explicita en la ruta que la usa.
+        return session.exigir_sesion_de(_uid())["id"]
 
     @app.get("/api/fiados/clientes")
     def fiados_list():
@@ -1004,28 +1175,28 @@ def create_app():
 
     @app.post("/api/fiados/clientes")
     def fiados_create():
-        _exigir_usuario()
+        uid = _exigir_usuario()
         body = _json_body()
         nombre, telefono, notas = body.get("nombre"), body.get("telefono"), body.get("notas")
         if not isinstance(nombre, str) or any(
                 v is not None and not isinstance(v, str) for v in (telefono, notas)):
             return _err("nombre, telefono y notas deben ser texto.", 400)
         try:
-            cid = fs.create_cliente(nombre, telefono, notas)
+            cid = fs.create_cliente(nombre, telefono, notas, user_id=uid)
         except ValueError as exc:
             return _err(str(exc), 409 if "Ya existe" in str(exc) else 400)
         return jsonify(fs.get_cliente(cid)), 201
 
     @app.put("/api/fiados/clientes/<int:cliente_id>")
     def fiados_update(cliente_id):
-        _exigir_usuario()
+        uid = _exigir_usuario()
         body = _json_body()
         nombre, telefono, notas = body.get("nombre"), body.get("telefono"), body.get("notas")
         if not isinstance(nombre, str) or any(
                 v is not None and not isinstance(v, str) for v in (telefono, notas)):
             return _err("nombre, telefono y notas deben ser texto.", 400)
         try:
-            return jsonify(fs.update_cliente(cliente_id, nombre, telefono, notas))
+            return jsonify(fs.update_cliente(cliente_id, nombre, telefono, notas, user_id=uid))
         except ValueError as exc:
             msg = str(exc)
             return _err(msg, 404 if "no existe" in msg else 409)
@@ -1103,8 +1274,8 @@ def create_app():
         d1, d2, err = _validate_range_args()
         if err:
             return _err(err, 400)
-        uid = _user_id()
-        return jsonify(rs.summary(d1, d2, user_id=uid if uid is not None else 0))
+        uid = _uid()
+        return jsonify(rs.summary(d1, d2, user_id=uid))
 
     @app.get("/api/reports/sales")
     def reports_sales():
@@ -1149,5 +1320,6 @@ def run(host="0.0.0.0", port=8780, bootstrap=True):
         # Con la app, main() ya lo decidio y lo comparte (mismo proceso).
         licencia.decidir_modo_al_abrir()
     ensure_api_token()  # sin clave la API no arranca abierta: se genera y se guarda
+    ensure_api_session_secret()  # firma las sesiones de las cajas adicionales; solo vive aqui
     ensure_inventory_key()  # clave de solo lectura para el inventario del telefono
     run_simple(host, port, create_app(), threaded=True, use_reloader=False, use_debugger=False)

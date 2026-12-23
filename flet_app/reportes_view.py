@@ -603,10 +603,10 @@ class ReportesView(ft.Column):
     def _do_annul(self, sale_id):
         try:
             if hasattr(self.backend, "annul_sale"):
-                self.backend.annul_sale(sale_id)
+                venta = self.backend.annul_sale(sale_id)
             else:
                 from core import sales_service as ss
-                ss.annul_sale(sale_id)
+                venta = ss.annul_sale(sale_id)
         except (SinConexion, ApiError) as exc:
             msg = str(exc) if isinstance(exc, ApiError) else "Sin conexión con la Caja 1: no se pudo anular la venta."
             self._show_message(msg)
@@ -618,6 +618,13 @@ class ReportesView(ft.Column):
             self._show_message(str(exc))
             return
         self.load_data()
+        reembolsos = (venta or {}).get("reembolsos") or []
+        if reembolsos:
+            detalle = ", ".join(f"{_fmt_money(r['monto'])} en {r['medio']}" for r in reembolsos)
+            self._show_message(f"Venta anulada. Devolver {detalle}: quedó registrado "
+                               "en el turno actual.")
+        else:
+            self._show_message("Venta anulada.")
 
     # ---------- Devolucion parcial (Fase AF) ----------
     def _open_devolucion(self, sale_id):
@@ -676,7 +683,16 @@ class ReportesView(ft.Column):
             dlg.open = False
             self._page.update()
 
-        def confirm(e):
+        btn_devolver = ft.FilledButton("Devolver", on_click=lambda e: confirm(),
+                                       style=ft.ButtonStyle(bgcolor=self.colors["primary"],
+                                                            color=self.colors["primary_text"]))
+
+        def confirm():
+            # Anti-doble-clic: se apaga al primer toque; vuelve solo si fallo.
+            if btn_devolver.disabled:
+                return
+            btn_devolver.disabled = True
+            self._page.update()
             pedido = []
             try:
                 for ln, qty, stock in campos:
@@ -695,10 +711,12 @@ class ReportesView(ft.Column):
                 dev = self.backend.devolver_venta(sale_id, pedido, medio.value, motivo.value)
             except SinConexion:
                 error.value = "Sin conexión con la Caja 1: no se registró la devolución."
+                btn_devolver.disabled = False
                 self._page.update()
                 return
             except (ValueError, ApiError, licencia.SoloLecturaError, PermissionError) as exc:
                 error.value = getattr(exc, "mensaje", None) or str(exc)
+                btn_devolver.disabled = False
                 self._page.update()
                 return
             close()
@@ -713,9 +731,7 @@ class ReportesView(ft.Column):
         dlg.actions = [
             ft.TextButton("Cancelar" if lineas else "Cerrar", on_click=close,
                           style=ft.ButtonStyle(color=self.colors["secondary"])),
-            *([ft.FilledButton("Devolver", on_click=confirm,
-                               style=ft.ButtonStyle(bgcolor=self.colors["primary"],
-                                                    color=self.colors["primary_text"]))] if lineas else []),
+            *([btn_devolver] if lineas else []),
         ]
 
         async def on_dismiss(e):

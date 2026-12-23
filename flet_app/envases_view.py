@@ -11,13 +11,16 @@ import sqlite3
 
 import flet as ft
 
+from core import config as core_config
 from core import envase_service as es
 from core import licencia as core_licencia
 from core.utils_format import fmt_money, parse_money
 
-# Decision de Sofia (2026-12-22): envases escondidos de la pantalla.
-# Codigo, base y API quedan intactos; poner True para volver a mostrarlos.
-MOSTRAR_ENVASES = False
+# Decision de Sofia (2026-12-22): envases escondidos de la pantalla y sin
+# cobrar deposito, aunque un producto conserve una asignacion vieja. Los
+# datos quedan guardados; "envases_enabled": true en config.json (y
+# reiniciar) los vuelve a mostrar y cobrar: una sola llave para ambas cosas.
+MOSTRAR_ENVASES = core_config.envases_enabled()
 
 TOQUE = 48  # alto minimo de un objetivo de toque
 

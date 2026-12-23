@@ -7,6 +7,7 @@ Escenario fijo: producto $1.000 x 2 = $2.000, deposito $150 por botella x 2 = $3
 import asyncio
 
 import flet as ft
+import pytest
 
 from core import db_manager, envase_service as es
 from core import product_service as ps
@@ -18,6 +19,14 @@ from tests.test_envases_as_ui import _btn, _pos_con, _textos, _walk
 
 # Los montos fijos del escenario terminan en 0: el redondeo legal (siempre activo) no los toca.
 
+
+
+@pytest.fixture(autouse=True)
+def _envases_encendidos(monkeypatch):
+    """Estos tests prueban la funcion envases: en produccion parten escondidos
+    (envases_enabled=False) y no cobran deposito."""
+    from core import config as _cfg
+    monkeypatch.setattr(_cfg, "envases_enabled", lambda cfg=None: True)
 
 def _escenario(deposito=150, precio=1000, unidades=2):
     _licencia(1)

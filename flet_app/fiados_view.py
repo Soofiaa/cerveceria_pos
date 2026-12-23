@@ -177,6 +177,13 @@ class ClientesView(ft.Column):
             if devoluciones:
                 controles += [ft.Text("Devoluciones", weight=ft.FontWeight.BOLD, color=self.c["text"]),
                               *devoluciones]
+            reembolsos = [ft.Text(f'Venta {r["sale_id"]} anulada · {fmt_fecha(r["fecha"])} · '
+                                  f'se le devolvieron {fmt_money(r["monto"])} en {r["medio"]}',
+                                  color=self.c["text"])
+                          for r in h.get("reembolsos", [])]
+            if reembolsos:
+                controles += [ft.Text("Abonos devueltos por anulación", weight=ft.FontWeight.BOLD,
+                                      color=self.c["text"]), *reembolsos]
         self.detalle.controls = controles
         self._update()
 
@@ -241,15 +248,25 @@ class ClientesView(ft.Column):
                        ft.Icons.POINT_OF_SALE)])
         error = ft.Text("", color=self.c["danger"])
 
-        def guardar(e):
+        btn_registrar = ft.FilledButton("Registrar abono", on_click=lambda e: guardar())
+
+        def guardar():
+            # Anti-doble-clic: el boton se apaga al primer toque y solo vuelve
+            # si el abono fallo (si resulto, el dialogo se cierra).
+            if btn_registrar.disabled:
+                return
+            btn_registrar.disabled = True
+            self._update()
             try:
                 self.backend.registrar_abono(cliente["id"], parse_money(monto.value) or 0, medio.value)
             except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
                 error.value = getattr(exc, "mensaje", None) or str(exc)
+                btn_registrar.disabled = False
                 self._update()
                 return
             except SinConexion:
                 error.value = "Sin conexión con la Caja 1: el abono no se registró."
+                btn_registrar.disabled = False
                 self._update()
                 return
             dlg.open = False
@@ -261,7 +278,7 @@ class ClientesView(ft.Column):
             content=ft.Column([ft.Text(f'Deuda: {fmt_money(cliente["saldo"])}'), monto, medio, error],
                               tight=True, width=330),
             actions=[ft.TextButton("Cancelar", on_click=lambda e: (setattr(dlg, "open", False), self._update())),
-                     ft.FilledButton("Registrar abono", on_click=guardar)],
+                     btn_registrar],
         )
         self._page.overlay.append(dlg)
         dlg.open = True

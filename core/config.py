@@ -31,6 +31,11 @@ DEFAULT_CONFIG = {
     "inventario_enabled": True,
     # Propina opcional (restoran): apagada por defecto; no es venta ni ganancia.
     "propina_enabled": False,
+    # Envases retornables: escondidos por decision de Sofia (2026-12-22).
+    # Apagado no cobra deposito ni muestra la columna, aunque un producto
+    # conserve una asignacion vieja; los datos quedan guardados. Solo un
+    # True explicito en config.json los vuelve a mostrar y cobrar.
+    "envases_enabled": False,
     # El redondeo legal del efectivo (Ley 20.956) va siempre: no es configurable.
     # Boletas electronicas (Fase S): preparacion interna, sin proveedor real.
     # dte_enabled=False por defecto: la app se comporta exactamente como hoy.
@@ -97,6 +102,16 @@ def modo_de_config(cfg):
     return _MODO_POR_TIPO.get((cfg or {}).get("tipo_negocio"))
 
 
+def modo_pendiente(cfg=None):
+    """True si nunca se eligió modo (instalación nueva o elección saltada).
+
+    Se pregunta en cada ingreso del admin hasta que quede elegido, también
+    si la primera vez no había licencia y quedó en solo lectura. Un tipo
+    viejo explícito ("otro") no es pendiente: ese local ya eligió."""
+    cfg = load_config() if cfg is None else cfg
+    return not (cfg or {}).get("tipo_negocio")
+
+
 def aplicar_modo(cfg, modo):
     """Copia de cfg en Modo local o Modo restorán. No borra productos ni ventas:
     solo mesas, página inicial, fiados e inventario. El tema elegido se conserva;
@@ -129,6 +144,12 @@ MSG_INVENTARIO_APAGADO = ("El inventario está desactivado en este local: actív
 
 class InventarioApagadoError(ValueError):
     """Fase AN: operacion de inventario con el inventario apagado (la API responde 409)."""
+
+
+def envases_enabled(cfg=None):
+    """Envases retornables: solo un True explicito los muestra y cobra."""
+    cfg = load_config() if cfg is None else cfg
+    return cfg.get("envases_enabled", False) is True
 
 
 def propina_enabled(cfg=None):

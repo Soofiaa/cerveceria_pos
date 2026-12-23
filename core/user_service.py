@@ -166,11 +166,13 @@ def developer_pin_pendiente() -> bool:
 
 def crear_developer(pin: str) -> int:
     """Define el PIN del Developer oculto y lo activa. La fila la crea solo
-    el código (migrate_developer_oculto) sin PIN utilizable; aquí soporte
-    pone el suyo al instalar o al entrar por primera vez. Solo local (lo
-    llama el login de Caja 1), después del primer admin: nada en el código."""
+    el código (migrate_developer_oculto) sin PIN utilizable. Solo lo define
+    un administrador con sesión iniciada (al instalar, recién creado el
+    admin; después, desde Usuarios): en el login, sin sesión, nadie puede
+    fijarlo. Nada del PIN queda en el código."""
     if not has_admin():
         raise ValueError("Primero debe existir el administrador del local.")
+    session.exigir_admin()
     exigir_escritura()
     pin = validate_pin_format(pin)
     db_manager.migrate_developer_oculto()  # por si la fila aún no se creó

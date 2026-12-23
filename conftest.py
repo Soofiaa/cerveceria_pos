@@ -85,24 +85,46 @@ def _sesion_admin_por_defecto():
 
 @pytest.fixture(autouse=True)
 def _api_manda_usuario_de_la_sesion(monkeypatch):
-    """Fase W: como una caja real, cada llamada a la API manda X-User-Id del
-    usuario con sesion. Los tests previos usan el cliente de Flask directo; aqui
-    se agrega la cabecera si falta. Para probar "sin usuario" se manda vacia."""
+    """QA 0.2.2: como una caja adicional YA logueada, cada llamada de negocio
+    manda el token de sesion firmado del usuario que el test pone en sesion
+    (o del X-User-Id explicito de los tests previos, que ahora solo sirve
+    para decir "este test actua como este usuario ya logueado").
+
+    Para probar "sin sesion" se manda X-Session-Token vacio (o X-User-Id
+    vacio sin token): ahi no se emite nada y la API debe rechazar. Las rutas
+    de arranque (config/users/login/health/inventory) no reciben token: el
+    login de verdad lo emite y el ApiClient lo manda despues.
+    """
     try:
         from flask.testing import FlaskClient
     except Exception:
         return
     from core import session
+    from flet_app import api_server
+
+    with api_server._login_lock:
+        api_server._login_fallos.clear()  # el limite de login no se hereda entre tests
 
     original = FlaskClient.open
+    sin_sesion = ("/api/health", "/api/config", "/api/users", "/api/login",
+                  "/api/inventory", "/inventario")
 
     def open_con_usuario(self, *a, **kw):
-        uid = session.user_id()
         headers = dict(kw.get("headers") or {})
-        if uid is not None:
-            headers.setdefault("X-User-Id", str(uid))
         # Fase AQ: toda caja cliente manda su id; para probar "sin id" se manda vacio.
         headers.setdefault("X-Caja-Id", CAJA_ID_TESTS)
+        path = str(a[0]) if a else str(kw.get("path") or "")
+        if "X-Session-Token" not in headers and not path.startswith(sin_sesion):
+            if "X-User-Id" in headers:
+                try:
+                    uid = int(headers["X-User-Id"])
+                except (TypeError, ValueError):
+                    uid = None  # X-User-Id vacio = sin usuario, no se emite token
+            else:
+                uid = session.user_id()
+            if uid is not None:
+                headers["X-Session-Token"] = api_server._emitir_token_sesion(
+                    uid, headers.get("X-Caja-Id") or CAJA_ID_TESTS)
         kw["headers"] = headers
         return original(self, *a, **kw)
 

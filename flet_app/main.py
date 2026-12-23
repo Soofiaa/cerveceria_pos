@@ -570,8 +570,6 @@ def main(page: ft.Page, restore=None):
     # En modo cliente el backend es la API de la Caja 1 y NO se abre ninguna
     # base local. Al reconstruir por cambio de tema se reutiliza el mismo.
     backend = restore.get("backend") or make_backend(get_caja_settings())
-    # Instalacion nueva = todavia no existe config.json (load_config lo crea).
-    instalacion_nueva = not restore and not os.path.exists(core_config.CONFIG_PATH)
     cfg = core_config.load_config()
     business_name = (cfg.get("business_name") or "Mi POS").strip() or "Mi POS"
     current_theme = {"name": theme_name}
@@ -3329,6 +3327,10 @@ def main(page: ft.Page, restore=None):
         paint_licencia_badge()
         refresh_ui()
         page.update()
+        # Si el modo quedó pendiente por falta de licencia, ahora que ya se
+        # puede guardar se pregunta al tiro, sin esperar a reabrir la app.
+        if not read_only():
+            _preguntar_modo_si_falta()
 
     def on_restaurado():
         """Fase AO: se restauro un respaldo. core ya dejo la app en solo lectura hasta reiniciar."""
@@ -3395,11 +3397,57 @@ def main(page: ft.Page, restore=None):
         if dev:
             lic_badge.visible = False
         productos_view.set_read_only(read_only() or not admin or backend.is_remote)  # cajero/caja adicional: solo ver
+        productos_view.sync_telefono(inventario_on())  # QR solo admin en la Caja 1
         config_view.refresh_boleta_session()
+        config_view.refresh_inventario_session()  # clave/QR solo admin local; nota en caja adicional
         if dev:
             apply_view("config")
         elif not admin and current_view["name"] in ("reportes", "config", "compras"):
             apply_view("pos")
+
+    # Modo de trabajo pendiente (primer inicio saltado o sin licencia): el
+    # diálogo se abre una sola vez por vez y vuelve en cada ingreso del
+    # admin hasta que el modo quede elegido y guardado.
+    _modo_dialogo_abierto = {"si": False}
+
+    def _tras_elegir_modo(modo, cfg):
+        _modo_dialogo_abierto["si"] = False
+        # Refresco al tiro, sin reiniciar: Configuración sincronizada con lo
+        # guardado (un Guardar posterior no pisa mesas/página/modo), pestaña
+        # Mesas según el modo y vista inicial del perfil.
+        config_view.sincronizar_modo(cfg)
+        paint_session()
+        apply_view("mesas" if inicio_en_mesas() else "pos")
+        page.update()
+        _pedir_turno_si_falta()
+
+    def _ir_a_cargar_licencia():
+        _modo_dialogo_abierto["si"] = False
+        apply_view("config")
+        config_view.mostrar_seccion("Licencia")
+        page.update()
+
+    def _dejar_modo_para_despues():
+        _modo_dialogo_abierto["si"] = False
+        _pedir_turno_si_falta()
+        refrescar_insignia_stock()
+
+    def _preguntar_modo_si_falta():
+        """Abre el diálogo de modo si está pendiente; True si lo abrió.
+
+        Solo admin en la Caja 1: el cajero no puede guardar configuración,
+        así que a él no se le pregunta (queda para el próximo admin)."""
+        if (_modo_dialogo_abierto["si"] or backend.is_remote
+                or not core_session.es_admin()
+                or not core_config.modo_pendiente(core_config.load_config())):
+            return False
+        _modo_dialogo_abierto["si"] = True
+        primer_inicio.abrir_dialogo_tipo_negocio(
+            page, _colors(), on_done=_tras_elegir_modo,
+            on_cargar_licencia=_ir_a_cargar_licencia,
+            on_saltar=_dejar_modo_para_despues,
+            solo_lectura=read_only())
+        return True
 
     def after_login():
         if core_session.es_developer():
@@ -3410,14 +3458,17 @@ def main(page: ft.Page, restore=None):
         if backend.is_remote and not conn["online"]:
             retry_connection()  # la conexion pudo corregirse desde el login
         paint_session()
+        if backend.is_remote:
+            # Recien con sesion (token emitido en el login) se toca el negocio:
+            # ticket, grilla y la vista actual se cargan ahora. Tambien cubre
+            # sesion vencida: Cambiar usuario y entrar de nuevo deja todo listo.
+            apply_view(current_view["name"])
         refresh_hoy()
         page.update()
-        # Primer inicio: en instalacion nueva el admin elige el tipo de negocio
-        # antes de abrir turno; el perfil deja mesas/fiados/pagina inicial listos.
-        if (instalacion_nueva and not backend.is_remote and core_session.es_admin()
-                and not core_config.load_config().get("tipo_negocio")):
-            primer_inicio.abrir_dialogo_tipo_negocio(
-                page, _colors(), on_done=lambda tipo: _pedir_turno_si_falta())
+        # Primer inicio: el admin elige el modo antes de abrir turno. No es
+        # solo la instalación nueva: si se saltó o no había licencia, se
+        # vuelve a preguntar en cada ingreso hasta que quede elegido.
+        if _preguntar_modo_si_falta():
             return
         _pedir_turno_si_falta()
         refrescar_insignia_stock()  # sin popup: solo la insignia en Productos
@@ -3652,9 +3703,12 @@ def main(page: ft.Page, restore=None):
 
     # Si la Caja 1 esta apagada al abrir, la caja cliente abre igual y muestra
     # "sin conexion" (no hay modo offline: espera y deja reintentar).
+    # QA 0.2.2: en caja adicional sin sesion no se toca ningun endpoint de
+    # negocio (exigen token de login); after_login carga ticket y vistas.
     _dev_inicio = core_session.es_developer()
+    _sin_sesion_remota = backend.is_remote and core_session.actual() is None
     try:
-        if not _dev_inicio:
+        if not _dev_inicio and not _sin_sesion_remota:
             ensure_ticket()
     except SinConexion:
         set_offline()
@@ -3663,7 +3717,7 @@ def main(page: ft.Page, restore=None):
             raise
         set_offline(str(exc))
     search_input.value = restore.get("search", "")
-    if not _dev_inicio:
+    if not _dev_inicio and not _sin_sesion_remota:
         refresh_grid()
         refresh_hoy()
         refresh_ui()
@@ -3677,10 +3731,10 @@ def main(page: ft.Page, restore=None):
             reportes_view.in_desde.value = restore["desde"]
             reportes_view.in_hasta.value = restore["hasta"]
         config_view.restore(restore.get("cfg_fields"))
-        if restore.get("view") and restore["view"] != "pos":
+        if restore.get("view") and restore["view"] != "pos" and not _sin_sesion_remota:
             apply_view(restore["view"])
         page.update()
-    elif inicio_en_mesas():
+    elif inicio_en_mesas() and not _sin_sesion_remota:
         apply_view("mesas")  # Fase AK: el local abre en el salon
     # Fase W: sin sesion no se vende. La sesion sobrevive al cambio de tema.
     paint_session()

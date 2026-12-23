@@ -31,9 +31,8 @@ def _turno(uid=1, caja="Caja 1"):
 
 
 def _cajero(nombre="Caje", caja="Caja 1"):
-    uid = us.create_user(nombre, "cajero", "1357")
-    turno_service.open_turn(uid, caja, 0)
-    return uid
+    # Un solo turno por caja: el cajero hereda el turno abierto de la caja.
+    return us.create_user(nombre, "cajero", "1357")
 
 
 def _venta_efectivo(precio=1000):
@@ -53,11 +52,12 @@ def test_entrada_y_salida_con_motivo_en_el_turno_propio(temp_db):
     assert [m["id"] for m in cj.list_movimientos()] == [e["id"], s["id"]]
 
 
-def test_cajero_registra_en_su_turno_no_en_el_del_admin(temp_db):
+def test_cajero_registra_en_el_turno_de_la_caja_a_su_nombre(temp_db):
     uid = _cajero()
     m = cj.registrar_movimiento("salida", 1000, "bolsas", user_id=uid)
-    assert m["turno_id"] == _turno(uid) != _turno()
-    assert cj.list_movimientos() == [] and len(cj.list_movimientos(user_id=uid)) == 1
+    assert m["turno_id"] == _turno(uid) == _turno()  # hereda el turno de la caja
+    assert m["usuario"] == "Caje"  # pero el movimiento queda a su nombre
+    assert [x["id"] for x in cj.list_movimientos()] == [m["id"]]
 
 
 def test_sin_turno_se_rechaza(temp_db):
@@ -234,7 +234,7 @@ def test_api_errores_y_permisos(api):
         assert exc.value.status == status
     assert app.test_client().get("/api/caja/movimientos").status_code == 401
     sin_usuario = app.test_client().get("/api/caja/movimientos", headers={"X-Caja-Token": TOKEN, "X-User-Id": ""})
-    assert sin_usuario.status_code == 403
+    assert sin_usuario.status_code == 401  # sin token de sesion (QA 0.2.2)
     uid = _cajero()
     session.iniciar(us.get_user(uid))
     with pytest.raises(ApiError) as exc:

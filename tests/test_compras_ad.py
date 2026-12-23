@@ -39,9 +39,8 @@ def _tipos(pid):
 
 
 def _cajero():
-    uid = us.create_user("Caje", "cajero", "1357")
-    turno_service.open_turn(uid, "Caja 1", 0)
-    return uid
+    # Un solo turno por caja: hereda el turno abierto, no abre otro.
+    return us.create_user("Caje", "cajero", "1357")
 
 
 # ---------- compra ----------

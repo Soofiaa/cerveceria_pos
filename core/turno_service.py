@@ -24,7 +24,12 @@ def get_card_total(turno_id: int) -> int:
     with get_conn() as con:
         row = con.execute(f"SELECT SUM({SQL_TARJETA}) FROM sales WHERE turno_id = ? AND status <> 'anulada'",
                           (turno_id,)).fetchone()
-    return int(row[0] or 0) - _reembolsos(turno_id, "tarjeta")
+    # Menos devoluciones en tarjeta y reembolsos de anulacion en tarjeta
+    # registrados en este turno (venta de un turno ya cerrado u otra caja).
+    with get_conn() as con:
+        reemb = con.execute("SELECT SUM(monto) FROM movimientos_caja WHERE turno_id=? AND estado='vigente' "
+                            "AND tipo='salida' AND medio='tarjeta'", (turno_id,)).fetchone()[0]
+    return int(row[0] or 0) - _reembolsos(turno_id, "tarjeta") - int(reemb or 0)
 
 
 def _reembolsos(turno_id: int, medio: str) -> int:
@@ -36,8 +41,10 @@ def _reembolsos(turno_id: int, medio: str) -> int:
 
 
 def get_open_turn(user_id: int, caja: str = "Caja 1", caja_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Turno abierto del usuario en una caja. Fase AR: una caja cliente se identifica por su
-    caja_id (Fase AQ), nunca por el nombre; la Caja 1 local tiene caja_id NULL."""
+    """Turno abierto de la caja (uno solo): quien cambia de usuario en la misma
+    caja lo hereda, aunque lo haya abierto otra persona. Fase AR: una caja
+    cliente se identifica por su caja_id (Fase AQ), nunca por el nombre; la
+    Caja 1 local tiene caja_id NULL."""
     with get_conn() as con:
         tid = caja_service._turno_abierto(con.cursor(), user_id, caja, caja_id)
         if tid is None:
@@ -55,7 +62,7 @@ def open_turn(user_id: int, caja: str, fondo_inicial: int, caja_id: Optional[str
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")  # dos aperturas a la vez no dejan dos turnos abiertos
         if caja_service._turno_abierto(cur, user_id, caja, caja_id) is not None:
-            raise ValueError("El usuario ya tiene un turno abierto en esta caja.")
+            raise ValueError("Esta caja ya tiene un turno abierto: se sigue en ese turno.")
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         cur.execute("""
             INSERT INTO turnos (user_id, caja, fondo_inicial, abierto_en, caja_id)
@@ -66,7 +73,8 @@ def open_turn(user_id: int, caja: str, fondo_inicial: int, caja_id: Optional[str
 
 def cerrar_turno_propio(user_id: int, efectivo_contado: int, caja: str = "Caja 1",
                         caja_id: Optional[str] = None) -> Dict[str, Any]:
-    """Fase AR: cierra el turno abierto de quien cierra, en su caja (conteo ciego)."""
+    """Fase AR: cierra el turno abierto de la caja (conteo ciego), lo haya
+    abierto quien lo haya abierto; queda registrado quien lo cerro."""
     turno = get_open_turn(user_id, caja, caja_id)
     if not turno:
         raise ValueError("No hay ningún turno abierto en esta caja.")

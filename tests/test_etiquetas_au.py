@@ -16,6 +16,14 @@ from core import product_service as ps
 from core import session as core_session
 from flet_app.etiquetas_pdf import generar_pdf_etiquetas
 
+
+@pytest.fixture(autouse=True)
+def _envases_encendidos(monkeypatch):
+    """Estos tests prueban la funcion envases: en produccion parten escondidos
+    (envases_enabled=False) y no cobran deposito."""
+    from core import config as _cfg
+    monkeypatch.setattr(_cfg, "envases_enabled", lambda cfg=None: True)
+
 ADMIN = {"id": 1, "nombre": "AdminTest", "rol": "admin", "activo": 1}
 CAJERO = {"id": 2, "nombre": "CajeroTest", "rol": "cajero", "activo": 1}
 API_TOKEN = "token-etiquetas-au"
@@ -236,7 +244,10 @@ def test_remota_cajero_y_solo_lectura_bloqueados(remota):
     assert exc.value.status == 403
     assert remota.datos_etiquetas([p])[0]["nombre"] == "Arroz"  # ver sí
     licencia.set_modo("normal")
-    core_session.iniciar(CAJERO)
+    # Cajero real con sesion API valida: el bloqueo es por rol (403), no por
+    # sesion invalida (QA 0.2.2).
+    from core import user_service as us
+    core_session.iniciar(us.get_user(us.create_user("CajeroRemoto", "cajero", "1111")))
     for llamada in (lambda: remota.datos_etiquetas([p]),
                     lambda: remota.asignar_codigos_internos([p])):
         with pytest.raises(ApiError) as exc:

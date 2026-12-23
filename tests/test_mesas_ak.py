@@ -270,7 +270,6 @@ def test_salir_sin_guardar_descarta(cfg):
 
 def test_cajero_no_ve_el_editor(cfg):
     uid = us.create_user("Caje", "cajero", "1357")
-    turno_service.open_turn(uid, "Caja 1", 0)
     session.iniciar(us.get_user(uid))
     v = _vista()
     assert v.btn_editar.visible is False

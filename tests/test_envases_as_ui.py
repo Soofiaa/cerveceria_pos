@@ -19,6 +19,16 @@ from tests.test_usuarios_w import _FlaskSession
 CAJERO = {"id": 2, "nombre": "CajeroTest", "rol": "cajero", "activo": 1}
 
 
+
+@pytest.fixture(autouse=True)
+def _envases_encendidos(monkeypatch):
+    """Estos tests prueban la funcion envases: en produccion parten escondidos
+    (envases_enabled=False) y no cobran deposito."""
+    from core import config as _cfg
+    monkeypatch.setattr(_cfg, "envases_enabled", lambda cfg=None: True)
+    from flet_app import productos_view as _pv
+    monkeypatch.setattr(_pv, "MOSTRAR_ENVASES", True)
+
 def _envase_box(dlg):
     """El Row(dropdown envase, cantidad) dentro del dialogo de producto."""
     for c in dlg.content.controls:
@@ -400,8 +410,10 @@ def _abrir_dialogo(backend=None, product_id=None):
 
 
 # ---------- Producto: el campo solo aparece donde corresponde ----------
-def test_ui_campo_envase_visible_solo_por_unidad_y_con_tipos(temp_db):
+def test_ui_campo_envase_visible_solo_por_unidad_y_con_tipos(temp_db, monkeypatch):
     """Envases escondidos (2026-12-22): ni con tipos activos se ve el campo."""
+    from flet_app import productos_view as pv
+    monkeypatch.setattr(pv, "MOSTRAR_ENVASES", False)  # como parte en produccion
     _licencia(1)
     session.iniciar(ADMIN)
     es.crear_tipo("Botella", 150)

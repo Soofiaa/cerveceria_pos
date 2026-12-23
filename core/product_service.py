@@ -471,13 +471,44 @@ def marcar_pack(product_id: int, es_pack: bool = True, user_id=None) -> None:
         con.commit()
 
 
+def validar_receta_pack(componentes, pack_id=None, cur=None):
+    """Valida la receta COMPLETA sin escribir nada y devuelve la lista normalizada
+    [{componente_id, qty}]. La UI la llama antes de crear el producto: un
+    componente repetido (o invalido) no deja un pack creado sin receta.
+    pack_id: el pack mismo si ya existe (no puede contenerse); al crear, None."""
+    if not isinstance(componentes, list) or not componentes:
+        raise ValueError("El pack necesita al menos un componente.")
+
+    def _validar(c):
+        ids, out = set(), []
+        for ln in componentes:
+            if not isinstance(ln, dict):
+                raise ValueError("Componente inválido.")
+            cid = _entero(ln.get("componente_id"), "El componente")
+            qty = _entero(ln.get("qty"), "La cantidad")
+            if pack_id is not None and cid == int(pack_id):
+                raise ValueError("Un pack no puede contenerse a sí mismo.")
+            if cid in ids:
+                raise ValueError("No se puede repetir el mismo componente.")
+            ids.add(cid)
+            comp = c.execute("SELECT name, es_pack FROM products WHERE id=?", (cid,)).fetchone()
+            if not comp:
+                raise ValueError("Un componente no existe.")
+            if comp[0] == "Producto común":
+                raise ValueError("El producto común no puede ser componente de un pack.")
+            if comp[1]:
+                raise ValueError("No se permiten packs dentro de packs.")
+            out.append({"componente_id": cid, "qty": qty})
+        return out
+
+    return _validar(cur) if cur is not None else _con_o_nueva(None, _validar)
+
+
 def crear_receta_pack(pack_id: int, componentes: List[Dict[str, Any]], user_id=None) -> None:
     """Crea o reemplaza la receta de un pack. componentes: [{componente_id, qty}], qty en
     unidades o gramos (componente por peso). Nunca otro pack, el producto común ni él mismo."""
     exigir_escritura()
     session.exigir_admin_de(user_id)
-    if not isinstance(componentes, list) or not componentes:
-        raise ValueError("El pack necesita al menos un componente.")
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
@@ -486,27 +517,10 @@ def crear_receta_pack(pack_id: int, componentes: List[Dict[str, Any]], user_id=N
             raise ValueError("El pack no existe.")
         if not pack[0]:
             raise ValueError("Solo productos marcados como pack pueden tener componentes.")
-        ids = set()
-        for ln in componentes:
-            if not isinstance(ln, dict):
-                raise ValueError("Componente inválido.")
-            cid = _entero(ln.get("componente_id"), "El componente")
-            _entero(ln.get("qty"), "La cantidad")
-            if cid == int(pack_id):
-                raise ValueError("Un pack no puede contenerse a sí mismo.")
-            if cid in ids:
-                raise ValueError("No se puede repetir el mismo componente.")
-            ids.add(cid)
-            comp = cur.execute("SELECT name, es_pack, is_active FROM products WHERE id=?", (cid,)).fetchone()
-            if not comp:
-                raise ValueError("Un componente no existe.")
-            if comp[0] == "Producto común":
-                raise ValueError("El producto común no puede ser componente de un pack.")
-            if comp[1]:
-                raise ValueError("No se permiten packs dentro de packs.")
+        componentes = validar_receta_pack(componentes, pack_id=int(pack_id), cur=cur)
         cur.execute("DELETE FROM pack_componentes WHERE pack_id=?", (int(pack_id),))
         cur.executemany("INSERT INTO pack_componentes (pack_id, componente_id, cantidad) VALUES (?, ?, ?)",
-                        [(int(pack_id), int(ln["componente_id"]), int(ln["qty"])) for ln in componentes])
+                        [(int(pack_id), ln["componente_id"], ln["qty"]) for ln in componentes])
         con.commit()
 
 

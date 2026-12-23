@@ -125,8 +125,7 @@ def test_no_vuelve_al_stock_si_se_pide_y_anulada_no_se_devuelve(temp_db):
 
 def test_cajero_no_devuelve(temp_db):
     sale_id, (it,), _ = _venta([(1000, 0, 2, "unidad")])
-    uid = us.create_user("Caje", "cajero", "1357")
-    turno_service.open_turn(uid, "Caja 1", 0)
+    uid = us.create_user("Caje", "cajero", "1357")  # hereda el turno de la caja
     with pytest.raises(session.SinPermisoError):
         sales_service.devolver_venta(sale_id, [{"sale_item_id": it, "qty": 1}], "efectivo", user_id=uid)
 
