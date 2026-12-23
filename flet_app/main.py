@@ -570,8 +570,6 @@ def main(page: ft.Page, restore=None):
     # En modo cliente el backend es la API de la Caja 1 y NO se abre ninguna
     # base local. Al reconstruir por cambio de tema se reutiliza el mismo.
     backend = restore.get("backend") or make_backend(get_caja_settings())
-    # Instalacion nueva = todavia no existe config.json (load_config lo crea).
-    instalacion_nueva = not restore and not os.path.exists(core_config.CONFIG_PATH)
     cfg = core_config.load_config()
     business_name = (cfg.get("business_name") or "Mi POS").strip() or "Mi POS"
     current_theme = {"name": theme_name}
@@ -3329,6 +3327,10 @@ def main(page: ft.Page, restore=None):
         paint_licencia_badge()
         refresh_ui()
         page.update()
+        # Si el modo quedó pendiente por falta de licencia, ahora que ya se
+        # puede guardar se pregunta al tiro, sin esperar a reabrir la app.
+        if not read_only():
+            _preguntar_modo_si_falta()
 
     def on_restaurado():
         """Fase AO: se restauro un respaldo. core ya dejo la app en solo lectura hasta reiniciar."""
@@ -3401,6 +3403,50 @@ def main(page: ft.Page, restore=None):
         elif not admin and current_view["name"] in ("reportes", "config", "compras"):
             apply_view("pos")
 
+    # Modo de trabajo pendiente (primer inicio saltado o sin licencia): el
+    # diálogo se abre una sola vez por vez y vuelve en cada ingreso del
+    # admin hasta que el modo quede elegido y guardado.
+    _modo_dialogo_abierto = {"si": False}
+
+    def _tras_elegir_modo(modo, cfg):
+        _modo_dialogo_abierto["si"] = False
+        # Refresco al tiro, sin reiniciar: Configuración sincronizada con lo
+        # guardado (un Guardar posterior no pisa mesas/página/modo), pestaña
+        # Mesas según el modo y vista inicial del perfil.
+        config_view.sincronizar_modo(cfg)
+        paint_session()
+        apply_view("mesas" if inicio_en_mesas() else "pos")
+        page.update()
+        _pedir_turno_si_falta()
+
+    def _ir_a_cargar_licencia():
+        _modo_dialogo_abierto["si"] = False
+        apply_view("config")
+        config_view.mostrar_seccion("Licencia")
+        page.update()
+
+    def _dejar_modo_para_despues():
+        _modo_dialogo_abierto["si"] = False
+        _pedir_turno_si_falta()
+        refrescar_insignia_stock()
+
+    def _preguntar_modo_si_falta():
+        """Abre el diálogo de modo si está pendiente; True si lo abrió.
+
+        Solo admin en la Caja 1: el cajero no puede guardar configuración,
+        así que a él no se le pregunta (queda para el próximo admin)."""
+        if (_modo_dialogo_abierto["si"] or backend.is_remote
+                or not core_session.es_admin()
+                or not core_config.modo_pendiente(core_config.load_config())):
+            return False
+        _modo_dialogo_abierto["si"] = True
+        primer_inicio.abrir_dialogo_tipo_negocio(
+            page, _colors(), on_done=_tras_elegir_modo,
+            on_cargar_licencia=_ir_a_cargar_licencia,
+            on_saltar=_dejar_modo_para_despues,
+            solo_lectura=read_only())
+        return True
+
     def after_login():
         if core_session.es_developer():
             # Directo a Boleta electrónica: sin turno, sin stock, sin primer inicio.
@@ -3412,12 +3458,10 @@ def main(page: ft.Page, restore=None):
         paint_session()
         refresh_hoy()
         page.update()
-        # Primer inicio: en instalacion nueva el admin elige el tipo de negocio
-        # antes de abrir turno; el perfil deja mesas/fiados/pagina inicial listos.
-        if (instalacion_nueva and not backend.is_remote and core_session.es_admin()
-                and not core_config.load_config().get("tipo_negocio")):
-            primer_inicio.abrir_dialogo_tipo_negocio(
-                page, _colors(), on_done=lambda tipo: _pedir_turno_si_falta())
+        # Primer inicio: el admin elige el modo antes de abrir turno. No es
+        # solo la instalación nueva: si se saltó o no había licencia, se
+        # vuelve a preguntar en cada ingreso hasta que quede elegido.
+        if _preguntar_modo_si_falta():
             return
         _pedir_turno_si_falta()
         refrescar_insignia_stock()  # sin popup: solo la insignia en Productos

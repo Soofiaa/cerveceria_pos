@@ -397,8 +397,13 @@ def test_ui_crear_administrador_cierra_el_dialogo(sin_usuarios, tmp_path, monkey
     assert soporte.title.value == "PIN de soporte Developer"
     next(b for b in soporte.actions if getattr(b, "content", None) == "Ahora no").on_click(None)
     assert session.actual()["nombre"] == "Ana"
-    # Fase Y: tras crear el admin se cierra ese dialogo y queda el de apertura de turno.
+    # Primer inicio: antes del turno se pregunta el modo de trabajo; al
+    # dejarlo para después queda el diálogo de apertura de turno (Fase Y).
     assert dlg.open is False
+    (modo,) = _abiertos(page)
+    assert modo.title.value == "Modo de trabajo"
+    next(b for b in modo.actions
+         if getattr(b, "content", None) == "Dejar para después").on_click(None)
     assert [d.title.value for d in _abiertos(page)] == ["Abrir Turno"]
     _cerrar_como_flet(page)
     assert dlg not in page.overlay

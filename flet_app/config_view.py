@@ -623,6 +623,11 @@ class ConfigView(ft.Column):
                        ft.FilledButton("Guardar", on_click=guardar)]
         self._open_message(dlg)
 
+    def mostrar_seccion(self, nombre):
+        """Muestra una pestaña de Configuración (p. ej. Licencia desde el
+        diálogo de primer inicio sin licencia)."""
+        self._mostrar_seccion(nombre)
+
     def _mostrar_seccion(self, nombre):
         if self._es_developer():
             nombre = "Boleta electrónica"  # sin permiso a nada más
@@ -756,15 +761,16 @@ class ConfigView(ft.Column):
         mesas (atender mesas, listado/editor, página inicial Mesas) ni la
         propina, que son de restorán. No hay ajustes solo-local en
         Configuración: fiados e inventario son comunes y se ven en ambos.
-        Sin modo elegido (o caja adicional sin conexión) se muestra todo,
-        para no esconder nada a ciegas. Solo visibilidad: datos intactos."""
+        Sin modo elegido tampoco se ven: mesas y propina solo aparecen con
+        Modo restorán elegido, nunca las dos por accidente mientras el
+        primer inicio está pendiente. Solo visibilidad: datos intactos."""
         if actual is None:
             actual = self._modo_actual()
-        es_local = actual == "local"
-        self.tables_box.visible = not es_local
-        self.divider_mesas.visible = not es_local
-        self.propina_box.visible = not es_local
-        self.divider_propina.visible = not es_local
+        es_restoran = actual == "restoran"
+        self.tables_box.visible = es_restoran
+        self.divider_mesas.visible = es_restoran
+        self.propina_box.visible = es_restoran
+        self.divider_propina.visible = es_restoran
         self.divider_envases.visible = MOSTRAR_ENVASES
     def _paint_modo(self):
         actual = self._modo_actual()
@@ -779,6 +785,28 @@ class ConfigView(ft.Column):
                 shape=ft.RoundedRectangleBorder(radius=12),
             )
 
+    def sincronizar_modo(self, cfg):
+        """Deja los controles como el modo ya guardado en cfg.
+
+        Lo usa el primer inicio (el diálogo aplica el modo fuera de esta
+        vista, que ya existía con los valores de antes) y _aplicar_modo:
+        sin esto, un Guardar posterior pisaría mesas/página/modo con los
+        controles viejos. La lista de mesas y la propina no las toca
+        aplicar_modo, así que no se pisan ediciones sin guardar de esos
+        campos. El tema del perfil sí se sincroniza: Guardar lo escribe."""
+        self.sw_tables.value = bool(cfg.get("tables_enabled"))
+        self.dd_pagina.value = cfg.get("pagina_inicial") or "productos"
+        self.sw_fiados.value = bool(cfg.get("fiados_enabled", True))
+        self.sw_inventario.value = core_config.inventario_enabled(cfg)
+        if cfg.get("theme") in THEMES:
+            self.theme_active = cfg["theme"]
+            self._paint_theme_buttons()
+        # El modo ya se guardó al tiro: esos controles no quedan pendientes
+        # (otros cambios sin guardar que hubiera siguen pendientes).
+        if hasattr(self, "_base_guardada"):
+            self._marcar_base(("sw_tables", "dd_pagina", "sw_fiados", "sw_inventario"))
+        self._paint_modo()
+
     def _aplicar_modo(self, modo):
         if self.is_remote or self._es_developer():
             return
@@ -790,17 +818,7 @@ class ConfigView(ft.Column):
             self.msg.color = self.colors["danger"]
             self._page.update()
             return
-        # Sincronizar los controles de Venta: si no, un Guardar posterior
-        # reescribiría mesas/página/fiados/inventario con los valores viejos.
-        self.sw_tables.value = bool(cfg.get("tables_enabled"))
-        self.dd_pagina.value = cfg.get("pagina_inicial") or "productos"
-        self.sw_fiados.value = bool(cfg.get("fiados_enabled", True))
-        self.sw_inventario.value = core_config.inventario_enabled(cfg)
-        # El modo ya se guardó al tiro: esos controles no quedan pendientes
-        # (otros cambios sin guardar que hubiera siguen pendientes).
-        if hasattr(self, "_base_guardada"):
-            self._marcar_base(("sw_tables", "dd_pagina", "sw_fiados", "sw_inventario"))
-        self._paint_modo()
+        self.sincronizar_modo(cfg)
         self.msg.value = (f"{core_config.MODOS[modo]['etiqueta']} aplicado. "
                           "Revisa la pestaña Venta.")
         self.msg.color = self.colors["primary"]

@@ -97,6 +97,16 @@ def modo_de_config(cfg):
     return _MODO_POR_TIPO.get((cfg or {}).get("tipo_negocio"))
 
 
+def modo_pendiente(cfg=None):
+    """True si nunca se eligió modo (instalación nueva o elección saltada).
+
+    Se pregunta en cada ingreso del admin hasta que quede elegido, también
+    si la primera vez no había licencia y quedó en solo lectura. Un tipo
+    viejo explícito ("otro") no es pendiente: ese local ya eligió."""
+    cfg = load_config() if cfg is None else cfg
+    return not (cfg or {}).get("tipo_negocio")
+
+
 def aplicar_modo(cfg, modo):
     """Copia de cfg en Modo local o Modo restorán. No borra productos ni ventas:
     solo mesas, página inicial, fiados e inventario. El tema elegido se conserva;

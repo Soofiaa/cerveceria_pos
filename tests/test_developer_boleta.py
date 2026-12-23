@@ -203,8 +203,11 @@ def _abiertos(page):
     return [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open]
 
 
-def test_login_escribiendo_nombre_crea_developer(temp_db, cfg_file):
+def test_login_sin_sesion_no_define_pin_developer(temp_db, cfg_file):
+    """QA 7: con el PIN pendiente, en el login sin sesión ya no se puede fijar."""
     from flet_app import usuarios_view
+    db_manager.bootstrap()  # con admin presente crea el Developer pendiente
+    assert us.developer_pin_pendiente()
     session.cerrar()
     page, entrados = FakePage(), []
     usuarios_view.open_login(page, LocalBackend(), entrados.append)
@@ -214,12 +217,31 @@ def test_login_escribiendo_nombre_crea_developer(temp_db, cfg_file):
     btn_otro.on_click(None)
     manual.value = "Developer"
     next(b for b in dlg.actions if getattr(b, "content", None) == "Entrar").on_click(None)
-    (crear,) = _abiertos(page)
-    assert crear.title.value == "PIN de soporte Developer"
-    _, pin1, pin2, _ = crear.content.controls
-    pin1.value = pin2.value = "2468"
-    next(b for b in crear.actions if getattr(b, "content", None) == "Guardar y entrar").on_click(None)
-    assert entrados and entrados[0]["rol"] == "developer"
+    (sigue_login,) = _abiertos(page)  # no se abrió el diálogo para definirlo
+    assert sigue_login is dlg and entrados == []
+    error = dlg.content.controls[4]
+    assert "administrador" in error.value and "Usuarios" in error.value
+    assert us.developer_pin_pendiente()  # sigue pendiente, nadie lo fijó
+    assert us.authenticate("Developer", "2468") is None
+
+
+def test_crear_developer_exige_admin_con_sesion(temp_db, cfg_file):
+    """QA 7 en core: sin sesión o como cajero no se define; como admin sí."""
+    db_manager.bootstrap()
+    assert us.developer_pin_pendiente()
+    session.cerrar()
+    with pytest.raises(PermissionError):
+        us.crear_developer("2468")
+    # Crear el cajero exige admin: se crea con la sesión admin de temp_db.
+    session.iniciar({"id": 1, "nombre": "AdminTest", "rol": "admin", "activo": 1})
+    cajero = us.get_user(us.create_user("Caja", "cajero", "1111"))
+    session.iniciar(cajero)
+    with pytest.raises(PermissionError):
+        us.crear_developer("2468")
+    assert us.developer_pin_pendiente()
+    session.iniciar({"id": 1, "nombre": "AdminTest", "rol": "admin", "activo": 1})
+    dev = us.crear_developer("2468")
+    assert us.authenticate("Developer", "2468")["id"] == dev
 
 
 def test_login_developer_existente_y_remoto_sin_opcion(temp_db, cfg_file, developer):
@@ -330,22 +352,22 @@ def test_primer_admin_pide_pin_soporte_y_saltar_deja_pendiente(temp_db, cfg_file
     next(b for b in soporte.actions if getattr(b, "content", None) == "Ahora no").on_click(None)
     assert entrados and entrados[0]["rol"] == "admin"  # saltar no bloquea
     assert us.developer_pin_pendiente()
-    # Después se define entrando con otro nombre -> Developer.
-    session.cerrar()
-    page2, entrados2 = FakePage(), []
-    usuarios_view.open_login(page2, LocalBackend(), entrados2.append)
-    (login,) = _abiertos(page2)
-    _, manual, _pin, btn_otro = login.content.controls[:4]
-    btn_otro.on_click(None)
-    manual.value = "Developer"
-    next(b for b in login.actions if getattr(b, "content", None) == "Entrar").on_click(None)
-    (definir,) = _abiertos(page2)
-    assert definir.title.value == "PIN de soporte Developer"
+    # Después lo define el admin con sesión, desde Usuarios (no en el login).
+    session.iniciar(entrados[0])
+    page2 = FakePage()
+    usuarios_view.open_users_admin(page2)
+    (usuarios,) = _abiertos(page2)
+    btn = next(c for c in usuarios.content.controls
+               if getattr(c, "content", None) == "Definir PIN de soporte Developer")
+    assert btn.visible is True
+    btn.on_click(None)
+    definir = next(d for d in _abiertos(page2) if d.title.value == "PIN de soporte Developer")
     _, pin1, pin2, _ = definir.content.controls
     pin1.value = pin2.value = "2468"
-    next(b for b in definir.actions if getattr(b, "content", None) == "Guardar y entrar").on_click(None)
-    assert entrados2 and entrados2[0]["rol"] == "developer"
+    next(b for b in definir.actions if getattr(b, "content", None) == "Guardar PIN").on_click(None)
     assert not us.developer_pin_pendiente()
+    assert us.authenticate("Developer", "2468")["rol"] == "developer"
+    assert btn.visible is False  # ya no está pendiente
 
 
 def test_primer_admin_define_pin_soporte_al_instalar(temp_db, cfg_file):
