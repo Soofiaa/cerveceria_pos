@@ -699,22 +699,25 @@ def create_app():
     def users_list():
         """Usuarios activos para elegir en el login.
 
-        Sin sesion de admin solo van los NOMBRES: ids y roles ya no se
-        entregan a una caja que aun no entra con PIN (QA 0.2.2). Con sesion
-        de admin va la lista completa, como antes.
+        Sin sesion de admin solo van los NOMBRES y si piden PIN (el cajero
+        entra sin PIN, el admin con PIN): ids y roles ya no se entregan a
+        una caja que aun no inicia sesion (QA 0.2.2). Con sesion de admin
+        va la lista completa, como antes.
         """
         users = user_service.list_users(solo_activos=True)
         if getattr(g, "api_user", None) and g.api_user.get("rol") == "admin":
             return jsonify(users)
-        return jsonify([{"nombre": u["nombre"]} for u in users])
+        return jsonify([{"nombre": u["nombre"], "requiere_pin": u["requiere_pin"]}
+                        for u in users])
 
     @app.post("/api/login")
     def login():
-        """Valida nombre + PIN contra los usuarios de la Caja 1 (Fase W).
+        """Valida el ingreso contra los usuarios de la Caja 1 (Fase W).
 
-        Al entrar bien emite el token de sesion firmado que la caja adicional
-        manda despues en cada endpoint de negocio. Los PIN fallidos se
-        cuentan: 5 en 10 minutos bloquean ese usuario desde esa caja (429).
+        El cajero entra solo con su nombre; el admin exige su PIN. Al
+        entrar bien emite el token de sesion firmado que la caja adicional
+        manda despues en cada endpoint de negocio. Los intentos fallidos
+        se cuentan: 5 en 10 minutos bloquean ese usuario (429).
         """
         body = _json_body()
         nombre = body.get("nombre")

@@ -81,15 +81,17 @@ def _remoto(red, caja=CAJA):
 
 # ---------- Punto 6: identidad solo por token de sesion ----------
 
-def test_users_sin_sesion_admin_solo_entrega_nombres(red):
+def test_users_sin_sesion_admin_solo_entrega_nombres_y_si_pide_pin(red):
     web = red["web"]
     sin_sesion = web.get("/api/users", headers=_h()).get_json()
-    assert sin_sesion and all(set(u) == {"nombre"} for u in sin_sesion)
+    assert sin_sesion and all(set(u) == {"nombre", "requiere_pin"} for u in sin_sesion)
+    pide_pin = {u["nombre"]: u["requiere_pin"] for u in sin_sesion}
+    assert pide_pin["Ana Admin"] is True and pide_pin["Caje"] is False
     assert "Developer" not in [u["nombre"] for u in sin_sesion]
 
     token_cajero = _login(web, "Caje", "1111")["session_token"]
     como_cajero = web.get("/api/users", headers=_h(token_cajero)).get_json()
-    assert all(set(u) == {"nombre"} for u in como_cajero)
+    assert all(set(u) == {"nombre", "requiere_pin"} for u in como_cajero)
 
     token_admin = _login(web, "Ana Admin", "1234")["session_token"]
     como_admin = web.get("/api/users", headers=_h(token_admin)).get_json()
@@ -141,7 +143,7 @@ def test_token_alterado_otra_caja_vencido_y_usuario_desactivado(red):
 
 def test_login_limita_intentos_fallidos(red):
     web = red["web"]
-    us.create_user("Limite", "cajero", "1111")
+    us.create_user("Limite", "admin", "1111")  # el limite protege el PIN del admin
     # Un acierto limpia la cuenta: 4 fallos, acierto, 4 fallos, acierto.
     for _ in range(2):
         for _ in range(4):
@@ -196,7 +198,7 @@ def test_caja_adicional_login_vender_turnos_productos_e_insignia(red):
     session.cerrar()  # caja adicional recien abierta, aun sin login
     # Antes del login solo arranque: config y nombres.
     assert remoto.config()["business_name"]
-    assert all(set(u) == {"nombre"} for u in remoto.list_users())
+    assert all(set(u) == {"nombre", "requiere_pin"} for u in remoto.list_users())
     with pytest.raises(ApiError) as exc:
         remoto.list_products()
     assert exc.value.status == 401

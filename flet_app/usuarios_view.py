@@ -1,8 +1,8 @@
-"""Mi POS - Usuarios con rol y PIN (Fase W).
+"""Mi POS - Usuarios con rol; solo el admin usa PIN (Fase W).
 
 - Primer arranque sin usuarios: pide crear el admin antes de vender.
-- Al abrir: elegir usuario + PIN. La sesion (core.session) queda activa
-  hasta "Cambiar usuario".
+- Al abrir: el cajero entra tocando su nombre, sin PIN; el admin pone
+  su PIN. La sesion (core.session) queda activa hasta "Cambiar usuario".
 - Admin: gestionar usuarios (crear, desactivar/activar, cambiar PIN, rol).
 
 Los dialogos son modales: sin sesion no se puede cerrar el login ni vender.
@@ -143,15 +143,17 @@ def _motivo_login(exc):
 
 
 def open_login(page, backend, on_done, on_cancel=None):
-    """Elegir usuario e ingresar PIN. En una caja cliente valida contra la Caja 1."""
+    """Elegir usuario: el cajero entra directo, sin PIN; el admin pone su
+    PIN. En una caja cliente valida contra la Caja 1."""
     error = ft.Text("", color=ft.Colors.RED_700, size=12)
     try:
         users = backend.list_users()
     except (SinConexion, ApiError) as exc:
         users = []
         error.value = _motivo_login(exc)
-    # En caja adicional sin sesion de admin la API solo entrega nombres (sin
-    # id ni rol, QA 0.2.2); en la Caja 1 la lista local trae el rol.
+    # En caja adicional sin sesion de admin la API solo entrega nombres y
+    # si piden PIN (sin id ni rol, QA 0.2.2); en la Caja 1 la lista local
+    # trae el rol.
     elegido = ft.Dropdown(label="Usuario", width=300, tooltip="Usuario",
                           options=[ft.DropdownOption(
                               key=u["nombre"],
@@ -164,13 +166,38 @@ def open_login(page, backend, on_done, on_cancel=None):
     nombre_manual = ft.TextField(label="Nombre de usuario", width=300, visible=False)
     btn_otro_nombre = ft.TextButton("Ingresar con otro nombre", visible=not backend.is_remote)
 
+    def _requiere_pin(nombre):
+        for u in users:
+            if u["nombre"] == nombre:
+                return bool(u.get("requiere_pin", u.get("rol") == "admin"))
+        return True  # nombre escrito a mano (admin o Developer): con PIN
+
+    def _sync_pin():
+        nombre = (nombre_manual.value or "").strip() if nombre_manual.visible else elegido.value
+        pin.visible = _requiere_pin(nombre) if nombre else True
+        if not pin.visible:
+            pin.value = ""
+
     def _toggle_manual(e=None):
         nombre_manual.visible = not nombre_manual.visible
         elegido.visible = not nombre_manual.visible
         btn_otro_nombre.text = "Elegir de la lista" if nombre_manual.visible else "Ingresar con otro nombre"
+        _sync_pin()
         page.update()
 
     btn_otro_nombre.on_click = _toggle_manual
+    nombre_manual.on_change = lambda e: (_sync_pin(), page.update())
+
+    def _al_elegir(e=None):
+        _sync_pin()
+        error.value = ""
+        if elegido.value and not pin.visible:
+            entrar()  # cajero: entra directo, sin PIN
+        else:
+            page.update()
+
+    elegido.on_select = _al_elegir
+    _sync_pin()
 
     def entrar(e=None):
         nombre = (nombre_manual.value or "").strip() if nombre_manual.visible else elegido.value
@@ -190,7 +217,8 @@ def open_login(page, backend, on_done, on_cancel=None):
             page.update()
             return
         if not user:
-            error.value = "PIN incorrecto o usuario desactivado."
+            error.value = ("PIN incorrecto o usuario desactivado." if pin.visible
+                           else "Ese usuario no puede entrar: revisa que esté activo.")
             pin.value = ""
             page.update()
             return
@@ -280,6 +308,15 @@ def open_users_admin(page):
                                ft.DropdownOption(key="admin", text="Admin")])
     pin = _pin_field()
     pin.width = 150
+    pin.visible = False  # solo el administrador usa PIN; el cajero no
+
+    def _sync_pin_nuevo(e=None):
+        pin.visible = rol.value == "admin"
+        if not pin.visible:
+            pin.value = ""
+        page.update()
+
+    rol.on_select = _sync_pin_nuevo
 
     def show(text, ok):
         msg.value = text
@@ -315,6 +352,29 @@ def open_users_admin(page):
             lambda _uid: (show("PIN de soporte definido.", True), refresh()),
             al_saltar=lambda: refresh()))
 
+    def hacer_admin(u):
+        # El cajero no tenía PIN: al pasar a administrador se le crea uno.
+        nuevo, nuevo2 = _pin_field("PIN nuevo (4 a 6 dígitos)"), _pin_field("Repite el PIN")
+        err = ft.Text("", color=ft.Colors.RED_700, size=12)
+
+        def ok(e=None):
+            if (nuevo.value or "") != (nuevo2.value or ""):
+                err.value = "Los PIN no coinciden."
+                page.update()
+                return
+            _close(page, sub)
+            run(lambda: us.update_user_role(u["id"], "admin", nuevo.value),
+                f'{u["nombre"]} ahora es administrador.')
+
+        nuevo2.on_submit = ok
+        sub = ft.AlertDialog(
+            modal=True, title=ft.Text(f'Hacer administrador a {u["nombre"]}'),
+            content=ft.Column([ft.Text("El administrador entra con PIN. Crea el suyo:", size=13),
+                               nuevo, nuevo2, err], tight=True, width=320),
+            actions=[ft.TextButton("Cancelar", on_click=lambda e: _close(page, sub)),
+                     ft.FilledButton("Guardar", on_click=ok)])
+        _open(page, sub)
+
     def refresh():
         btn_developer.visible = us.developer_pin_pendiente()
         lista.controls = []
@@ -322,11 +382,13 @@ def open_users_admin(page):
             activo = bool(u["activo"])
             lista.controls.append(ft.Row([
                 ft.Text(f'{u["nombre"]} · {u["rol"]}' + ("" if activo else " · desactivado"), expand=True),
-                ft.TextButton("Cambiar PIN", on_click=lambda e, u=u: cambiar_pin(u)),
+                ft.TextButton("Cambiar PIN", visible=u["rol"] == "admin",
+                              on_click=lambda e, u=u: cambiar_pin(u)),
                 ft.TextButton("Hacer cajero" if u["rol"] == "admin" else "Hacer admin",
-                              on_click=lambda e, u=u: run(
-                                  lambda: us.update_user_role(u["id"], "cajero" if u["rol"] == "admin" else "admin"),
-                                  "Rol actualizado.")),
+                              on_click=lambda e, u=u: (
+                                  run(lambda: us.update_user_role(u["id"], "cajero"),
+                                      "Rol actualizado. Entra sin PIN.")
+                                  if u["rol"] == "admin" else hacer_admin(u))),
                 ft.TextButton("Desactivar" if activo else "Activar",
                               on_click=lambda e, u=u, a=activo: run(
                                   lambda: us.update_user_status(u["id"], 0 if a else 1), "Estado actualizado.")),
@@ -344,9 +406,9 @@ def open_users_admin(page):
         content=ft.Column([lista, btn_developer, ft.Divider(),
                            ft.Text("Nuevo usuario", weight=ft.FontWeight.BOLD),
                            ft.Row([nombre, rol, pin]),
-                           ft.Text("Cajero: vende y ve productos. Administrador: además configura, "
-                                   "ve reportes y anula ventas. El PIN es de 4 a 6 números y "
-                                   "es su clave para entrar.", size=12),
+                           ft.Text("Cajero: vende y ve productos, entra tocando su nombre, "
+                                   "sin PIN. Administrador: además configura, ve reportes y "
+                                   "anula ventas, y entra con un PIN de 4 a 6 números.", size=12),
                            msg], tight=True, width=600),
         actions=[ft.FilledButton("Crear usuario", on_click=crear),
                  ft.TextButton("Cerrar", on_click=lambda e: _close(page, dlg))],
