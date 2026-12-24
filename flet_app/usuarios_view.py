@@ -49,48 +49,6 @@ def _pin_field(label="PIN"):
     return campo
 
 
-def _pedir_pin_developer(page, al_definir, al_saltar=None,
-                         texto_saltar="Ahora no", texto_guardar="Guardar PIN"):
-    """Define el PIN del Developer oculto que el código ya creó sin PIN
-    utilizable. Solo se llama con sesión de administrador (recién creado al
-    instalar, o desde Usuarios): core lo vuelve a exigir. Saltar no
-    bloquea: queda pendiente para definirlo después desde Usuarios."""
-    pin1, pin2 = _pin_field("PIN de soporte (4 a 6 dígitos)"), _pin_field("Repite el PIN")
-    err = ft.Text("", color=ft.Colors.RED_700, size=12)
-    dlg = ft.AlertDialog(
-        modal=True, title=ft.Text("PIN de soporte Developer"),
-        content=ft.Column([
-            ft.Text("El usuario Developer ya quedó creado y oculto: solo puede "
-                    "configurar la boleta electrónica. Define su PIN ahora y "
-                    "guárdalo: no queda escrito en el programa.", size=13),
-            pin1, pin2, err], tight=True, width=320))
-
-    def guardar(e=None):
-        if (pin1.value or "") != (pin2.value or ""):
-            err.value = "Los PIN no coinciden."
-            page.update()
-            return
-        try:
-            uid = us.crear_developer(pin1.value)
-        except (ValueError, PermissionError) as exc:
-            err.value = getattr(exc, "mensaje", None) or str(exc)
-            page.update()
-            return
-        _close(page, dlg)
-        al_definir(uid)
-
-    def saltar(e=None):
-        _close(page, dlg)
-        if al_saltar is not None:
-            al_saltar()
-
-    pin2.on_submit = guardar
-    dlg.actions = [ft.TextButton(texto_saltar, on_click=saltar),
-                   ft.FilledButton(texto_guardar, on_click=guardar)]
-    _open(page, dlg)
-    return dlg
-
-
 def open_first_admin(page, on_done):
     """Sin usuarios todavia: crear el administrador (nombre y PIN)."""
     nombre = ft.TextField(label="Nombre del administrador", width=300, autofocus=True)
@@ -110,16 +68,8 @@ def open_first_admin(page, on_done):
             return
         _close(page, dlg)
         admin = us.get_user(uid)
-        # El admin recién creado queda con sesión: definir el PIN Developer
-        # exige un administrador con sesión, y él acaba de crear su PIN.
         session.iniciar(admin)
-        if us.developer_pin_pendiente():
-            # Instalación: el Developer ya se creó solo; soporte pone su PIN
-            # ahora o lo salta y lo define después desde Usuarios. No bloquea.
-            _pedir_pin_developer(page, lambda _uid: on_done(admin),
-                                 al_saltar=lambda: on_done(admin))
-        else:
-            on_done(admin)
+        on_done(admin)
 
     pin2.on_submit = crear
     dlg = ft.AlertDialog(
@@ -204,10 +154,7 @@ def open_login(page, backend, on_done, on_cancel=None):
         if (not backend.is_remote and nombre
                 and nombre.casefold() == us.DEVELOPER_NOMBRE.casefold()
                 and (not us.existe_developer() or us.developer_pin_pendiente())):
-            # Sin sesión nadie fija el PIN de soporte: lo define un
-            # administrador ya ingresado, desde Usuarios.
-            error.value = ("El PIN de soporte aún no está definido. "
-                           "Un administrador debe definirlo desde Usuarios.")
+            error.value = "Ese acceso no está habilitado en este computador."
             page.update()
             return
         try:
@@ -343,15 +290,6 @@ def open_users_admin(page):
                                       ft.FilledButton("Guardar", on_click=ok)])
         _open(page, sub)
 
-    # PIN de soporte pendiente (se saltó al instalar): lo define el admin
-    # con sesión desde aquí; en el login, sin sesión, ya no se puede.
-    btn_developer = ft.OutlinedButton(
-        "Definir PIN de soporte Developer",
-        on_click=lambda e: _pedir_pin_developer(
-            page,
-            lambda _uid: (show("PIN de soporte definido.", True), refresh()),
-            al_saltar=lambda: refresh()))
-
     def hacer_admin(u):
         # El cajero no tenía PIN: al pasar a administrador se le crea uno.
         nuevo, nuevo2 = _pin_field("PIN nuevo (4 a 6 dígitos)"), _pin_field("Repite el PIN")
@@ -376,7 +314,6 @@ def open_users_admin(page):
         _open(page, sub)
 
     def refresh():
-        btn_developer.visible = us.developer_pin_pendiente()
         lista.controls = []
         for u in us.list_users():
             activo = bool(u["activo"])
@@ -403,7 +340,7 @@ def open_users_admin(page):
 
     dlg = ft.AlertDialog(
         title=ft.Text("Usuarios"),
-        content=ft.Column([lista, btn_developer, ft.Divider(),
+        content=ft.Column([lista, ft.Divider(),
                            ft.Text("Nuevo usuario", weight=ft.FontWeight.BOLD),
                            ft.Row([nombre, rol, pin]),
                            ft.Text("Cajero: vende y ve productos, entra tocando su nombre, "

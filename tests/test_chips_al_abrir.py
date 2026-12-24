@@ -165,4 +165,4 @@ def test_el_arranque_no_agrega_repintados_ni_carga_productos(local, catalogo, mo
     page = _abrir()
     assert _chips(page) == TODOS and cargas == []
     assert len(lecturas) == 1  # una sola consulta de categorías
-    assert page.updates == 3   # los mismos que antes de pintar los chips al abrir
+    assert page.updates == 2   # 0.2.10: uno menos, Configuración ya no se arma al abrir

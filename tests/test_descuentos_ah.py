@@ -424,7 +424,7 @@ def test_pantalla_cobra_con_descuento_en_caja_cliente(cliente):  # noqa: F811
     recibido = dlg.content.controls[dlg.content.controls.index(metodo) + 1]
     recibido.value = "2.500"
     recibido.on_change(None)
-    assert dlg.actions[0].disabled is False
-    asyncio.run(dlg.actions[0].on_click(None))
+    assert dlg.actions[1].disabled is False
+    asyncio.run(dlg.actions[1].on_click(None))
     with db_manager.get_conn() as con:
         assert con.execute("SELECT subtotal, total, descuento FROM sales").fetchone() == (3000, 2500, 500)

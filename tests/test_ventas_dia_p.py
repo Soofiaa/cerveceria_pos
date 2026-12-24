@@ -188,7 +188,7 @@ def test_indicador_se_vuelve_a_pedir_tras_un_cobro(monkeypatch, temp_db, tmp_pat
     buscador = _area(page).controls[0].controls[0].content.controls[0].controls[0]
     buscador.value = "7801"
     asyncio.run(buscador.on_submit(None))
-    cobrar = _area(page).controls[1].controls[3]
+    cobrar = _area(page).controls[1].controls[1]
     cobrar.on_click(None)
     dlg = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open][-1]
     recibido = next(c for c in dlg.content.controls if isinstance(c, ft.TextField))

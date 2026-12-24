@@ -46,7 +46,7 @@ def test_logo_elegir_imagen_llena_la_ruta(cfg_file, temp_db):
 def test_atajos_de_caja():
     from flet_app.main import atajo_accion
     assert atajo_accion("F2") == "buscar"
-    assert atajo_accion("F4") == "cobrar"
+    assert atajo_accion("F4") == atajo_accion("F12") == "cobrar"
     assert atajo_accion("Escape", dialogo_abierto=True) == "cerrar_dialogo"
     assert atajo_accion("Escape") is None
     assert atajo_accion("F4", dialogo_abierto=True) is None

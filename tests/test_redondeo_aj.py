@@ -279,8 +279,8 @@ def test_pantalla_cobra_redondeado_en_caja_cliente(cliente):  # noqa: F811
     recibido = dlg.content.controls[dlg.content.controls.index(metodo) + 1]
     recibido.value = "1.940"  # justo lo redondeado alcanza
     recibido.on_change(None)
-    assert dlg.actions[0].disabled is False
-    asyncio.run(dlg.actions[0].on_click(None))
+    assert dlg.actions[1].disabled is False
+    asyncio.run(dlg.actions[1].on_click(None))
     with db_manager.get_conn() as con:
         assert con.execute("SELECT subtotal, redondeo, total FROM sales").fetchone() == (1937, 3, 1940)
 

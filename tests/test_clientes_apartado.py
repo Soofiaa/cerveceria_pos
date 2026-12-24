@@ -284,13 +284,11 @@ def test_lupa_en_fiado_elige_existente(temp_db, tmp_path, monkeypatch):
 
     cobrar = next(c for c in _recorrer(page.controls)
                   if str(getattr(c, "content", "")).startswith("Cobrar")
-                  or str(getattr(getattr(c, "content", None), "value", "")).startswith("Cobrar"))
+                  or str(getattr(getattr(c, "content", None), "value", "")).startswith("Dejar fiado"))
     cobrar.on_click(None)
     (dlg,) = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open]
-    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
-    metodo.value = "fiado"
-    asyncio.run(metodo.on_change(None))
-    fiado_box = dlg.content.controls[dlg.content.controls.index(metodo) + 2]
+    fiado_box = next(c for c in dlg.content.controls if len(getattr(getattr(c, "content", None), "controls", [])) == 4
+                     and getattr(c.content.controls[0], "value", "") == "Cliente del fiado")
     _titulo, bloque_existente, _sep, bloque_nuevo = fiado_box.content.controls
     existente = bloque_existente.content.controls[1]
     _tit, nuevo, tel = bloque_nuevo.content.controls

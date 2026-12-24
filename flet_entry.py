@@ -1,8 +1,10 @@
 """Punto de entrada de la app Flet empaquetada (`flet build windows`).
 
 `flet build` busca <modulo>.py en la raiz de la app, y el main.py de la raiz
-es el de la app Qt. Este archivo solo arranca flet_app/main.py: no cambia
-ninguna logica.
+es otro. Este archivo solo arranca la app: no cambia ninguna logica.
+
+Aqui arriba se importa SOLO flet y flet_app.arranque: lo que se importe antes de ft.run demora la
+primera pintura (la app completa se carga despues, con «Abriendo Mi POS…» ya en pantalla).
 
 Fase AP: con la variable MIPOS_AUTOCHEQUEO=<archivo> el exe empaquetado prueba sus
 dependencias nativas y escribe el resultado ahi antes de abrir la app (lo usa
@@ -13,7 +15,7 @@ import os
 
 import flet as ft
 
-from flet_app.main import main
+from flet_app.arranque import iniciar
 
 
 def _autochequeo(destino):
@@ -71,6 +73,7 @@ def _main_autochequeo(page):
         esperado = os.environ.get("MIPOS_AUTOCHEQUEO_HOME", "")
         if not esperado or os.path.normcase(os.path.expanduser("~")) != os.path.normcase(esperado):
             raise RuntimeError(f"carpeta personal {os.path.expanduser('~')!r} distinta de MIPOS_AUTOCHEQUEO_HOME")
+        from flet_app.main import main
         main(page)
         from core import db_manager
         res["ui"] = True
@@ -88,4 +91,4 @@ if os.environ.get("MIPOS_AUTOCHEQUEO"):
     _autochequeo(os.environ["MIPOS_AUTOCHEQUEO"])
     ft.run(_main_autochequeo)
 else:
-    ft.run(main)
+    ft.run(iniciar)

@@ -30,8 +30,10 @@ import asyncio
 import os
 import sys
 import threading
+import time
+import types
 import webbrowser
-from datetime import date
+from datetime import date, datetime
 
 import flet as ft
 
@@ -45,7 +47,7 @@ from core import session as core_session  # noqa: E402
 from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logica pura, sin base)
 from core import product_service as core_products  # noqa: E402
 from flet_app import turnos_view  # noqa: E402
-from flet_app import ayuda, primer_inicio, usuarios_view  # noqa: E402
+from flet_app import arranque, ayuda, primer_inicio, usuarios_view  # noqa: E402
 from core.utils_format import fmt_money, parse_money  # noqa: E402
 from core.venta_peso import (  # noqa: E402
     PASO_GRAMOS, PESO, UNIDAD, fmt_linea, fmt_precio, fmt_qty, parse_peso, resumen_cantidades, total_parcial,
@@ -450,18 +452,28 @@ def totales_cobro(subtotal_productos, descuento, env_neto):
     return neto_productos, neto_total
 
 
-def atajo_accion(key, dialogo_abierto=False, vista="pos"):
-    """Atajos de caja: F2 buscar, F4 cobrar, Escape cerrar dialogo.
-    Con un dialogo abierto solo Escape actua; las demas teclas escriben normal."""
+def atajo_accion(key, dialogo_abierto=False, vista="pos", cobrando=False):
+    """Atajos de caja: F2 buscar, F3 Productos, F12 cobrar (F4 tambien, de antes), Suprimir quita la
+    linea marcada, Escape cierra el dialogo. `cobrando`: la ventana de Cobrar tiene los suyos.
+    Con otro dialogo abierto solo Escape actua; las demas teclas escriben normal."""
     k = str(key or "").strip().lower()
+    if cobrando:
+        return {"f1": "cobrar_imprimir", "f2": "cobrar_sin_imprimir",
+                "escape": "cancelar_cobro", "esc": "cancelar_cobro"}.get(k)
     if k in ("escape", "esc"):
         return "cerrar_dialogo" if dialogo_abierto else None
-    if dialogo_abierto or vista != "pos":
+    if dialogo_abierto:
+        return None
+    if k == "f3":
+        return "productos"
+    if vista != "pos":
         return None
     if k == "f2":
         return "buscar"
-    if k == "f4":
+    if k in ("f12", "f4"):
         return "cobrar"
+    if k == "delete":
+        return "quitar_linea"
     return None
 
 
@@ -644,8 +656,10 @@ def start_api_server_if_needed(settings=None):
 
 
 # ---------- UI ----------
-def main(page: ft.Page, restore=None):
-    """Arma la app. `restore` trae el estado al reconstruir por cambio de tema."""
+def main(page: ft.Page, restore=None, listo=None):
+    """Arma la app. `restore` trae el estado al reconstruir por cambio de tema. `listo` es el backend
+    ya preparado por flet_app.arranque, que mientras tanto mostro «Abriendo Mi POS…».
+    Devuelve una columna de la pantalla inicial, para que arranque confirme que ya se dibujo."""
     restore = restore or {}
     global backend
     # Antes de cualquier load_config(): esa funcion crea config.json con
@@ -653,7 +667,7 @@ def main(page: ft.Page, restore=None):
     theme_name = restore.get("theme") or _saved_theme()
     # En modo cliente el backend es la API de la Caja 1 y NO se abre ninguna
     # base local. Al reconstruir por cambio de tema se reutiliza el mismo.
-    backend = restore.get("backend") or make_backend(get_caja_settings())
+    backend = restore.get("backend") or listo or make_backend(get_caja_settings())
     cfg = core_config.load_config()
     business_name = (cfg.get("business_name") or "Mi POS").strip() or "Mi POS"
     current_theme = {"name": theme_name}
@@ -670,20 +684,10 @@ def main(page: ft.Page, restore=None):
     # Tamano de la ventana solo en el primer armado. Al cambiar de tema main()
     # se vuelve a ejecutar (restore no vacio): fijar width/height ahi achica la
     # ventana y le quita el maximizado.
-    if not restore:
-        page.window.width = 1280
-        page.window.height = 720
-        page.window.min_width = 1000
-        page.window.min_height = 650
-        # Parte en pantalla completa (maximizada, con barra de Windows y
-        # botones de ventana; no kiosco). Al restaurar vuelve a 1280x720.
-        page.window.maximized = True
-        # Icono de la ventana (assets/icon.ico). En el paquete de `flet build`
-        # el icono del ejecutable sale de assets/icon.png automaticamente.
-        icon_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.ico")
-        if os.path.exists(icon_path):
-            page.window.icon = icon_path
-    backend.start()
+    if not restore and listo is None:
+        arranque.preparar_ventana(page)
+    if listo is None:
+        backend.start()
     # Licencia (Fase U): el modo se decide UNA vez al abrir y queda fijo; si la
     # licencia vence con la app abierta, el bloqueo rige en el proximo arranque.
     # Al reconstruir por cambio de tema se conserva. En una caja cliente manda
@@ -702,12 +706,14 @@ def main(page: ft.Page, restore=None):
         lic_mode = {"modo": core_licencia.get_modo(), "aviso": core_licencia.get_aviso()}
     else:
         lic_mode = core_licencia.decidir_modo_al_abrir(licencia_state["r"])
-    start_api_server_if_needed()
+    if listo is None:  # si no, arranque lo levanta apenas se ve la primera pantalla
+        start_api_server_if_needed()
     if not backend.is_remote and not restore:
         # Fase AA: la cola de boletas pendientes se procesa al partir (nunca bloquea).
         threading.Thread(target=core_dte.procesar_cola, daemon=True).start()
 
     current_view = {"name": "pos"}
+    carga_inicial = {"pendiente": True}  # ticket, categorias y frecuentes: recien con sesion
     stock_bajo_state = {"n": 0, "critico": False}  # insignia en Productos, sin popup
 
     current_ticket_id = restore.get("ticket_id")
@@ -796,7 +802,7 @@ def main(page: ft.Page, restore=None):
             spacing=6, tight=True,
         ),
         padding=ft.Padding.symmetric(horizontal=10, vertical=6),
-        border=ft.Border.all(1, ERROR), border_radius=8, visible=False,
+        border=ft.Border.all(1, ERROR), border_radius=8, visible=False, tooltip="Sin conexión con la Caja 1",
     )
     conn_bar = ft.Container(
         content=ft.Row(
@@ -819,7 +825,7 @@ def main(page: ft.Page, restore=None):
     # Estado del ticket: envases que corresponden por linea y neto (lo lee el cobro para bloquear medios).
     env_state = {"neto": 0, "deposito": 0, "devoluciones": 0, "lineas": []}
     total_lbl = ft.Text(
-        "$0", size=40, weight=ft.FontWeight.BOLD, color=TEXT, font_family=MONO
+        "$0", size=34, weight=ft.FontWeight.BOLD, color=TEXT, font_family=MONO
     )
     subtotal_lbl = ft.Text("$0", color=TEXT, font_family=MONO, weight=ft.FontWeight.W_600)
     items_lbl = ft.Text("0", color=TEXT, font_family=MONO, weight=ft.FontWeight.W_600)
@@ -893,7 +899,7 @@ def main(page: ft.Page, restore=None):
             cont.content.color = PRIMARY if elegido else TEXT
             cont.opacity = 0.45 if sin_escribir else 1
         desc_valor_card.visible = chip in ("otro", "monto")
-        desc_valor_card.label = "Porcentaje (%)" if chip == "otro" else "Monto ($)"
+        desc_valor_card.label = "Valor (%)" if chip == "otro" else "Monto ($)"
         if (desc_valor_card.value or "") != (estado.get("valor") or ""):
             desc_valor_card.value = estado.get("valor") or ""
         desc_motivo_card.visible = chip != "sin"
@@ -929,6 +935,10 @@ def main(page: ft.Page, restore=None):
                      or _desc_bloquea(subtotal))
         cobrar_btn.disabled = bloqueado
         dividir_btn.disabled = bloqueado or neto < 0
+        # Fiar es dejar pendiente, no cobrar: su propio boton, con el mismo neto y los mismos bloqueos.
+        fiar_btn.content.value = f"Dejar fiado {fmt_money(neto)}"
+        fiar_btn.visible = desc_ui["hay_items"] and neto > 0 and fiados_on()
+        fiar_btn.disabled = bloqueado
 
     def aplicar_descuento_ui():
         paint_descuento_card()
@@ -947,8 +957,8 @@ def main(page: ft.Page, restore=None):
     for _key, _label in (("sin", "Sin descuento"), ("5", "5%"), ("10", "10%"), ("15", "15%"),
                          ("otro", "Otro %"), ("monto", "Monto $")):
         desc_chips[_key] = ft.Container(
-            content=ft.Text(_label, size=13, weight=ft.FontWeight.W_700, color=TEXT),
-            padding=ft.Padding.symmetric(horizontal=12, vertical=7),
+            content=ft.Text(_label, size=12, weight=ft.FontWeight.W_700, color=TEXT),
+            padding=ft.Padding.symmetric(horizontal=8, vertical=5),
             border=ft.Border.all(1, BORDER), border_radius=999, bgcolor=WHITE, ink=True,
             on_click=lambda e, k=_key: elegir_desc_chip(k),
         )
@@ -962,6 +972,14 @@ def main(page: ft.Page, restore=None):
     desc_valor_card.on_change = lambda e: _desc_campo_cambio(desc_valor_card, "valor")
     desc_motivo_card.on_change = lambda e: _desc_campo_cambio(desc_motivo_card, "motivo")
     desc_pin_card.on_change = lambda e: _desc_campo_cambio(desc_pin_card, "pin")
+    escribiendo = set()  # campos de la columna con el cursor adentro (Suprimir ahi borra letras)
+    for _campo_desc in (desc_valor_card, desc_motivo_card, desc_pin_card):
+        _campo_desc.on_focus = lambda e, c=_campo_desc: escribiendo.add(id(c))
+        _campo_desc.on_blur = lambda e, c=_campo_desc: escribiendo.discard(id(c))
+        _campo_desc.dense, _campo_desc.expand = True, 5 if _campo_desc is desc_valor_card else 6
+        _campo_desc.text_size = 13
+        _campo_desc.label_style = ft.TextStyle(color=MUTED, size=12, letter_spacing=0)
+        _campo_desc.content_padding = ft.Padding.symmetric(horizontal=8, vertical=8)
 
     def refresh_hoy():
         """Total y N° de ventas de hoy (las anuladas ya no cuentan). Nunca bloquea la venta."""
@@ -980,19 +998,21 @@ def main(page: ft.Page, restore=None):
     # La ficha (nota, deuda, ojito) vive en el apartado Clientes; aqui solo
     # elegir, crear o quitar, para no apretar la columna de cobro.
     cliente_state = {"cliente": None}
-    cliente_nombre = ft.Text("", color=TEXT, size=14, weight=ft.FontWeight.BOLD)
+    cliente_nombre = ft.Text("", color=TEXT, size=13.5, weight=ft.FontWeight.BOLD, expand=True, max_lines=1,
+                             overflow=ft.TextOverflow.ELLIPSIS, visible=False)
     cliente_deuda_txt = ft.Text("", color="#c0392b", size=12, weight=ft.FontWeight.W_800)
     cliente_deuda_pill = ft.Container(
         content=cliente_deuda_txt, bgcolor="#fdecea", border_radius=999,
         padding=ft.Padding.symmetric(horizontal=8, vertical=2), visible=False)
-    cliente_elegir_btn = ft.OutlinedButton("Elegir cliente", icon=ft.Icons.PERSON_SEARCH,
+    cliente_elegir_btn = ft.OutlinedButton("Elegir cliente", expand=True,
                                            on_click=lambda e: open_elegir_cliente())
-    cliente_buscar_btn = ft.IconButton(ft.Icons.SEARCH, tooltip="Buscar cliente",
+    cliente_buscar_btn = ft.IconButton(ft.Icons.SEARCH, tooltip="Buscar cliente", icon_size=20, width=34, height=34,
+                                       padding=0,
                                        on_click=lambda e: open_elegir_cliente())
-    cliente_nuevo_btn = ft.OutlinedButton("+ Nuevo", icon=ft.Icons.PERSON_ADD,
+    cliente_nuevo_btn = ft.OutlinedButton("+ Nuevo",
                                           on_click=lambda e: open_cliente_form())
-    cliente_quitar_btn = ft.TextButton("Quitar", icon=ft.Icons.PERSON_REMOVE,
-                                       on_click=lambda e: quitar_cliente_ticket())
+    cliente_quitar_btn = ft.TextButton("Quitar",
+                                       on_click=lambda e: quitar_cliente_ticket(), visible=False)
 
     def paint_cliente_row():
         cliente = cliente_state["cliente"]
@@ -1298,7 +1318,7 @@ def main(page: ft.Page, restore=None):
         conn_text.value = reason or "Sin conexión con la Caja 1. No se puede vender hasta que vuelva."
         conn_bar.visible = True
         conn_badge.visible = True
-        cobrar_btn.disabled = dividir_btn.disabled = True
+        cobrar_btn.disabled = dividir_btn.disabled = fiar_btn.disabled = True
 
     def set_online():
         volvio = not conn["online"]
@@ -1336,6 +1356,15 @@ def main(page: ft.Page, restore=None):
         except (SinConexion, ApiError):
             return True
         return bool(cfg_now.get("fiados_enabled", True))
+
+    fiados_state = {"on": None}
+
+    def fiados_on(refrescar=False):
+        """fiados_enabled() guardado: en caja adicional no se pregunta a la Caja 1 por cada producto.
+        Se relee al volver al POS."""
+        if refrescar or fiados_state["on"] is None:
+            fiados_state["on"] = fiados_enabled()
+        return fiados_state["on"]
 
     def envases_tipos(solo_activos=True):
         """Fase AS: tipos de envase (de la Caja 1 por API en cliente). [] sin conexion o sin funcion."""
@@ -1641,6 +1670,16 @@ def main(page: ft.Page, restore=None):
         refresh_ui()
 
     filas_ticket = {}  # {item_id: (firma, DataRow)} del ticket en pantalla
+    linea_marcada = {"id": None}  # la que quita Suprimir: la ultima agregada, o la que se toque
+
+    def pintar_linea_marcada():
+        for item_id, (_firma, fila) in filas_ticket.items():
+            fila.color = SURFACE2 if item_id == linea_marcada["id"] else None
+
+    def marcar_linea(item_id):
+        linea_marcada["id"] = item_id
+        pintar_linea_marcada()
+        page.update()
 
     def refresh_ui():
         try:
@@ -1658,7 +1697,7 @@ def main(page: ft.Page, restore=None):
             return
         if backend.is_remote:
             set_online()
-        rows, filas = [], {}
+        rows, filas, cambiada = [], {}, None
         for item in items:
             item_id = item["id"]
             # Agregar una linea no rehace las demas: con tickets largos era lo mas caro.
@@ -1684,8 +1723,10 @@ def main(page: ft.Page, restore=None):
                                        on_click=make_weight_edit_handler(item_id))
             else:
                 qty_box = ft.Container(qty_text, width=28, alignment=ft.Alignment.CENTER)
+            cambiada = item_id  # nueva o con otra cantidad: queda marcada
             fila = (
                 ft.DataRow(
+                    on_select_change=lambda e, item_id=item_id: marcar_linea(item_id),
                     cells=[
                         ft.DataCell(name_cell),
                         ft.DataCell(
@@ -1734,6 +1775,11 @@ def main(page: ft.Page, restore=None):
             rows.append(fila)
         filas_ticket.clear()
         filas_ticket.update(filas)
+        if cambiada is not None:
+            linea_marcada["id"] = cambiada
+        elif linea_marcada["id"] not in filas:
+            linea_marcada["id"] = items[-1]["id"] if items else None
+        pintar_linea_marcada()
         table.rows = rows
         table.visible = bool(items)
         ticket_empty.visible = not items
@@ -1782,7 +1828,15 @@ def main(page: ft.Page, restore=None):
             return
 
         def do_delete():
-            backend.remove_item(item_id)
+            try:
+                backend.remove_item(item_id)
+            except SinConexion:
+                set_offline()
+                page.update()
+                return
+            except (ApiError, ValueError, core_licencia.SoloLecturaError, PermissionError) as exc:
+                show_message(read_only_message(exc) if _is_read_only_error(exc) else str(exc))
+                return
             refresh_ui()
 
         ask_confirm("Quitar línea", f'¿Quitar "{item["product_name"]}" del ticket?', do_delete)
@@ -1822,7 +1876,7 @@ def main(page: ft.Page, restore=None):
 
     def make_foto_handler(product):
         async def handler(e):
-            await productos_view.open_foto_dialog(product, backend)  # al cambiar refresca la grilla
+            await abrir_vista("productos").open_foto_dialog(product, backend)  # al cambiar refresca la grilla
 
         return handler
 
@@ -2106,11 +2160,6 @@ def main(page: ft.Page, restore=None):
 
         return handler
 
-    # ---------- Vista Productos (Fase 2) ----------
-    # Al crear/editar/quitar un producto, la grilla del POS se actualiza.
-    productos_view = ProductosView(
-        page, on_products_changed=lambda: (paint_chips_categorias(), refresh_grid(), refrescar_insignia_stock()), backend=backend)
-
     # ---------- Busqueda ----------
     @guarded
     async def add_item_by_search(e):
@@ -2150,7 +2199,7 @@ def main(page: ft.Page, restore=None):
             close_dialog(dlg)
             search_input.value = ""
             apply_view("productos")
-            await productos_view.open_new_with_barcode(code)
+            await abrir_vista("productos").open_new_with_barcode(code)
 
         dlg.actions = [
             ft.TextButton("Crear producto con este código", on_click=create,
@@ -2308,7 +2357,8 @@ def main(page: ft.Page, restore=None):
     def receipt_for(sale_id, received):
         return backend.receipt(sale_id, received)
 
-    async def print_sale(sale_id, received):
+    async def print_sale(sale_id, received, aviso=None):
+        """Imprime. Con `aviso` (la ventana «Venta cobrada») lo dice ahi: otra ventana taparia el vuelto."""
         _cfg, boleta_cfg, _smtp = bol.load_settings()
         try:
             data = receipt_for(sale_id, received)
@@ -2319,7 +2369,11 @@ def main(page: ft.Page, restore=None):
         except Exception as exc:  # driver o cola de impresion de Windows
             show_message(f"No se pudo imprimir: {exc}")
             return
-        show_message(f"Comprobante {sale_id} enviado a imprimir.")
+        if aviso is None:
+            show_message("Comprobante enviado a imprimir.")
+        else:
+            aviso.content.value += "\n\nComprobante enviado a imprimir."
+            page.update()
 
     # FilePicker es un Service: al construirlo se registra solo en la pagina
     # (no va en page.overlay). save_file es async: quien lo llama debe ser
@@ -2331,7 +2385,7 @@ def main(page: ft.Page, restore=None):
         try:
             path = await receipt_picker.save_file(
                 dialog_title="Guardar comprobante",
-                file_name=f"comprobante_{sale_id}.pdf",
+                file_name=bol.nombre_archivo({"created_at": datetime.now().strftime("%Y-%m-%d %H:%M")}),
                 file_type=ft.FilePickerFileType.CUSTOM,
                 allowed_extensions=["pdf"],
             )
@@ -2399,7 +2453,7 @@ def main(page: ft.Page, restore=None):
                 page.update()
                 return
             close_dialog(dlg)
-            show_message(f"Comprobante {sale_id} enviado a {to}.")
+            show_message(f"Comprobante enviado a {to}.")
 
         def open_mail_client(e):
             to = validate()
@@ -2423,17 +2477,17 @@ def main(page: ft.Page, restore=None):
         ]
         open_dialog(dlg)
 
-    def show_sale_done(sale_id, summary, received):
+    def show_sale_done(sale_id, summary, received, titulo="Venta cobrada"):
         """Aviso de venta cobrada con opciones de comprobante.
 
         Aceptar tiene el foco: Enter cierra y la cajera sigue escaneando.
         Queda guardada como "ultimo comprobante" para reimprimir o enviar
         despues, si la cajera cerro el aviso sin hacerlo.
         """
-        last_sale.update(sale_id=sale_id, summary=summary, received=received)
+        last_sale.update(sale_id=sale_id, summary=summary, received=received, titulo=titulo)
         last_receipt_btn.visible = True
         dlg = ft.AlertDialog(
-            title=ft.Text("Venta cobrada", color=TEXT),
+            title=ft.Text(titulo, color=TEXT),
             content=ft.Text(summary, color=TEXT),
             bgcolor=WHITE,
         )
@@ -2469,6 +2523,7 @@ def main(page: ft.Page, restore=None):
         )
         dlg.actions = actions
         open_dialog(dlg)
+        return dlg
 
     MSG_PIN_DESCUENTO = ("Falta el PIN de administrador: cancela y ponlo en la "
                          "tarjeta Descuento antes de cobrar.")
@@ -2493,6 +2548,110 @@ def main(page: ft.Page, restore=None):
         """10% del total ya con descuento (0.2.9), sin envases. Con el descuento mal escrito, del subtotal."""
         descuento, _msg, _estado = _desc_actual(subtotal_productos, tid)
         return str(propina_sugerida(subtotal_productos - (descuento or 0)))
+
+    def panel_cliente_fiado(cliente_ticket, al_cambiar):
+        """Quien se lleva el fiado: un cliente existente (con lupa) o uno nuevo. Lo usan «Dejar fiado»
+        y el fiado de una subcuenta. No escribe nada: el que confirma crea o elige."""
+        # Fase Z: fiado = cliente existente o uno nuevo creado aqui mismo.
+        # Separados en dos bloques con un «o» al medio, para que se
+        # entienda que es una cosa o la otra y nadie se confunda.
+        existente = ft.Dropdown(label="Buscar cliente", options=[], width=360, color=TEXT,
+                                    label_style=ft.TextStyle(color=MUTED))
+        nuevo = ft.TextField(label="Nombre del cliente nuevo", color=TEXT, bgcolor=WHITE,
+                                   label_style=ft.TextStyle(color=MUTED), border=_outline())
+        tel = ft.TextField(label="Teléfono (opcional)", color=TEXT, bgcolor=WHITE,
+                                 label_style=ft.TextStyle(color=MUTED), border=_outline(),
+                                 keyboard_type=ft.KeyboardType.PHONE)
+        buscar_btn = ft.IconButton(ft.Icons.SEARCH, tooltip="Buscar cliente")
+        bloque_existente = ft.Container(
+            content=ft.Column([
+                ft.Row([ft.Text("Elegir cliente existente", size=14,
+                                weight=ft.FontWeight.BOLD, color=TEXT),
+                        buscar_btn], spacing=2,
+                       vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                existente,
+            ], tight=True, spacing=6),
+            border=ft.Border.all(1.2, BORDER), border_radius=12,
+            padding=10, bgcolor=WHITE)
+        bloque_nuevo = ft.Container(
+            content=ft.Column([
+                ft.Text("Crear cliente nuevo", size=14,
+                        weight=ft.FontWeight.BOLD, color=TEXT),
+                nuevo, tel,
+            ], tight=True, spacing=6),
+            border=ft.Border.all(1.2, BORDER), border_radius=12,
+            padding=10, bgcolor=WHITE)
+        separador_o = ft.Row([
+            ft.Divider(expand=True),
+            ft.Text("o", size=14, weight=ft.FontWeight.BOLD, color=MUTED),
+            ft.Divider(expand=True),
+        ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        box = ft.Container(
+            content=ft.Column([
+                ft.Text("Cliente del fiado", size=15,
+                        weight=ft.FontWeight.BOLD, color=TEXT),
+                bloque_existente, separador_o, bloque_nuevo,
+            ], tight=True, spacing=8),
+            border=ft.Border.all(1.2, BORDER), border_radius=16,
+            padding=12, bgcolor=SURFACE2)
+        saldos = {}
+
+        def cargar():
+            clientes = backend.list_clientes_fiado()
+            saldos.clear()
+            saldos.update({str(c["id"]): int(c.get("saldo") or 0) for c in clientes})
+            existente.options = [
+                ft.DropdownOption(key=str(c["id"]), text=f'{c["nombre"]} · debe {fmt_money(c["saldo"])}')
+                for c in clientes]
+            if cliente_ticket and not existente.value and not hay_nuevo():
+                existente.value = str(cliente_ticket)
+
+        def hay_nuevo():
+            return bool((nuevo.value or "").strip())
+
+        def pintar():
+            # Una cosa o la otra: el bloque que no se está usando se atenúa y el activo lleva borde.
+            elegido = bool(existente.value) and not hay_nuevo()
+            bloque_existente.opacity = 0.45 if hay_nuevo() else 1.0
+            bloque_nuevo.opacity = 0.45 if elegido else 1.0
+            for bloque, activo in ((bloque_existente, elegido), (bloque_nuevo, hay_nuevo())):
+                bloque.border = ft.Border.all(2 if activo else 1.2, PRIMARY if activo else BORDER)
+
+        def elegir_existente(e=None):
+            if existente.value:  # elegir uno existente limpia lo escrito para uno nuevo
+                nuevo.value = tel.value = ""
+            al_cambiar()
+
+        def escribir_nuevo(e=None):
+            if hay_nuevo():  # escribir uno nuevo deja el existente sin elegir
+                existente.value = None
+            al_cambiar()
+
+        def buscar(e=None):
+            def elegir(cliente_id):
+                cargar()
+                existente.value = str(cliente_id)
+                elegir_existente()
+
+            open_buscar_cliente(elegir)
+
+        def resolver(op_cliente):
+            """Id del cliente elegido; si es nuevo lo crea una sola vez aunque se reintente."""
+            if hay_nuevo():
+                cid = op_cliente.ejecutar(backend.create_cliente_fiado, nuevo.value.strip(), tel.value)
+                nuevo.value = ""
+                existente.value = str(cid)
+                cargar()
+            return int(existente.value)
+
+        buscar_btn.on_click = buscar
+        existente.on_select = elegir_existente
+        nuevo.on_change = escribir_nuevo
+        tel.on_change = lambda e: al_cambiar()
+        return types.SimpleNamespace(
+            box=box, existente=existente, cargar=cargar, pintar=pintar, resolver=resolver,
+            hay=lambda: hay_nuevo() or bool(existente.value),
+            deuda=lambda: 0 if hay_nuevo() else saldos.get(str(existente.value), 0))
 
     def open_charge_dialog(e, seleccion=None, sub_total=None):
         """Cobro normal. Con `seleccion` (Fase AM) cobra solo esa subcuenta de `sub_total`."""
@@ -2533,9 +2692,11 @@ def main(page: ft.Page, restore=None):
 
             # Tarjetas ilustradas grandes (antes radios con texto): misma
             # interfaz value/on_change, la logica de cobro no cambia. Con
-            # neto negativo solo efectivo; fiado apagado no aparece.
+            # neto negativo solo efectivo. Fiar el ticket completo tiene su
+            # propio boton («Dejar fiado»); aqui queda solo para la parte de
+            # una persona al dividir, si los fiados estan encendidos.
             opciones = [op for op in METODOS_COBRO
-                        if op[0] != "fiado" or fiados_enabled()]
+                        if op[0] != "fiado" or (seleccion is not None and fiados_enabled())]
             metodo = SelectorPagos(
                 _colors(), opciones=opciones, value="efectivo",
                 deshabilitados=({op[0] for op in opciones if op[0] != "efectivo"}
@@ -2552,49 +2713,18 @@ def main(page: ft.Page, restore=None):
                 keyboard_type=ft.KeyboardType.NUMBER,
             )
             status_lbl = ft.Text("", size=18, weight=ft.FontWeight.BOLD, color=PRIMARY)
-            confirmar_btn = ft.FilledButton("Confirmar", style=_state_style(PRIMARY, PRIMARY_TEXT))
-            # Fase Z: fiado = cliente existente o uno nuevo creado aqui mismo.
-            # Separados en dos bloques con un «o» al medio, para que se
-            # entienda que es una cosa o la otra y nadie se confunda.
-            fiado_cliente = ft.Dropdown(label="Buscar cliente", options=[], width=360, color=TEXT,
-                                        label_style=ft.TextStyle(color=MUTED))
-            fiado_nuevo = ft.TextField(label="Nombre del cliente nuevo", color=TEXT, bgcolor=WHITE,
-                                       label_style=ft.TextStyle(color=MUTED), border=_outline())
-            fiado_tel = ft.TextField(label="Teléfono (opcional)", color=TEXT, bgcolor=WHITE,
-                                     label_style=ft.TextStyle(color=MUTED), border=_outline(),
-                                     keyboard_type=ft.KeyboardType.PHONE)
-            fiado_buscar_btn = ft.IconButton(ft.Icons.SEARCH, tooltip="Buscar cliente")
-            bloque_existente = ft.Container(
-                content=ft.Column([
-                    ft.Row([ft.Text("Elegir cliente existente", size=14,
-                                    weight=ft.FontWeight.BOLD, color=TEXT),
-                            fiado_buscar_btn], spacing=2,
-                           vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                    fiado_cliente,
-                ], tight=True, spacing=6),
-                border=ft.Border.all(1.2, BORDER), border_radius=12,
-                padding=10, bgcolor=WHITE)
-            bloque_nuevo = ft.Container(
-                content=ft.Column([
-                    ft.Text("Crear cliente nuevo", size=14,
-                            weight=ft.FontWeight.BOLD, color=TEXT),
-                    fiado_nuevo, fiado_tel,
-                ], tight=True, spacing=6),
-                border=ft.Border.all(1.2, BORDER), border_radius=12,
-                padding=10, bgcolor=WHITE)
-            separador_o = ft.Row([
-                ft.Divider(expand=True),
-                ft.Text("o", size=14, weight=ft.FontWeight.BOLD, color=MUTED),
-                ft.Divider(expand=True),
-            ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)
-            fiado_box = ft.Container(
-                content=ft.Column([
-                    ft.Text("Cliente del fiado", size=15,
-                            weight=ft.FontWeight.BOLD, color=TEXT),
-                    bloque_existente, separador_o, bloque_nuevo,
-                ], tight=True, spacing=8),
-                border=ft.Border.all(1.2, BORDER), border_radius=16,
-                padding=12, bgcolor=SURFACE2, visible=False)
+            TXT_SIN = "Cobrar sin imprimir (F2)"
+            imprimir_btn = ft.FilledButton("Cobrar e imprimir (F1)", style=_state_style(PRIMARY, PRIMARY_TEXT))
+            confirmar_btn = ft.OutlinedButton(TXT_SIN, style=ft.ButtonStyle(color={
+                ft.ControlState.DISABLED: DISABLED_TEXT, ft.ControlState.DEFAULT: PRIMARY}))
+
+            def refrescar_cobro():
+                """Los dos botones cobran lo mismo: se habilitan juntos. En duda queda solo «Reintentar»."""
+                imprimir_btn.disabled = confirmar_btn.disabled
+                imprimir_btn.visible = not (op is not None and op.dudosa)
+                page.update()
+
+            fiado = panel_cliente_fiado(cliente_ticket, lambda: update_charge_state())
             # Fase AC: mixto = efectivo escrito aqui + el resto con tarjeta.
             mixto_efectivo = ft.TextField(
                 label="Monto en efectivo (el resto con tarjeta)", visible=False, color=TEXT, bgcolor=WHITE,
@@ -2618,14 +2748,6 @@ def main(page: ft.Page, restore=None):
                 descuento, msg, _estado = _desc_actual(subtotal_productos, tid)
                 return descuento, msg
 
-            def load_fiado_clientes():
-                fiado_cliente.options = [
-                    ft.DropdownOption(key=str(c["id"]), text=f'{c["nombre"]} · debe {fmt_money(c["saldo"])}')
-                    for c in backend.list_clientes_fiado()
-                ]
-                if cliente_ticket and not fiado_cliente.value:
-                    fiado_cliente.value = str(cliente_ticket)
-
             content = [_caps("Total"), total_lbl]
             if warnings:
                 detail = ", ".join(
@@ -2642,7 +2764,8 @@ def main(page: ft.Page, restore=None):
                         border_radius=8,
                     )
                 )
-            content += [desc_resumen, metodo, recibido, fiado_box, mixto_efectivo, status_lbl, propina_campo, aviso_op]
+            content += [desc_resumen, metodo, recibido, *([fiado.box] if "fiado" in metodo.tarjetas else []),
+                        mixto_efectivo, status_lbl, propina_campo, aviso_op]
 
             def update_charge_state():
                 descuento, desc_msg = descuento_actual()
@@ -2673,19 +2796,8 @@ def main(page: ft.Page, restore=None):
                 desc_resumen.visible = bool(desc_resumen.value)
                 desc_ok = descuento is not None and not _desc_pin_falta(descuento, estado_desc)
                 propina_campo.visible = propina_on and metodo.value != "fiado"
-                fiado_box.visible = metodo.value == "fiado"
-                # Una cosa o la otra: el bloque que no se está usando se
-                # atenúa y el activo lleva borde del tema.
-                escribiendo_nuevo = bool((fiado_nuevo.value or "").strip())
-                eligiendo_existente = bool(fiado_cliente.value) and not escribiendo_nuevo
-                bloque_existente.opacity = 0.45 if escribiendo_nuevo else 1.0
-                bloque_nuevo.opacity = 0.45 if eligiendo_existente else 1.0
-                bloque_existente.border = ft.Border.all(
-                    2 if eligiendo_existente else 1.2,
-                    PRIMARY if eligiendo_existente else BORDER)
-                bloque_nuevo.border = ft.Border.all(
-                    2 if escribiendo_nuevo else 1.2,
-                    PRIMARY if escribiendo_nuevo else BORDER)
+                fiado.box.visible = metodo.value == "fiado"
+                fiado.pintar()
                 mixto_efectivo.visible = metodo.value == "mixto"
                 if metodo.value == "mixto":
                     recibido.visible = False
@@ -2701,7 +2813,7 @@ def main(page: ft.Page, restore=None):
                     confirmar_btn.disabled = state["charging"] or not ok
                 elif metodo.value == "fiado":
                     recibido.visible = False
-                    con_cliente = bool(fiado_cliente.value) or bool((fiado_nuevo.value or "").strip())
+                    con_cliente = fiado.hay()
                     status_lbl.value = "" if con_cliente else "Elige o crea un cliente para fiar."
                     status_lbl.color = ERROR
                     confirmar_btn.disabled = state["charging"] or not con_cliente
@@ -2723,11 +2835,11 @@ def main(page: ft.Page, restore=None):
                     confirmar_btn.disabled = state["charging"] or not ok
                 if not desc_ok:
                     confirmar_btn.disabled = True
-                page.update()
+                refrescar_cobro()
 
             async def on_method_change(e):
-                if metodo.value == "fiado" and not fiado_cliente.options:
-                    load_fiado_clientes()
+                if metodo.value == "fiado" and not fiado.existente.options:
+                    fiado.cargar()
                 update_charge_state()
                 if metodo.value == "efectivo":
                     await recibido.focus()
@@ -2745,7 +2857,7 @@ def main(page: ft.Page, restore=None):
                 bgcolor=WHITE,
             )
 
-            async def confirmar(e):
+            async def confirmar(e, imprimir=False):
                 # Flag + boton deshabilitado: un doble clic (o Enter + clic)
                 # nunca cobra dos veces ni muestra errores del ticket nuevo.
                 if state["charging"]:
@@ -2762,24 +2874,21 @@ def main(page: ft.Page, restore=None):
                     # Enter con monto insuficiente: Flutter saca el foco del
                     # campo al enviar; se devuelve para que siga escribiendo.
                     if method == "efectivo":
-                        await recibido.focus()
+                        try:
+                            await recibido.focus()
+                        except RuntimeError:  # best-effort, como focus_search
+                            pass
                     return
                 state["charging"] = True
+                if not reintento:  # «Reintentar» conserva lo que se pidio la primera vez
+                    state["imprimir"] = imprimir
                 confirmar_btn.disabled = True
-                page.update()
+                refrescar_cobro()
                 try:
                     cliente_id = cliente_ticket
                     if method == "fiado":
-                        nuevo = (fiado_nuevo.value or "").strip()
-                        if reintento:
-                            pass  # ya se creo o eligio; el cobro se reenvia tal cual
-                        elif nuevo:
-                            cliente_id = op_cliente.ejecutar(backend.create_cliente_fiado, nuevo, fiado_tel.value)
-                            fiado_nuevo.value = ""  # un reintento no lo crea dos veces
-                            load_fiado_clientes()
-                            fiado_cliente.value = str(cliente_id)
-                        else:
-                            cliente_id = int(fiado_cliente.value)
+                        if not reintento:  # al reintentar ya se creo o eligio; se reenvia tal cual
+                            cliente_id = fiado.resolver(op_cliente)
                         if not reintento and cliente_id != cliente_ticket:
                             backend.set_ticket_cliente(tid, cliente_id)
                     # expected_total es el total mostrado al abrir el dialogo;
@@ -2805,9 +2914,9 @@ def main(page: ft.Page, restore=None):
                         aviso_op.visible = True
                         # Con el envio en duda no se cambia nada: reintentar pregunta por ese mismo cobro.
                         dlg.content.disabled = op.dudosa
-                        confirmar_btn.content = "Reintentar" if op.dudosa else "Confirmar"
+                        confirmar_btn.content = "Reintentar" if op.dudosa else TXT_SIN
                         confirmar_btn.disabled = False
-                        page.update()
+                        refrescar_cobro()
                         return
                     # No se sabe si la Caja 1 llego a cobrar: se cierra el cobro,
                     # se marca sin conexion y el ticket queda abierto. Al volver
@@ -2825,7 +2934,7 @@ def main(page: ft.Page, restore=None):
                     estado_desc["pin"] = ""  # el PIN no queda escrito tras un rechazo
                     if op is not None and not op.dudosa:  # contesto: no se cobro, se puede corregir
                         aviso_op.visible = dlg.content.disabled = False
-                        confirmar_btn.content = "Confirmar"
+                        confirmar_btn.content = TXT_SIN
                     update_charge_state()
                     if reintento and op.dudosa:
                         confirmar_btn.disabled = False  # sigue sin saberse: se puede volver a preguntar
@@ -2858,44 +2967,25 @@ def main(page: ft.Page, restore=None):
                 else:
                     descuentos_ticket.pop(tid, None)
                     after_charge(mesa)
-                show_sale_done(
+                aviso = show_sale_done(
                     sale_id,
                     charge_summary(sale_id, method, received - neto, sale_warnings),
                     received if method == "efectivo" else None,
                 )
+                if state.get("imprimir"):
+                    await print_sale(sale_id, received if method == "efectivo" else None, aviso)
 
-            def elegir_existente(e=None):
-                # Elegir uno existente limpia lo escrito para uno nuevo.
-                if fiado_cliente.value:
-                    fiado_nuevo.value = ""
-                    fiado_tel.value = ""
-                update_charge_state()
+            async def confirmar_e_imprimir(e):
+                await confirmar(e, imprimir=True)
 
-            def escribir_nuevo(e=None):
-                # Escribir uno nuevo deja el existente sin elegir.
-                if (fiado_nuevo.value or "").strip():
-                    fiado_cliente.value = None
-                update_charge_state()
-
-            def buscar_cliente_fiado(e=None):
-                def elegir(cliente_id):
-                    load_fiado_clientes()
-                    fiado_cliente.value = str(cliente_id)
-                    elegir_existente()
-
-                open_buscar_cliente(elegir)
-
-            fiado_buscar_btn.on_click = buscar_cliente_fiado
             metodo.on_change = on_method_change
             recibido.on_change = lambda e: update_charge_state()
-            fiado_cliente.on_select = elegir_existente
-            fiado_nuevo.on_change = escribir_nuevo
-            fiado_tel.on_change = lambda e: update_charge_state()
             mixto_efectivo.on_change = lambda e: update_charge_state()
             propina_campo.on_change = lambda e: update_charge_state()
             mixto_efectivo.on_submit = confirmar
             recibido.on_submit = confirmar
             confirmar_btn.on_click = confirmar
+            imprimir_btn.on_click = confirmar_e_imprimir
 
             def cancelar_cobro(e):
                 # Cambiar el descuento se hace en la tarjeta, antes de cobrar.
@@ -2903,11 +2993,13 @@ def main(page: ft.Page, restore=None):
                 refresh_ui()
 
             dlg.actions = [
-                confirmar_btn,
-                ft.TextButton("Cancelar", on_click=cancelar_cobro, style=ft.ButtonStyle(color=PRIMARY)),
+                imprimir_btn, confirmar_btn,
+                ft.TextButton("Cancelar (Esc)", on_click=cancelar_cobro, style=ft.ButtonStyle(color=PRIMARY)),
             ]
-            if cliente_ticket:
-                load_fiado_clientes()
+            dlg.data = {"cobrar_imprimir": confirmar_e_imprimir, "cobrar_sin_imprimir": confirmar,
+                        "cancelar_cobro": cancelar_cobro}  # F1, F2 y Esc (ver _atajos_teclado)
+            if cliente_ticket and "fiado" in metodo.tarjetas:
+                fiado.cargar()
             update_charge_state()
             open_dialog(dlg)
         except SinConexion:
@@ -2916,6 +3008,140 @@ def main(page: ft.Page, restore=None):
             page.update()
         except Exception as exc:
             show_message(f"Error al cobrar: {exc}")
+
+    # ---------- Dejar fiado (0.2.10): el ticket completo queda pendiente ----------
+    def open_fiar_dialog(e=None):
+        """Elegir o crear el cliente, ver como queda su deuda y confirmar. Cancelar no cambia nada."""
+        if blocked():
+            return
+        if backend.is_remote and not conn["online"]:
+            show_message("Sin conexión con la Caja 1. No se puede fiar hasta que vuelva.")
+            return
+        try:
+            tid = ensure_ticket()
+            items = backend.list_items(tid)
+            ticket_actual = backend.get_ticket(tid) or {}
+            subtotal = items_total(items)
+            if not items or subtotal <= 0:
+                show_message("El ticket está vacío.")
+                return
+            refresh_envases(tid)
+            env_neto = env_neto_cobro(items, env_state, None)
+            warnings = backend.stock_warnings_for_ticket(tid)
+            descuento, msg, estado_desc = _desc_actual(subtotal, tid)
+            if descuento is None or _desc_pin_falta(descuento, estado_desc):
+                show_message(msg or MSG_PIN_DESCUENTO)
+                return
+            _neto_prod, neto = totales_cobro(subtotal, descuento, env_neto)
+            fiado = panel_cliente_fiado(ticket_actual.get("cliente_fiado_id"), lambda: pintar())
+            fiado.cargar()
+        except SinConexion:
+            set_offline()
+            show_message("Sin conexión con la Caja 1. No se puede fiar hasta que vuelva.")
+            return
+        except ApiError as exc:
+            show_message(str(exc))
+            return
+        op, op_cliente = Intencion(), Intencion()
+        state, envio = {"enviando": False}, {}
+        anterior, compra, nueva = (ft.Text("", color=TEXT, font_family=MONO, weight=ft.FontWeight.W_700)
+                                   for _ in range(3))
+        nueva.size, nueva.color = 18, "#c0392b"
+
+        def fila(texto, valor, fuerte=False):
+            return ft.Row([ft.Text(texto, color=TEXT if fuerte else MUTED,
+                                   weight=ft.FontWeight.BOLD if fuerte else None), valor],
+                          alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
+
+        deuda_box = ft.Container(
+            content=ft.Column([fila("Deuda anterior", anterior), fila("Esta compra", compra),
+                               ft.Divider(height=1, color=BORDER), fila("Deuda nueva", nueva, True)],
+                              tight=True, spacing=3),
+            border=ft.Border.all(1.2, BORDER), border_radius=12, bgcolor=WHITE, expand=True,
+            padding=ft.Padding.symmetric(horizontal=12, vertical=8))
+        falta = ft.Text("Elige o crea un cliente para fiar.", color=ERROR)
+        aviso = ft.Text("", color=ERROR, visible=False)
+        # La deuda va arriba, al lado del total: abajo quedaba cortada en pantallas bajas.
+        content = [ft.Row([
+            ft.Column([_caps("Total a dejar fiado"),
+                       ft.Text(fmt_money(neto), color=TEXT, size=28, weight=ft.FontWeight.BOLD, font_family=MONO)],
+                      tight=True, spacing=4), deuda_box], spacing=14)]
+        partes = [f"Subtotal {fmt_money(subtotal)}"]
+        if descuento:
+            partes.append(f"Descuento -{fmt_money(descuento)}")
+        if env_neto:
+            partes.append(f"Envases {'+' if env_neto > 0 else '-'}{fmt_money(abs(env_neto))}")
+        if len(partes) > 1:
+            content.append(ft.Text(" · ".join(partes), color=TEXT, font_family=MONO))
+        if warnings:
+            content.append(ft.Container(
+                content=ft.Text("Atención, stock negativo tras fiar: "
+                                + ", ".join(warning_detail(w) for w in warnings)
+                                + ". Se puede confirmar igual.", color=WARN_TEXT),
+                bgcolor=WARN_BG, padding=8, border_radius=8))
+        content += [fiado.box, falta, aviso]
+        confirmar_btn = ft.FilledButton("Confirmar fiado", style=_state_style(PRIMARY, PRIMARY_TEXT))
+
+        def pintar():
+            fiado.pintar()
+            hay = fiado.hay()
+            falta.visible, deuda_box.visible = not hay, hay
+            anterior.value, compra.value = fmt_money(fiado.deuda()), fmt_money(neto)
+            nueva.value = fmt_money(fiado.deuda() + neto)
+            confirmar_btn.disabled = state["enviando"] or not hay
+            page.update()
+
+        def confirmar(e=None):
+            if state["enviando"] or confirmar_btn.disabled:
+                return
+            state["enviando"] = confirmar_btn.disabled = True  # doble toque: nunca fia dos veces
+            page.update()
+            reintento = op.dudosa
+            try:
+                if not reintento:  # al reintentar se reenvia exactamente lo mismo
+                    envio.clear()
+                    envio.update(expected_total=subtotal, cliente_fiado_id=fiado.resolver(op_cliente),
+                                 **descuento_kwargs(descuento, estado_desc))
+                sale_id, sale_warnings = op.ejecutar(backend.cobrar, tid, "fiado", **envio)
+            except (SinConexion, ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
+                state["enviando"] = False
+                pintar()
+                if _is_read_only_error(exc):
+                    aviso.value = read_only_message(exc)
+                else:
+                    aviso.value = op.mensaje(exc, "la venta quedó fiada", "la venta no se fió")
+                aviso.visible = True
+                dlg.content.disabled = op.dudosa  # con el envio en duda solo se puede reintentar lo mismo
+                confirmar_btn.content = "Reintentar" if op.dudosa else "Confirmar fiado"
+                confirmar_btn.disabled = not op.dudosa and not fiado.hay()
+                if isinstance(exc, SinConexion):
+                    set_offline()
+                elif not op.dudosa:
+                    refresh_ui()  # si el ticket cambio, que se vea el total nuevo detras
+                page.update()
+                return
+            close_dialog(dlg)
+            if not conn["online"]:
+                set_online()
+            descuentos_ticket.pop(tid, None)
+            after_charge(ticket_actual.get("table_name"))
+            show_sale_done(sale_id, charge_summary(sale_id, "fiado", 0, sale_warnings), None, "Venta fiada")
+
+        confirmar_btn.on_click = confirmar
+
+        def cancelar(e=None):
+            close_dialog(dlg)
+            if op.pudo_quedar:  # hubo un envio sin respuesta: mostrar como quedo de verdad
+                refresh_ui()
+
+        dlg = ft.AlertDialog(
+            modal=True, title=ft.Text("Dejar fiado", color=TEXT), bgcolor=WHITE,
+            content=ft.Column(content, tight=True, width=412, scroll=ft.ScrollMode.AUTO),
+            actions=[confirmar_btn, ft.TextButton("Cancelar", on_click=cancelar,
+                                                  style=ft.ButtonStyle(color=PRIMARY))])
+        dlg.data = {"cancelar_cobro": cancelar}  # Esc
+        pintar()
+        open_dialog(dlg)
 
     # ---------- Fase AS: devolver envases ----------
     def open_devolver_envases_dialog():
@@ -3383,6 +3609,18 @@ def main(page: ft.Page, restore=None):
         on_click=open_charge_dialog,
         style=_state_style(PRIMARY, PRIMARY_TEXT, radius=12),
         height=56,
+        disabled=True,  # hasta que haya sesion y ticket (paint_total_descuento)
+    )
+
+    # Fiar: contorno en vez de relleno, para no tocarlo creyendo que es Cobrar.
+    fiar_btn = ft.OutlinedButton(
+        content=ft.Text("Dejar fiado", size=15, weight=ft.FontWeight.W_700),
+        icon=ft.Icons.MENU_BOOK, on_click=open_fiar_dialog, height=48, visible=False,
+        style=ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=12),
+            side={ft.ControlState.DISABLED: ft.BorderSide(width=1, color=BORDER),
+                  ft.ControlState.DEFAULT: ft.BorderSide(width=2, color=PRIMARY)},
+            color={ft.ControlState.DISABLED: DISABLED_TEXT, ft.ControlState.DEFAULT: PRIMARY}),
     )
 
     # Reabre el aviso de la ultima venta para imprimir o enviar el comprobante.
@@ -3391,7 +3629,7 @@ def main(page: ft.Page, restore=None):
         icon=ft.Icons.RECEIPT_LONG,
         visible=False,
         on_click=lambda e: show_sale_done(
-            last_sale["sale_id"], last_sale["summary"], last_sale["received"]
+            last_sale["sale_id"], last_sale["summary"], last_sale["received"], last_sale["titulo"]
         ),
         style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
     )
@@ -3402,7 +3640,6 @@ def main(page: ft.Page, restore=None):
 
     close_turn_btn = ft.TextButton(
         "Cerrar turno",
-        icon=ft.Icons.LOCK_OUTLINE,
         on_click=_close_turn,
         style=ft.ButtonStyle(color=ERROR, shape=ft.RoundedRectangleBorder(radius=10)),
     )
@@ -3410,7 +3647,6 @@ def main(page: ft.Page, restore=None):
     # Fase AG: entradas y salidas de efectivo del turno (no son ventas).
     caja_mov_btn = ft.TextButton(
         "Movimiento de caja",
-        icon=ft.Icons.SWAP_VERT,
         on_click=lambda e: turnos_view.movimientos_caja_dialog(page, backend, read_only()),
         style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
     )
@@ -3430,15 +3666,15 @@ def main(page: ft.Page, restore=None):
                 desc_line_row,
                 _sum_row("Subtotal", subtotal_lbl),
                 _sum_row("Ítems", items_lbl),
-                ft.Container(height=4),
+                ft.Divider(height=5, thickness=1, color=BORDER),
                 last_receipt_btn,
-                caja_mov_btn,
-                close_turn_btn,
+                ft.Row([caja_mov_btn, close_turn_btn], spacing=0, wrap=False,
+                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
             ],
-            spacing=5,
+            spacing=2,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
-        padding=14,
+        padding=ft.Padding.symmetric(horizontal=12, vertical=9),
         width=270,
     )
     descuento_card = _card(
@@ -3447,47 +3683,33 @@ def main(page: ft.Page, restore=None):
                 ft.Row([_caps("Descuento"), ft.Container(expand=True),
                         ft.Text("opcional", color=MUTED, size=12)], spacing=4),
                 ft.Row(list(desc_chips.values()), spacing=6, wrap=True),
-                desc_valor_card, desc_motivo_card, desc_pin_card, desc_error_card,
+                ft.Row([desc_valor_card, desc_motivo_card], spacing=6),
+                ft.Row([desc_pin_card]), desc_error_card,
             ],
-            spacing=7,
+            spacing=6,
         ),
-        padding=12,
+        padding=ft.Padding.symmetric(horizontal=12, vertical=9),
         width=270,
     )
     cliente_row = ft.Container(
         content=ft.Row(
-            [ft.Text("Cliente:", color=MUTED, size=13.5, weight=ft.FontWeight.W_600),
-             cliente_nombre, cliente_deuda_pill, cliente_elegir_btn, cliente_buscar_btn,
+            [cliente_nombre, cliente_deuda_pill, cliente_elegir_btn, cliente_buscar_btn,
              cliente_nuevo_btn, cliente_quitar_btn],
-            spacing=6, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-        width=270, padding=ft.Padding.symmetric(horizontal=2, vertical=2),
+            spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        width=270, height=38, padding=ft.Padding.symmetric(horizontal=2),
     )
-    # Scroll + aire abajo: la pastilla Ayuda no tapa Cobrar en pantallas bajas.
+    # Lo de arriba se desplaza si no cabe; Cobrar y Dejar fiado quedan fijos abajo, siempre a la vista.
     right_col = ft.Column(
-        [summary_card, descuento_card, cliente_row, cobrar_btn,
-         ft.Text("El medio de pago se elige al cobrar: efectivo, tarjeta o transferencia.",
-                 color=MUTED, size=12),
-         ft.Container(height=84)],
-        width=270, spacing=12, scroll=ft.ScrollMode.AUTO,
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
-
-    # Vista Productos dentro de una tarjeta con titulo, como la maqueta.
-    productos_card = _card(
-        ft.Column(
-            [
-                ft.Text("Productos", size=22, weight=ft.FontWeight.BOLD, color=TEXT),
-                ft.Text(
-                    "Crea, edita y desactiva productos. El stock bajo se marca en rojo.",
-                    color=MUTED,
-                    size=13.5,
-                ),
-                productos_view,
-            ],
-            spacing=6,
-            expand=True,
-        ),
-        expand=True,
-    )
+        [ft.Column([summary_card, descuento_card, cliente_row], spacing=8, expand=True,
+                   scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+         cobrar_btn, fiar_btn],
+        width=270, spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    for _b in (last_receipt_btn, caja_mov_btn, close_turn_btn, cliente_elegir_btn, cliente_nuevo_btn,
+               cliente_quitar_btn):  # columna compacta: entera a la vista a 1366x768, sin bajar
+        _b.height = 32
+        _b.style = ft.ButtonStyle(
+            color=ERROR if _b is close_turn_btn else PRIMARY, text_style=ft.TextStyle(size=12.5),
+            padding=ft.Padding.symmetric(horizontal=8), shape=ft.RoundedRectangleBorder(radius=10))
 
     # El area central cambia entre el POS y la vista Productos sin
     # reconstruir nada: el ticket actual y la busqueda se conservan.
@@ -3522,18 +3744,55 @@ def main(page: ft.Page, restore=None):
     clientes_visible_inicial = True
 
     tabs_pintadas = {}
+    barra = {"nivel": 0, "lista": False}
+
+    def nivel_barra():
+        """0 = barra completa, 1 = pestañas sin icono, 2 = ventana chica. Asi «Cambiar usuario» y «Ayuda»
+        siempre caben (a 1366 de ancho la barra completa se salia por la derecha)."""
+        ancho = getattr(page, "width", None) or 1920
+        return 0 if ancho >= 1640 else 1 if ancho >= 1240 else 2
+
+    def ajustar_barra(e=None):
+        """Al partir, al cambiar el tamaño de la ventana y al cambiar los nombres."""
+        nivel = nivel_barra()
+        if e not in ("inicio", "nombres") and nivel == barra["nivel"]:
+            return
+        barra["nivel"] = nivel
+        fila = top_bar.content
+        fila.spacing = (6, 4, 0)[nivel]
+        fila.controls[1].width = (24, 8, 2)[nivel]
+        top_bar.padding = ft.Padding.symmetric(horizontal=(16, 12, 8)[nivel], vertical=10)
+        user_lbl.visible = nivel == 0
+        brand_sub.visible = nivel == 0
+        brand_user.visible = nivel > 0
+        for b in (users_btn, cambiar_btn, ayuda_btn):
+            b.style = ft.ButtonStyle(color=PRIMARY, padding=ft.Padding.symmetric(horizontal=(12, 10, 7)[nivel]))
+        users_btn.icon = None if nivel == 2 else ft.Icons.MANAGE_ACCOUNTS
+        cambiar_btn.icon = None if nivel == 2 else ft.Icons.SWITCH_ACCOUNT
+        # Un nombre de negocio o de usuario largo se corta con «…» en vez de empujar los botones afuera.
+        ancho = (None, 170, 112)[nivel]
+        for t in (brand_name, brand_user):
+            t.width = ancho if ancho and len(t.value or "") * (8.5 if t is brand_name else 6.2) > ancho else None
+        conn_corto = conn_badge.content.controls[1]
+        conn_corto.value = "Sin conexión con la Caja 1" if nivel == 0 else "Sin conexión"
+        conn_corto.visible = nivel < 2
+        paint_licencia_badge()  # «vence en N días»: en la barra si cabe; si no, en la franja de abajo
+        paint_tabs(current_view["name"])
+        if e not in ("inicio", "nombres"):
+            page.update()
 
     def paint_tabs(active):
+        nivel = barra["nivel"]
         for btn, name, label, icon in tabs:
             on = name == active
             insignia = (stock_bajo_state["n"], stock_bajo_state["critico"]) if name == "productos" else None
-            if tabs_pintadas.get(name) == (on, insignia):
+            if tabs_pintadas.get(name) == (on, insignia, nivel):
                 continue
-            tabs_pintadas[name] = (on, insignia)
+            tabs_pintadas[name] = (on, insignia, nivel)
             fg = PRIMARY_TEXT if on else MUTED
             controles = [
-                ft.Icon(icon, size=19, color=fg),
-                ft.Text(label, color=fg, weight=ft.FontWeight.BOLD, size=14),
+                ft.Icon(icon, size=19, color=fg, visible=nivel == 0),
+                ft.Text(label, color=fg, weight=ft.FontWeight.BOLD, size=13 if nivel == 2 else 14),
             ]
             if name == "productos" and stock_bajo_state["n"]:
                 controles.append(ft.Container(
@@ -3544,9 +3803,9 @@ def main(page: ft.Page, restore=None):
                     padding=ft.Padding.symmetric(horizontal=7, vertical=1),
                     tooltip=f'{stock_bajo_state["n"]} producto(s) con stock bajo',
                 ))
-            btn.content = ft.Row(controles, spacing=8, tight=True)
+            btn.content = ft.Row(controles, spacing=(8, 6, 4)[nivel], tight=True)
             btn.bgcolor = PRIMARY if on else None
-            btn.padding = ft.Padding.symmetric(horizontal=16, vertical=10)
+            btn.padding = ft.Padding.symmetric(horizontal=(16, 11, 7)[nivel], vertical=10)
 
     def refrescar_insignia_stock():
         """Insignia de stock bajo en Productos: ambar, roja si alguno llego a 0.
@@ -3578,9 +3837,10 @@ def main(page: ft.Page, restore=None):
             "last_sale": dict(last_sale),
             "search": search_input.value or "",
             "view": current_view["name"],
-            "desde": reportes_view.in_desde.value,
-            "hasta": reportes_view.in_hasta.value,
-            "cfg_fields": config_view.snapshot(),
+            # Una vista que nunca se abrio no tiene nada propio que conservar.
+            "desde": vistas["reportes"].in_desde.value if "reportes" in vistas else restore.get("desde"),
+            "hasta": vistas["reportes"].in_hasta.value if "reportes" in vistas else restore.get("hasta"),
+            "cfg_fields": vistas["config"].snapshot() if "config" in vistas else restore.get("cfg_fields"),
             "backend": backend,
             "licencia": licencia_state["r"],
         }
@@ -3594,7 +3854,8 @@ def main(page: ft.Page, restore=None):
         if core_session.es_developer():
             return
         new_name = (cfg.get("business_name") or "Mi POS").strip() or "Mi POS"
-        brand_name.value = new_name
+        brand_name.value = brand_name.tooltip = new_name
+        ajustar_barra("nombres")
         brand_initial.value = (new_name[:1] or "M").upper()
         nav_mes_btn.visible = tables_mode_on()
         nav_com_btn.visible = core_session.es_admin() and inventario_on(refrescar=True)
@@ -3616,18 +3877,18 @@ def main(page: ft.Page, restore=None):
     lic_banner_btn = ft.FilledButton("Confirmar la fecha", height=40, visible=False,
                                      style=_state_style(PRIMARY, PRIMARY_TEXT),
                                      on_click=lambda e: open_confirmar_fecha())
-    lic_banner_hueco = ft.Container(width=220, visible=False)  # ahi flota «Ayuda»: taparia el boton
     lic_banner = ft.Container(
-        content=ft.Row([lic_banner_icon, lic_banner_text, lic_banner_btn, lic_banner_hueco], spacing=8),
+        content=ft.Row([lic_banner_icon, lic_banner_text, lic_banner_btn], spacing=8),
         bgcolor=WARN_BG, padding=ft.Padding.symmetric(horizontal=16, vertical=8), visible=False,
     )
 
     def paint_licencia_badge():
         modo, aviso = lic_mode["modo"], lic_mode.get("aviso")
         lic_text.value = aviso or ""
-        lic_badge.visible = modo == "aviso" and bool(aviso)
-        lic_banner.visible = modo in ("gracia", core_licencia.SOLO_LECTURA)
-        lic_banner_btn.visible = lic_banner_hueco.visible = bloqueada_por_reloj()
+        por_vencer = modo == "aviso" and bool(aviso)
+        lic_badge.visible = por_vencer and barra["nivel"] == 0
+        lic_banner.visible = modo in ("gracia", core_licencia.SOLO_LECTURA) or (por_vencer and barra["nivel"] > 0)
+        lic_banner_btn.visible = bloqueada_por_reloj()
         if modo == core_licencia.SOLO_LECTURA:
             lic_banner_icon.name = ft.Icons.LOCK_OUTLINE
             lic_banner_icon.color = lic_banner_text.color = ERROR
@@ -3639,11 +3900,8 @@ def main(page: ft.Page, restore=None):
         # Botones de escritura del POS: deshabilitados en solo lectura.
         for b in (new_ticket_btn, delete_ticket_btn, common_btn, clear_btn):
             b.disabled = read_only()
-        productos_view.set_read_only(read_only() or not core_session.es_admin())
-        reportes_view.set_read_only(read_only())
-        clientes_view.set_read_only(read_only())
-        mesas_view.set_read_only(read_only())
-        compras_view.set_read_only(read_only())
+        for nombre in vistas:
+            sincronizar_solo_lectura(nombre)
 
     def bloqueada_por_reloj():
         return not backend.is_remote and core_licencia.bloqueada_por_reloj()
@@ -3681,7 +3939,8 @@ def main(page: ft.Page, restore=None):
                 return
             close_dialog(dlg)
             paint_licencia_badge()
-            config_view.refrescar_licencia()
+            if "config" in vistas:
+                vistas["config"].refrescar_licencia()
             refresh_ui()
             page.update()
             if read_only():
@@ -3728,17 +3987,66 @@ def main(page: ft.Page, restore=None):
         paint_licencia_badge()
         page.update()
 
-    # Vistas de la barra: se muestran dentro del area central (un Column).
-    reportes_view = ReportesView(page, _colors(), backend=backend)
-    config_view = ConfigView(page, _colors(), on_theme_change=change_theme, on_saved=on_config_saved, backend=backend,
-                             licencia=licencia_state["r"], on_licencia_change=on_licencia_change,
-                             on_restaurado=on_restaurado)
-    reportes_card = _card(
-        ft.Column([ft.Text("Reportes", size=22, weight=ft.FontWeight.BOLD, color=TEXT), reportes_view],
-                  spacing=6, expand=True),
-        expand=True,
-    )
-    config_card = _card(config_view, expand=True)
+    # ---------- Vistas de la barra ----------
+    # Cada una se arma la primera vez que se abre (0.2.10): al partir solo se necesita el POS, y armar
+    # las seis demoraba la primera pantalla (Configuración ademas consulta las impresoras de Windows).
+    vistas, tarjetas = {}, {}
+
+    def _titulo_vista(texto):
+        return ft.Text(texto, size=22, weight=ft.FontWeight.BOLD, color=TEXT)
+
+    def abrir_vista(nombre):
+        """La vista `nombre`, armandola si es la primera vez."""
+        if nombre in vistas:
+            return vistas[nombre]
+        contenido = None
+        if nombre == "productos":
+            # Al crear/editar/quitar un producto, la grilla del POS se actualiza.
+            v = ProductosView(page, on_products_changed=lambda: (
+                paint_chips_categorias(), refresh_grid(), refrescar_insignia_stock()), backend=backend)
+            contenido = ft.Column(
+                [_titulo_vista("Productos"),
+                 ft.Text("Crea, edita y desactiva productos. El stock bajo se marca en rojo.",
+                         color=MUTED, size=13.5), v], spacing=6, expand=True)
+        elif nombre == "reportes":
+            v = ReportesView(page, _colors(), backend=backend)
+            if restore.get("desde") is not None:
+                v.in_desde.value, v.in_hasta.value = restore["desde"], restore["hasta"]
+            contenido = ft.Column([_titulo_vista("Reportes"), v], spacing=6, expand=True)
+        elif nombre == "config":
+            v = ConfigView(page, _colors(), on_theme_change=change_theme, on_saved=on_config_saved,
+                           backend=backend, licencia=licencia_state["r"],
+                           on_licencia_change=on_licencia_change, on_restaurado=on_restaurado,
+                           on_llave=lambda: after_login())
+            if restore:
+                v.restore(restore.get("cfg_fields"))
+        elif nombre == "clientes":
+            v = ClientesView(page, _colors(), backend, fiados_enabled=fiados_enabled,
+                             on_usar_cliente=usar_cliente_en_ticket)
+        elif nombre == "compras":
+            v = ComprasView(page, _colors(), backend, on_stock_changed=refrescar_insignia_stock)
+        else:
+            v = MesasView(page, _colors(), backend, on_open=open_table_from_mesas)
+        vistas[nombre] = v
+        tarjetas[nombre] = _card(contenido or v, expand=True)
+        sincronizar_solo_lectura(nombre)
+        sincronizar_sesion(nombre)
+        return v
+
+    def sincronizar_solo_lectura(nombre):
+        if nombre == "productos":  # cajero/caja adicional: solo ver
+            vistas[nombre].set_read_only(read_only() or not core_session.es_admin() or backend.is_remote)
+        elif nombre != "config":
+            vistas[nombre].set_read_only(read_only())
+
+    def sincronizar_sesion(nombre):
+        """Lo que cada vista muestra u oculta segun quien entro."""
+        if nombre == "productos":
+            vistas[nombre].sync_telefono(inventario_on())  # QR solo admin en la Caja 1
+        elif nombre == "config":
+            vistas[nombre].refresh_boleta_session()
+            vistas[nombre].refresh_inventario_session()  # clave/QR solo admin local; nota en caja adicional
+
     def usar_cliente_en_ticket(cliente_id):
         """Desde la ficha de Clientes: lo deja elegido en la venta y vuelve al POS."""
         if blocked():
@@ -3753,26 +4061,17 @@ def main(page: ft.Page, restore=None):
             return
         apply_view("pos")
 
-    clientes_view = ClientesView(page, _colors(), backend, fiados_enabled=fiados_enabled,
-                                 on_usar_cliente=usar_cliente_en_ticket)
-    clientes_card = _card(clientes_view, expand=True)
-    compras_view = ComprasView(page, _colors(), backend, on_stock_changed=refrescar_insignia_stock)
-    compras_card = _card(compras_view, expand=True)
-
     async def open_table_from_mesas(name):
         """Fase AK: elegir una mesa en Mesas abre su cuenta en el POS."""
         if open_table(name):
             await show_view("pos")
-
-    mesas_view = MesasView(page, _colors(), backend, on_open=open_table_from_mesas)
-    mesas_card = _card(mesas_view, expand=True)
 
     def paint_session():
         """Fase W: pestañas y botones segun el rol de la sesion."""
         u = core_session.actual()
         admin = core_session.es_admin()
         dev = core_session.es_developer()
-        user_lbl.value = f'{u["nombre"]} · {u["rol"]}' if u else "Sin sesión"
+        user_lbl.value = brand_user.value = f'{u["nombre"]} · {u["rol"]}' if u else "Sin sesión"
         # Developer: sin permiso a nada más que Boleta electrónica.
         for btn, *_ in tabs:
             btn.visible = not dev
@@ -3782,14 +4081,15 @@ def main(page: ft.Page, restore=None):
         nav_mes_btn.visible = (not dev) and tables_mode_on()
         nav_fia_btn.visible = (not dev) and clientes_visible_inicial
         users_btn.visible = admin and not backend.is_remote  # los usuarios viven en la Caja 1
-        ayuda_pill.visible = not dev
-        paint_licencia_badge()
+        ayuda_btn.visible = not dev
+        if barra["lista"]:
+            ajustar_barra("nombres")  # incluye el aviso de licencia
+        else:
+            paint_licencia_badge()
         if dev:
             lic_badge.visible = False
-        productos_view.set_read_only(read_only() or not admin or backend.is_remote)  # cajero/caja adicional: solo ver
-        productos_view.sync_telefono(inventario_on())  # QR solo admin en la Caja 1
-        config_view.refresh_boleta_session()
-        config_view.refresh_inventario_session()  # clave/QR solo admin local; nota en caja adicional
+        for nombre in vistas:
+            sincronizar_sesion(nombre)
         if dev:
             apply_view("config")
         elif not admin and current_view["name"] in ("reportes", "config", "compras"):
@@ -3805,7 +4105,8 @@ def main(page: ft.Page, restore=None):
         # Refresco al tiro, sin reiniciar: Configuración sincronizada con lo
         # guardado (un Guardar posterior no pisa mesas/página/modo), pestaña
         # Mesas según el modo y vista inicial del perfil.
-        config_view.sincronizar_modo(cfg)
+        if "config" in vistas:  # si aun no se abre, leera lo guardado al armarse
+            vistas["config"].sincronizar_modo(cfg)
         paint_session()
         apply_view("mesas" if inicio_en_mesas() else "pos")
         page.update()
@@ -3814,7 +4115,7 @@ def main(page: ft.Page, restore=None):
     def _ir_a_cargar_licencia():
         _modo_dialogo_abierto["si"] = False
         apply_view("config")
-        config_view.mostrar_seccion("Licencia")
+        abrir_vista("config").mostrar_seccion("Licencia")
         page.update()
 
     def _dejar_modo_para_despues():
@@ -3854,6 +4155,13 @@ def main(page: ft.Page, restore=None):
             # ticket, grilla y la vista actual se cargan ahora. Tambien cubre
             # sesion vencida: Cambiar usuario y entrar de nuevo deja todo listo.
             apply_view(current_view["name"])
+        elif carga_inicial["pendiente"]:
+            t0 = time.perf_counter()
+            ensure_ticket()
+            apply_view("pos")
+            if inicio_en_mesas():
+                apply_view("mesas")  # Fase AK: el local abre en el salon
+            arranque.marca(f"catálogo y categorías cargados en {time.perf_counter() - t0:.2f} s (tras ingresar)")
         refresh_hoy()
         page.update()
         # Primer inicio: el admin elige el modo antes de abrir turno. No es
@@ -3879,12 +4187,24 @@ def main(page: ft.Page, restore=None):
             turnos_view.open_turn_dialog(page, lambda: page.update(), backend)
 
     async def _atajos_teclado(e):
-        accion = atajo_accion(getattr(e, "key", ""), any_dialog_open(), current_view["name"])
+        arriba = next((c for c in reversed(page.overlay) if isinstance(c, ft.AlertDialog) and c.open), None)
+        teclas = arriba.data if arriba is not None and isinstance(arriba.data, dict) else {}
+        accion = atajo_accion(getattr(e, "key", ""), any_dialog_open(), current_view["name"], bool(teclas))
         if accion == "buscar":
             await focus_search()
         elif accion == "cobrar":
             if not cobrar_btn.disabled:
                 open_charge_dialog(None)
+        elif accion == "productos":
+            await show_view("productos")
+        elif accion == "quitar_linea":
+            # Suprimir tambien borra letras: solo actua si no hay nada escrito ni otro campo en uso.
+            if linea_marcada["id"] is not None and not search_input.value and not escribiendo:
+                ask_delete_item(linea_marcada["id"])
+        elif accion in teclas:
+            r = teclas[accion](None)
+            if asyncio.iscoroutine(r):
+                await r
         elif accion == "cerrar_dialogo":
             for c in reversed(page.overlay):
                 if isinstance(c, ft.AlertDialog) and c.open and not c.modal:
@@ -3914,32 +4234,19 @@ def main(page: ft.Page, restore=None):
         current_view["name"] = name
         refrescar_insignia_stock()
         paint_tabs(name)
-        if name == "mesas":
-            content_area.controls = [mesas_card]
+        if name != "pos":
+            v = abrir_vista(name)
+            content_area.controls = [tarjetas[name]]
             tickets_box.visible = False
-            mesas_view.load_data(current_ticket_id)
-        elif name == "productos":
-            content_area.controls = [productos_card]
-            tickets_box.visible = False
-            productos_view.load_data()
-        elif name == "reportes":
-            content_area.controls = [reportes_card]
-            tickets_box.visible = False
-            reportes_view.load_data()
-        elif name == "config":
-            content_area.controls = [config_card]
-            tickets_box.visible = False
-        elif name == "clientes":
-            content_area.controls = [clientes_card]
-            tickets_box.visible = False
-            clientes_view.load_data()
-        elif name == "compras":
-            content_area.controls = [compras_card]
-            tickets_box.visible = False
-            compras_view.load_data()
+            if name == "mesas":
+                v.load_data(current_ticket_id)
+            elif name != "config":
+                v.load_data()
         else:
             content_area.controls = [main_col, right_col]
             tickets_box.visible = True
+            carga_inicial["pendiente"] = False
+            fiados_on(refrescar=True)
             paint_chips_categorias()
             refresh_grid()
             refresh_hoy()
@@ -3951,10 +4258,10 @@ def main(page: ft.Page, restore=None):
         # Salir de Configuración con cambios sin guardar pregunta antes:
         # Guardar / Descartar / Seguir editando (lo resuelve ConfigView).
         if (current_view["name"] == "config" and name != "config"
-                and config_view.hay_cambios_pendientes()):
+                and vistas["config"].hay_cambios_pendientes()):
             async def salir():
                 await show_view(name)
-            config_view.confirmar_salida(salir)
+            vistas["config"].confirmar_salida(salir)
             return
         # Clic responde al tiro: se pinta la pestaña y se cede el control
         # antes de cargar la vista (ninguna precarga el catálogo completo).
@@ -3963,7 +4270,7 @@ def main(page: ft.Page, restore=None):
         await asyncio.sleep(0.01)
         apply_view(name)
         if name == "productos":
-            await productos_view.focus_search()
+            await vistas["productos"].focus_search()
         elif name == "pos":
             await focus_search()
 
@@ -4006,7 +4313,11 @@ def main(page: ft.Page, restore=None):
     brand_initial = ft.Text(
         (business_name[:1] or "M").upper(), color=PRIMARY_TEXT, weight=ft.FontWeight.W_800, size=15
     )
-    brand_name = ft.Text(business_name, size=16, weight=ft.FontWeight.BOLD, color=TEXT)
+    brand_name = ft.Text(business_name, size=16, weight=ft.FontWeight.BOLD, color=TEXT, max_lines=1,
+                         overflow=ft.TextOverflow.ELLIPSIS, tooltip=business_name)
+    brand_sub = ft.Text("Punto de venta", size=11.5, color=MUTED)
+    brand_user = ft.Text("", size=11.5, color=MUTED, visible=False, max_lines=1,
+                         overflow=ft.TextOverflow.ELLIPSIS)  # quien atiende, en barra compacta
     brand = ft.Row(
         [
             ft.Container(
@@ -4018,12 +4329,19 @@ def main(page: ft.Page, restore=None):
                 alignment=ft.Alignment.CENTER,
             ),
             ft.Column(
-                [brand_name, ft.Text("Punto de venta", size=11.5, color=MUTED)],
+                [brand_name, brand_sub, brand_user],
                 spacing=0,
             ),
         ],
         spacing=10,
     )
+    # Ayuda vive en la barra, junto a «Cambiar usuario»: mismo lugar en todas las paginas y nunca
+    # encima del contenido (hasta la 0.2.9 flotaba y tapaba Cobrar en pantallas chicas).
+    cambiar_btn = ft.TextButton("Cambiar usuario", icon=ft.Icons.SWITCH_ACCOUNT, on_click=change_user,
+                                style=ft.ButtonStyle(color=PRIMARY))
+    ayuda_btn = ft.TextButton("Ayuda", icon=ft.Icons.HELP_OUTLINE, tooltip="Ayuda · Manual",
+                              on_click=lambda e: ayuda.abrir_ayuda(page, _colors()),
+                              style=ft.ButtonStyle(color=PRIMARY))
     top_bar = ft.Container(
         bgcolor=WHITE,
         border=ft.Border.only(bottom=ft.BorderSide(width=1, color=BORDER)),
@@ -4042,8 +4360,8 @@ def main(page: ft.Page, restore=None):
                 ft.Container(expand=True),
                 user_lbl,
                 users_btn,
-                ft.TextButton("Cambiar usuario", icon=ft.Icons.SWITCH_ACCOUNT, on_click=change_user,
-                              style=ft.ButtonStyle(color=PRIMARY)),
+                cambiar_btn,
+                ayuda_btn,
                 lic_badge,
                 conn_badge,
             ],
@@ -4051,41 +4369,10 @@ def main(page: ft.Page, restore=None):
         ),
     )
 
-    # Ayuda como pastilla flotante abajo a la derecha (maqueta 2 de Sofia):
-    # fuera de la barra de sesion, visible siempre para administrador y
-    # cajero en todas las paginas. No se usa FloatingActionButton: en Flet
-    # 1.1.2 es un circulo fijo y recorta el texto «? Ayuda». Pastilla propia
-    # en overlay; los dialogos se agregan despues y quedan encima. Sofia la
-    # dejo donde estaba, pero centrada en el container derecho del POS (la
-    # columna de total/Cobrar mide 270 y el area central tiene padding 16)
-    # y un poco mas grande para que se note. En otras paginas el container
-    # transparente de 270 sigue abajo a la derecha, centrado igual.
-    page.floating_action_button = None
-    ayuda_pill = ft.Container(
-        content=ft.FilledButton(
-            content=ft.Row(
-                [ft.Icon(ft.Icons.HELP_OUTLINE, size=23, color=PRIMARY_TEXT),
-                 ft.Text("Ayuda", size=16.5, weight=ft.FontWeight.W_700, color=PRIMARY_TEXT)],
-                spacing=8, tight=True,
-            ),
-            style=ft.ButtonStyle(
-                shape=ft.RoundedRectangleBorder(radius=999),
-                bgcolor=PRIMARY,
-                color=PRIMARY_TEXT,
-                padding=ft.Padding.symmetric(horizontal=26, vertical=17),
-                elevation=4,
-            ),
-            tooltip="Ayuda · Manual",
-            on_click=lambda e: ayuda.abrir_ayuda(page, _colors()),
-        ),
-        width=270,
-        right=16,
-        bottom=24,
-        alignment=ft.Alignment.CENTER,
-    )
-    page.overlay.append(ayuda_pill)
-
-    page.add(
+    ajustar_barra("inicio")
+    barra["lista"] = True
+    page.on_resize = ajustar_barra
+    raiz = (
         ft.Column(
             [
                 top_bar,
@@ -4102,15 +4389,20 @@ def main(page: ft.Page, restore=None):
             spacing=0,
         )
     )
+    if listo is None:
+        page.add(raiz)
+    else:
+        # Sin pintar todavia: sale «Abriendo Mi POS…» y entran juntos la app y el ingreso.
+        page.controls[:] = [raiz]
 
     # Si la Caja 1 esta apagada al abrir, la caja cliente abre igual y muestra
     # "sin conexion" (no hay modo offline: espera y deja reintentar).
-    # QA 0.2.2: en caja adicional sin sesion no se toca ningun endpoint de
-    # negocio (exigen token de login); after_login carga ticket y vistas.
+    # Sin sesion no se carga nada del negocio: en caja adicional los endpoints exigen token de login
+    # (QA 0.2.2) y en la Caja 1 solo atrasaria el ingreso (0.2.10). after_login carga ticket y vistas.
     _dev_inicio = core_session.es_developer()
-    _sin_sesion_remota = backend.is_remote and core_session.actual() is None
+    _sin_sesion = core_session.actual() is None
     try:
-        if not _dev_inicio and not _sin_sesion_remota:
+        if not _dev_inicio and not _sin_sesion:
             ensure_ticket()
     except SinConexion:
         set_offline()
@@ -4119,32 +4411,32 @@ def main(page: ft.Page, restore=None):
             raise
         set_offline(str(exc))
     search_input.value = restore.get("search", "")
-    if not _dev_inicio and not _sin_sesion_remota:
+    if not _dev_inicio and not _sin_sesion:
+        carga_inicial["pendiente"] = False
         paint_chips_categorias()  # si no, faltaban hasta volver a entrar al POS
         refresh_grid()
         refresh_hoy()
         refresh_ui()
     if restore:
         last_receipt_btn.visible = bool(last_sale)
-        if restore.get("desde") is not None:
-            reportes_view.in_desde.value = restore["desde"]
-            reportes_view.in_hasta.value = restore["hasta"]
-        config_view.restore(restore.get("cfg_fields"))
-        if restore.get("view") and restore["view"] != "pos" and not _sin_sesion_remota:
+        if restore.get("view") and restore["view"] != "pos" and not _sin_sesion:
             apply_view(restore["view"])
         page.update()
-    elif inicio_en_mesas() and not _sin_sesion_remota:
+    elif inicio_en_mesas() and not _sin_sesion:
         apply_view("mesas")  # Fase AK: el local abre en el salon
     # Fase W: sin sesion no se vende. La sesion sobrevive al cambio de tema.
     paint_session()
-    page.update()
     if core_session.actual() is None:
+        # Sin repintar antes: el ingreso se pinta junto con la caja, que sola se veia un instante.
         usuarios_view.require_session(page, backend, after_login)
+    else:
+        page.update()
+    return right_col.controls[0]
 
 
 if __name__ == "__main__":
     # Escritorio por defecto. "--web" abre la app en el navegador (prueba en vivo).
     if "--web" in sys.argv:
-        ft.run(main, view=ft.AppView.WEB_BROWSER, port=8551)
+        ft.run(arranque.iniciar, view=ft.AppView.WEB_BROWSER, port=8551)
     else:
-        ft.run(main)
+        ft.run(arranque.iniciar)

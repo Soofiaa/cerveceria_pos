@@ -505,12 +505,12 @@ def test_dte_envia_kilos_con_tres_decimales(temp_db, tmp_path, monkeypatch):
     assert dte.cantidad_kilos(1500) == 1.5 and dte.cantidad_kilos(2000) == 2 and dte.cantidad_kilos(1) == 0.001
 
 
-def test_comprobante_muestra_kilos_y_precio_por_kilo(temp_db):
+def test_comprobante_muestra_kilos(temp_db):
     sale_id = _vender(_peso(stock=1000), 350)
     data = bol.build_receipt(sale_id, cfg={"business_name": "Minimarket"})
     assert data["items"][0]["sale_mode"] == "peso"
     texto = "\n".join(t for t, _ in bol.receipt_blocks(data))
-    assert "0,350 kg x $9.990/kg" in texto and "$3.497" in texto
+    assert "0,350 kg " in texto and "$3.497" in texto
 
 
 # ---------- UI Flet ----------
@@ -552,7 +552,7 @@ def _pos(page):
     content_area = root.controls[1].controls[1].content
     search = content_area.controls[0].controls[0].content.controls[0].controls[0]
     table = next(c for c in _walk(content_area) if isinstance(c, ft.DataTable))
-    summary = content_area.controls[1].controls[0].content
+    summary = content_area.controls[1].controls[0].controls[0].content
     return search, table, summary
 
 

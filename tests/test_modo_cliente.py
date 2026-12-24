@@ -101,11 +101,11 @@ def _area(page):
 
 
 def _summary(page):
-    return _area(page).controls[1].controls[0].content
+    return _area(page).controls[1].controls[0].controls[0].content
 
 
 def _cobrar_btn(page):
-    return _area(page).controls[1].controls[3]  # Cobrar, bajo Descuento y Cliente
+    return _area(page).controls[1].controls[1]  # Cobrar, bajo Descuento y Cliente
 
 
 def _search_input(page):

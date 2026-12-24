@@ -50,3 +50,20 @@ def fmt_fecha_hora(valor) -> str:
         return ""
     d = _parse_fecha(valor)
     return d.strftime("%d-%m-%Y %H:%M") if d else valor
+
+
+def fmt_rut(valor) -> str:
+    """'76123456-0' o '761234560' -> '76.123.456-0'. Sin guion solo si el digito verificador calza (si no,
+    podria faltarle justo ese digito). Lo que no es un RUT claro vuelve como estaba, sin espacios a los lados."""
+    texto = str(valor or "").strip()
+    limpio = "".join(texto.split()).replace(".", "").upper()
+    cuerpo, guion, dv = limpio.partition("-")
+    if not guion:
+        cuerpo, dv = limpio[:-1], limpio[-1:]
+    if not (cuerpo.isascii() and cuerpo.isdigit() and 7 <= len(cuerpo) <= 8 and len(dv) == 1 and dv in "0123456789K"):
+        return texto
+    if not guion:
+        suma = sum(int(d) * (2 + i % 6) for i, d in enumerate(reversed(cuerpo)))
+        if "0123456789K"[(11 - suma % 11) % 11] != dv:
+            return texto
+    return f"{int(cuerpo):,}".replace(",", ".") + f"-{dv}"

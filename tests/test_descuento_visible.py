@@ -48,12 +48,12 @@ def _campo(page, label):
 
 
 def _cobrar(page):
-    return _area(page).controls[1].controls[3]
+    return _area(page).controls[1].controls[1]
 
 
 def _total(page):
     return next(c for c in _recorrer(page.controls)
-                if isinstance(c, ft.Text) and c.size == 40)
+                if isinstance(c, ft.Text) and c.size == 34)
 
 
 def _textos(page):
@@ -91,7 +91,7 @@ def test_chips_actualizan_total_boton_y_linea_verde(temp_db, tmp_path, monkeypat
     assert subtotal.style.decoration == ft.TextDecoration.LINE_THROUGH
 
     _chip(page, "Otro %").on_click(None)
-    valor = _campo(page, "Porcentaje (%)")
+    valor = _campo(page, "Valor (%)")
     assert valor.visible is True
     valor.value = "20"
     valor.on_change(None)
@@ -179,8 +179,8 @@ def test_cobro_hereda_sin_duplicar_y_limpia_tras_venta(temp_db, tmp_path, monkey
                     and c.label == "Monto recibido")
     recibido.value = "2.700"
     recibido.on_change(None)
-    assert dlg.actions[0].disabled is False
-    asyncio.run(dlg.actions[0].on_click(None))
+    assert dlg.actions[1].disabled is False
+    asyncio.run(dlg.actions[1].on_click(None))
     assert _venta()[:4] == (3000, 2700, 300, "Cliente frecuente")
     # Ticket nuevo: sin descuento arrastrado.
     assert _total(page).value == "$0"
@@ -196,7 +196,7 @@ def test_cancelar_cobro_no_cambia_la_tarjeta(temp_db, tmp_path, monkeypatch):
     _cobrar(page).on_click(None)
     dlg = _dialogs(page)[-1]
     _sin_controles_descuento(dlg)
-    dlg.actions[1].on_click(None)  # Cancelar
+    dlg.actions[2].on_click(None)  # Cancelar
     assert _total(page).value == "$2.700"
     assert "−10%" in _textos(page)
 
@@ -222,8 +222,8 @@ def test_cajero_sin_pin_no_cobra_y_con_pin_autoriza(temp_db, tmp_path, monkeypat
                     and c.label == "Monto recibido")
     recibido.value = "2.700"
     recibido.on_change(None)
-    assert dlg.actions[0].disabled is False
-    asyncio.run(dlg.actions[0].on_click(None))
+    assert dlg.actions[1].disabled is False
+    asyncio.run(dlg.actions[1].on_click(None))
     assert _venta() == (3000, 2700, 300, None, jefa)
 
 
@@ -277,7 +277,7 @@ def test_dividir_por_consumo_monto_fijo_no_se_aplica_dos_veces(temp_db, tmp_path
                     and c.label == "Monto recibido")
     recibido.value = "2.500"
     recibido.on_change(None)
-    asyncio.run(cobro.actions[0].on_click(None))
+    asyncio.run(cobro.actions[1].on_click(None))
     assert _venta()[:3] == (3000, 2500, 500)
     # El resto ($1.000) ya no lleva el monto fijo otra vez.
     assert _total(page).value == "$1.000"
@@ -300,7 +300,7 @@ def test_cajero_sin_pin_cuadro_bloqueado_con_mensaje(temp_db, tmp_path, monkeypa
                     and c.label == "Monto recibido")
     recibido.value = "2.700"
     recibido.on_change(None)
-    assert dlg.actions[0].disabled is True
+    assert dlg.actions[1].disabled is True
 
 
 def test_cajero_sin_pin_dividir_por_monto_bloqueado(temp_db, tmp_path, monkeypatch):

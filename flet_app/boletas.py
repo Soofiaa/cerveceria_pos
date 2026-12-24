@@ -33,8 +33,8 @@ from core import config as core_config
 from core import db_manager
 from core import dte_service as dte
 from core import sales_service as ss
-from core.utils_format import fmt_fecha_hora, fmt_money
-from core.venta_peso import fmt_precio, fmt_qty
+from core.utils_format import fmt_fecha_hora, fmt_money, fmt_rut
+from core.venta_peso import fmt_qty
 
 PAY_LABELS = {
     "efectivo": "Efectivo",
@@ -46,8 +46,8 @@ PAY_LABELS = {
     "dividido": "Cuenta dividida",
 }
 
-DOC_TITLE = "COMPROBANTE DE VENTA"
-DOC_DISCLAIMER = "Documento no válido como boleta tributaria"
+DOC_TITLE = "Comprobante de venta"
+DOC_DISCLAIMER = "No válido como boleta tributaria"
 THANKS = "¡Gracias por su compra!"
 DTE_SIMULADO = "DOCUMENTO SIMULADO — SIN VALOR TRIBUTARIO"
 
@@ -155,7 +155,8 @@ def get_sale(sale_id):
         cur = con.cursor()
         cur.execute(
             "SELECT id, created_at, subtotal, total, pay_method, status, COALESCE(descuento, 0), descuento_motivo, "
-            "COALESCE(redondeo, 0), COALESCE(deposito_envases, 0), COALESCE(devolucion_envases, 0), propina "
+            "COALESCE(redondeo, 0), COALESCE(deposito_envases, 0), COALESCE(devolucion_envases, 0), propina, "
+            "monto_efectivo, monto_tarjeta "
             "FROM sales WHERE id=?",
             (int(sale_id),),
         )
@@ -175,6 +176,8 @@ def get_sale(sale_id):
         "deposito_envases": int(r[9]),
         "devolucion_envases": int(r[10]),
         "propina": int(r[11]),
+        "monto_efectivo": r[12],
+        "monto_tarjeta": r[13],
     }
 
 
@@ -195,7 +198,7 @@ def build_receipt(sale_id, received=None, cfg=None):
     data = {
         # str(): un telefono escrito como numero en config.json no debe romper el comprobante.
         "business_name": str(cfg.get("business_name") or "Mi POS").strip() or "Mi POS",
-        "rut": str(cfg.get("rut") or "").strip(),
+        "rut": fmt_rut(cfg.get("rut")),
         "address": str(cfg.get("address") or "").strip(),
         "phone": str(cfg.get("phone") or "").strip(),
         "sale_id": sale["id"],
@@ -226,6 +229,8 @@ def build_receipt(sale_id, received=None, cfg=None):
         "change": None,
         # Fase AM: pagadores de una venta dividida por monto ([] en las demas).
         "pagos": ss.pagos_de_venta(sale_id),
+        "mixto": ([["Efectivo", int(sale["monto_efectivo"] or 0)], ["Tarjeta", int(sale["monto_tarjeta"] or 0)]]
+                  if method == "mixto" else []),
     }
     doc = dte.documento_de_venta(sale["id"])
     data["dte_estado"] = doc["estado"] if doc else None
@@ -236,52 +241,55 @@ def build_receipt(sale_id, received=None, cfg=None):
     return data
 
 
-def receipt_blocks(data, cols=42):
-    """Lineas del comprobante con estilo: (texto, estilo).
+def _juntar(partes, cols):
+    """Une los datos del negocio con « · »; si no caben, baja de linea entre dato y dato."""
+    lineas = []
+    for parte in partes:
+        for trozo in textwrap.wrap(parte, cols):
+            if lineas and trozo == parte and len(lineas[-1]) + 3 + len(trozo) <= cols:
+                lineas[-1] += " · " + trozo
+            else:
+                lineas.append(trozo)
+    return lineas
 
-    Estilos: "center", "bold_center", "big_center", "left", "bold_left",
-    "rule". Se usan igual para ESC/POS, impresora Windows, PDF y correo.
+
+def receipt_blocks(data, cols=42):
+    """Lineas del comprobante con estilo: (texto, estilo). Diseño compacto elegido por Sofia (0.2.10).
+
+    Estilos: "big_center" (negocio), "small_center", "center", "left", "total", "rule" (punteado)
+    y "thick" (grueso). Se usan igual para ESC/POS, impresora Windows, PDF y correo.
+    No lleva el numero de venta en ninguna parte.
     """
     out = []
 
     def center(text, style="center"):
-        for chunk in textwrap.wrap(text, cols) or [""]:
+        for chunk in textwrap.wrap(text, cols):
             out.append((chunk.center(cols).rstrip(), style))
 
     def pair(left, right, style="left"):
-        space = cols - len(left) - len(right)
-        if space < 1:
-            out.append((left[:cols], style))
-            out.append((right.rjust(cols), style))
-        else:
-            out.append((left + " " * space + right, style))
+        """Texto a la izquierda y monto a la derecha. Un texto largo sigue abajo, sin entrar a la
+        columna del monto."""
+        primera, *resto = textwrap.wrap(left, max(1, cols - len(right) - 1)) or [""]
+        out.append((primera + right.rjust(cols - len(primera)), style))
+        out.extend((chunk, style) for chunk in resto)
 
-    rule = ("-" * cols, "rule")
-
-    # Encabezado: solo las lineas con valor (nunca una linea en blanco ni
-    # "RUT:" vacio). `or ""` cubre campos ausentes o null en config.json.
+    # Encabezado: solo los datos con valor. `or ""` cubre campos ausentes o null en config.json.
     def field(key):
         return str(data.get(key) or "").strip()
 
     center(field("business_name") or "Mi POS", "big_center")
-    if field("rut"):
-        center(f"RUT: {field('rut')}")
-    if field("address"):
-        center(field("address"))
-    if field("phone"):
-        center(f"Tel: {field('phone')}")
-    out.append(rule)
-    center(DOC_TITLE, "bold_center")
-    center(DOC_DISCLAIMER)
-    out.append(rule)
-    pair(f"N° {data['sale_id']}", fmt_fecha_hora(data["created_at"]))
-    out.append(rule)
+    negocio = [f"RUT {field('rut')}" if field("rut") else "", field("address"), field("phone")]
+    for linea in _juntar([x for x in negocio if x], cols):
+        center(linea, "small_center")
+    center(DOC_TITLE, "small_center")
+    center(DOC_DISCLAIMER, "small_center")
+    center(fmt_fecha_hora(data["created_at"]))
+    out.append(("-" * cols, "rule"))
     for it in data["items"]:
-        for chunk in textwrap.wrap(it["name"], cols) or [""]:
-            out.append((chunk, "left"))
         modo = it.get("sale_mode") or "unidad"
-        pair(f"  {fmt_qty(it['qty'], modo)} x {fmt_precio(it['unit_price'], modo)}", fmt_money(it["line_total"]))
-    out.append(rule)
+        cantidad = fmt_qty(it["qty"], modo)
+        pair(f"{it['name']} {cantidad}" if modo == "peso" else f"{cantidad} x {it['name']}",
+             fmt_money(it["line_total"]))
     if any(data.get(k) for k in ("descuento", "redondeo", "deposito_envases", "devolucion_envases", "propina")):
         pair("Subtotal", fmt_money(data["subtotal"]))
     if data.get("descuento"):
@@ -297,14 +305,17 @@ def receipt_blocks(data, cols=42):
         # Fase AJ: con signo; + delante si sube (fmt_money ya pone el - si baja).
         r = int(data["redondeo"])
         pair("Redondeo", ("+" if r > 0 else "") + fmt_money(r))
-    pair("TOTAL", fmt_money(data["total"]), "bold_left")
-    pair("Medio de pago", data["pay_label"])
+    out.append(("=" * cols, "thick"))
+    pair("TOTAL", fmt_money(data["total"]), "total")
+    if data["received"] is not None:
+        out.append((f"{data['pay_label']} · Recibido {fmt_money(data['received'])}", "left"))
+        out.append((f"Vuelto {fmt_money(data['change'])}", "left"))
+    else:
+        out.append((data["pay_label"], "left"))
+    for nombre, monto in data.get("mixto") or []:
+        pair(f"  {nombre}", fmt_money(monto))
     for p in data.get("pagos") or []:
         pair(f"  {p['orden']}. {PAY_LABELS.get(p['medio'], p['medio'])}", fmt_money(p["monto"]))
-    if data["received"] is not None:
-        pair("Recibido", fmt_money(data["received"]))
-        pair("Vuelto", fmt_money(data["change"]))
-    out.append(rule)
     center(THANKS)
     if data.get("dte_estado") == "simulada":
         center(DTE_SIMULADO)
@@ -318,41 +329,74 @@ def receipt_text(data, cols=42):
 
 
 # ---------- PDF ----------
+def nombre_archivo(data):
+    """comprobante_24-12-2026_14-30-05.pdf: con la fecha de la venta, nunca con su numero."""
+    sello = re.sub(r"[^0-9]+", "-", str(data.get("created_at") or "")).strip("-")
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})-?(.*)", sello)
+    if m:
+        sello = f"{m[3]}-{m[2]}-{m[1]}" + (f"_{m[4]}" if m[4] else "")
+    return f"comprobante_{sello}.pdf" if sello else "comprobante.pdf"
+
+
 def build_pdf(data, path=None, paper_mm=80):
     """Guarda el comprobante como PDF de ancho ticket y devuelve la ruta."""
     from fpdf import FPDF
-    from fpdf.enums import XPos, YPos
 
     cols = COLS_BY_PAPER.get(int(paper_mm), 42)
     blocks = receipt_blocks(data, cols)
-    line_h = 4.2
-    height = 14 + line_h * (len(blocks) + 2)
-    pdf = FPDF(orientation="P", unit="mm", format=(float(paper_mm), max(height, 60.0)))
-    pdf.set_auto_page_break(False)
-    pdf.set_margins(3, 5, 3)
-    pdf.add_page()
-    pdf.set_title(f"Comprobante de venta {data['sale_id']}")
-    # Courier: monoespaciada, asi las columnas quedan alineadas.
-    width = float(paper_mm) - 6
+    line_h, margen = 4.0, 2.0
     font_size = 7.6 if cols >= 42 else 7.2
-    for text, style in blocks:
-        bold = style in ("bold_center", "bold_left", "big_center")
-        size = font_size + (2.4 if style == "big_center" else 0)
-        pdf.set_font("Courier", "B" if bold else "", size)
-        safe = text.encode("latin-1", "replace").decode("latin-1")
-        # Courier es de ancho fijo: un nombre largo en letra grande se sale
-        # del papel y queda cortado. Se achica la letra hasta que quepa.
-        avail = width - 2 * pdf.c_margin
-        text_w = pdf.get_string_width(safe)
-        if text_w > avail:
-            # Hacia abajo a 2 decimales: el PDF guarda el tamano con 2 decimales
-            # y redondear al mas cercano lo dejaba 0,009 mm sobre el limite.
-            pdf.set_font_size(math.floor(size * avail / text_w * 100) / 100)
-        pdf.cell(width, line_h, safe, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    # Papel justo para el contenido: sin alto minimo ni aire arriba.
+    altos = [line_h * _ESCALA.get(style, 1.0) if style in ("total", "big_center") else line_h
+             for _text, style in blocks]
+    pdf = FPDF(orientation="P", unit="mm", format=(float(paper_mm), sum(altos) + 2 * margen))
+    pdf.set_auto_page_break(False)
+    pdf.set_margins(3, margen, 3)
+    pdf.add_page()
+    pdf.set_title("Comprobante de venta")
+    pdf.c_margin = 0
+    # Courier: monoespaciada, asi las columnas quedan alineadas. Se deja el mismo aire a los lados.
+    x0 = 4.0
+    width = float(paper_mm) - 2 * x0
+    font_size = math.floor(min(font_size, width / 25.4 * 72 / (cols * 0.6)) * 100) / 100
+    ancho_texto = cols * 0.6 * font_size / 72 * 25.4
+    x0 = (float(paper_mm) - ancho_texto) / 2  # en 80 mm quedaba cargado a la izquierda
+    y = margen
+    for (text, style), alto in zip(blocks, altos):
+        bold = style in _NEGRITAS
+        size = font_size * _ESCALA.get(style, 1.0)
+        for trozo, lado in _trozos(text, style):
+            pdf.set_font("Courier", "B" if bold else "", size)
+            safe = trozo.encode("latin-1", "replace").decode("latin-1")
+            text_w = pdf.get_string_width(safe)
+            if text_w > ancho_texto:
+                # Hacia abajo a 2 decimales: el PDF guarda el tamano con 2 decimales.
+                pdf.set_font_size(math.floor(size * ancho_texto / text_w * 100) / 100)
+                text_w = pdf.get_string_width(safe)
+            x = x0 + {"i": 0, "c": (ancho_texto - text_w) / 2, "d": ancho_texto - text_w}[lado]
+            pdf.set_xy(max(0, x), y)
+            pdf.cell(text_w, alto, safe)
+        y += alto
     if path is None:
-        path = os.path.join(boletas_dir(), f"comprobante_{data['sale_id']}.pdf")
+        path = os.path.join(boletas_dir(), nombre_archivo(data))
     pdf.output(path)
     return path
+
+
+# Tamaño de letra por estilo (1 = normal). Lo chico es del encabezado; lo grande, negocio y TOTAL.
+_ESCALA = {"small_center": 0.85, "big_center": 1.25, "total": 1.4}
+_NEGRITAS = ("big_center", "total", "thick")
+
+
+def _trozos(text, style):
+    """[(texto, lado)] para dibujar una linea con letra de cualquier tamaño: "c"entro, "i"zquierda o
+    "d"erecha. El TOTAL va en dos partes: agrandado de una pieza se saldria del papel."""
+    if style.endswith("center"):
+        return [(text.strip(), "c")]
+    if style == "total" and len(text.split()) == 2:
+        nombre, monto = text.split()
+        return [(nombre, "i"), (monto, "d")]
+    return [(text, "i")]
 
 
 # ---------- ESC/POS ----------
@@ -368,14 +412,14 @@ def escpos_bytes(data, cols=42):
     for text, style in receipt_blocks(data, cols):
         align = 1 if style.endswith("center") else 0
         buf += ESC + b"a" + bytes([align])
-        buf += ESC + b"E" + bytes([1 if style.startswith("bold") or style == "big_center" else 0])
-        buf += GS + b"!" + bytes([0x11 if style == "big_center" else 0x00])
+        buf += ESC + b"E" + bytes([1 if style in _NEGRITAS else 0])
+        # Negocio y TOTAL en doble alto (no doble ancho): se ven grandes y caben todas las columnas.
+        buf += GS + b"!" + bytes([0x01 if style in ("big_center", "total") else 0x00])
+        # Letra chica de la impresora (fuente B) para el encabezado.
+        buf += ESC + b"M" + bytes([1 if style == "small_center" else 0])
         line = text.strip() if align == 1 else text
-        if style == "big_center":
-            # Doble ancho: caben la mitad de columnas.
-            line = line[: max(1, cols // 2)]
         buf += line.encode("cp850", "replace") + b"\n"
-    buf += GS + b"!" + bytes([0]) + ESC + b"E" + bytes([0]) + ESC + b"a" + bytes([0])
+    buf += GS + b"!" + bytes([0]) + ESC + b"M" + bytes([0]) + ESC + b"E" + bytes([0]) + ESC + b"a" + bytes([0])
     buf += ESC + b"d" + bytes([4])  # avanzar 4 lineas
     buf += GS + b"V" + bytes([66, 0])  # corte parcial
     return bytes(buf)
@@ -455,16 +499,31 @@ def print_windows_gdi(data, printer_name, cols=42):
         max_h = int(dpi_y * 10 / 72)
         fit_h = int(horz / (cols * 0.56))
         height = max(8, min(max_h, fit_h))
-        regular = win32ui.CreateFont({"name": "Consolas", "height": -height, "weight": 400})
-        bold = win32ui.CreateFont({"name": "Consolas", "height": -height, "weight": 700})
-        dc.StartDoc(f"Comprobante {data['sale_id']}")
+        fuentes = {}
+
+        def fuente(style, factor=1.0):
+            alto = max(6, int(height * _ESCALA.get(style, 1.0) * factor))
+            clave = (alto, style in _NEGRITAS)
+            if clave not in fuentes:
+                fuentes[clave] = win32ui.CreateFont({"name": "Consolas", "height": -alto,
+                                                     "weight": 700 if clave[1] else 400})
+            return fuentes[clave]
+
+        dc.StartDoc("Comprobante de venta")
         dc.StartPage()
-        y = int(height * 0.5)
-        line_h = int(height * 1.25)
+        dc.SelectObject(fuente("left"))
+        ancho = min(horz, dc.GetTextExtent("0" * cols)[0])
+        # Parte en el primer punto imprimible: el blanco que quede arriba lo ponen la impresora y su driver.
+        y = 0
         for text, style in blocks:
-            dc.SelectObject(bold if style.startswith("bold") or style == "big_center" else regular)
-            dc.TextOut(0, y, text)
-            y += line_h
+            for trozo, lado in _trozos(text, style):
+                dc.SelectObject(fuente(style))
+                w = dc.GetTextExtent(trozo)[0]
+                if w > ancho:  # un nombre de negocio largo se achica, no se corta
+                    dc.SelectObject(fuente(style, ancho / w))
+                    w = dc.GetTextExtent(trozo)[0]
+                dc.TextOut(max(0, {"i": 0, "c": (ancho - w) // 2, "d": ancho - w}[lado]), y, trozo)
+            y += int(height * 1.2 * (_ESCALA[style] if style in ("total", "big_center") else 1))
         dc.EndPage()
         dc.EndDoc()
     finally:
@@ -478,14 +537,14 @@ def print_receipt(data, boleta_cfg):
     if mode == "escpos_red":
         send_escpos_network(escpos_bytes(data, cols), boleta_cfg.get("host"), boleta_cfg.get("port") or 9100)
     elif mode == "escpos_windows":
-        send_raw_windows(escpos_bytes(data, cols), boleta_cfg.get("printer"), f"Comprobante {data['sale_id']}")
+        send_raw_windows(escpos_bytes(data, cols), boleta_cfg.get("printer"), "Comprobante de venta")
     else:
         print_windows_gdi(data, boleta_cfg.get("printer"), cols)
 
 
 # ---------- Correo ----------
 def email_subject(data):
-    return f"Comprobante de venta N° {data['sale_id']} - {data['business_name']}"
+    return f"Comprobante de venta {fmt_fecha_hora(data['created_at'])} - {data['business_name']}"
 
 
 def email_body(data):

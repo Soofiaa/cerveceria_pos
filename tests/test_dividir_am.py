@@ -429,7 +429,7 @@ def test_ui_por_consumo_abre_el_cobro_de_la_subcuenta(temp_db):
     metodo = next(c for c in cobro.content.controls if c.__class__.__name__ == "SelectorPagos")
     metodo.value = "debito"
     asyncio.run(metodo.on_change(None))
-    asyncio.run(cobro.actions[0].on_click(None))
+    asyncio.run(cobro.actions[1].on_click(None))
     with db_manager.get_conn() as con:
         assert con.execute("SELECT pay_method, total FROM sales").fetchone() == ("debito", 1000)
     (t,) = ts.list_open_tickets()

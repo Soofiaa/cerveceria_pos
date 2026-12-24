@@ -269,17 +269,15 @@ def test_ui_cobro_fiado_crea_cliente_ahi_mismo(temp_db, tmp_path, monkeypatch):
     ts.add_item(actual["id"], pid, 1, 2500)
 
     cobrar = next(c for c in _recorrer(page) if getattr(c, "content", None) is not None
-                  and str(getattr(c.content, "value", "")).startswith("Cobrar"))
+                  and str(getattr(c.content, "value", "")).startswith("Dejar fiado"))
     cobrar.on_click(None)
     (dlg,) = _abiertos(page)
-    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
     confirmar = dlg.actions[0]
-    metodo.value = "fiado"
-    asyncio.run(metodo.on_change(None))
     assert confirmar.disabled is True  # sin cliente no se fia
 
     # Separado en dos bloques con un «o» al medio: una cosa o la otra.
-    fiado_box = dlg.content.controls[dlg.content.controls.index(metodo) + 2]
+    fiado_box = next(c for c in dlg.content.controls if len(getattr(getattr(c, "content", None), "controls", [])) == 4
+                     and getattr(c.content.controls[0], "value", "") == "Cliente del fiado")
     titulo, bloque_existente, separador, bloque_nuevo = fiado_box.content.controls
     assert titulo.value == "Cliente del fiado"
     fila_existente = bloque_existente.content.controls[0]
@@ -296,7 +294,7 @@ def test_ui_cobro_fiado_crea_cliente_ahi_mismo(temp_db, tmp_path, monkeypatch):
     assert existente.value is None  # escribir nuevo deselege el existente
     assert bloque_existente.opacity < 1 and bloque_nuevo.opacity == 1
     assert confirmar.disabled is False
-    asyncio.run(confirmar.on_click(None))
+    confirmar.on_click(None)
 
     (juana,) = fs.list_clientes("Juana")
     assert juana["saldo"] == 2500 and juana["telefono"] == "+56911112222"
@@ -316,15 +314,13 @@ def test_ui_cobro_fiado_existente_preseleccionado_y_exclusion(temp_db, tmp_path,
     ts.set_ticket_cliente(actual["id"], cid)  # cliente del ticket: preseleccionado
 
     cobrar = next(c for c in _recorrer(page) if getattr(c, "content", None) is not None
-                  and str(getattr(c.content, "value", "")).startswith("Cobrar"))
+                  and str(getattr(c.content, "value", "")).startswith("Dejar fiado"))
     cobrar.on_click(None)
     (dlg,) = _abiertos(page)
-    metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
     confirmar = dlg.actions[0]
-    metodo.value = "fiado"
-    asyncio.run(metodo.on_change(None))
 
-    fiado_box = dlg.content.controls[dlg.content.controls.index(metodo) + 2]
+    fiado_box = next(c for c in dlg.content.controls if len(getattr(getattr(c, "content", None), "controls", [])) == 4
+                     and getattr(c.content.controls[0], "value", "") == "Cliente del fiado")
     _titulo, bloque_existente, _sep, bloque_nuevo = fiado_box.content.controls
     existente = bloque_existente.content.controls[1]
     _tit, nuevo, tel = bloque_nuevo.content.controls
@@ -341,7 +337,7 @@ def test_ui_cobro_fiado_existente_preseleccionado_y_exclusion(temp_db, tmp_path,
     assert nuevo.value == "" and tel.value == ""
     assert confirmar.disabled is False
 
-    asyncio.run(confirmar.on_click(None))
+    confirmar.on_click(None)
     assert fs.get_cliente(cid)["saldo"] == 3000
     assert fs.list_clientes("Otra") == []
 

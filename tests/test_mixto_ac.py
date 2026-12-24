@@ -139,7 +139,7 @@ def _cobrar_mixto(page, efectivo):
     metodo = next(c for c in dlg.content.controls if c.__class__.__name__ == "SelectorPagos")
     metodo.value = "mixto"
     asyncio.run(metodo.on_change(None))
-    campo = dlg.content.controls[dlg.content.controls.index(metodo) + 3]
+    campo = next(c for c in dlg.content.controls if str(getattr(c, "label", "")).startswith("Monto en efectivo"))
     assert campo.visible is True
     campo.value = efectivo
     campo.on_change(None)
@@ -154,11 +154,11 @@ def test_pantalla_cobra_mixto_en_caja_cliente(cliente):  # noqa: F811
     search.value = "7801"
     asyncio.run(search.on_submit(None))
     dlg, campo = _cobrar_mixto(page, "3.000")
-    assert dlg.actions[0].disabled is True        # tarjeta en cero: no se puede confirmar
+    assert dlg.actions[1].disabled is True        # tarjeta en cero: no se puede confirmar
     campo.value = "1.000"
     campo.on_change(None)
-    assert dlg.actions[0].disabled is False
-    asyncio.run(dlg.actions[0].on_click(None))
+    assert dlg.actions[1].disabled is False
+    asyncio.run(dlg.actions[1].on_click(None))
     with db_manager.get_conn() as con:
         assert con.execute("SELECT pay_method, monto_efectivo, monto_tarjeta FROM sales").fetchone() == \
             ("mixto", 1000, 2000)

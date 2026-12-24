@@ -340,6 +340,12 @@ def _json_canonico(payload):
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+def firmar(payload, clave_privada):
+    """{"payload", "firma"} como lo espera verificar_licencia. La app no trae la clave privada."""
+    firma = base64.urlsafe_b64encode(clave_privada.sign(_json_canonico(payload))).decode("ascii").rstrip("=")
+    return {"payload": payload, "firma": firma}
+
+
 def _parse_fecha_dia(valor):
     """ISO 'AAAA-MM-DD' (o con hora, microsegundos y offset) -> date local. None si no se entiende."""
     if not valor:

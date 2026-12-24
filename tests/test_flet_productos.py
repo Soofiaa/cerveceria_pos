@@ -384,8 +384,8 @@ def _cobrar_una_venta(tmp_path, monkeypatch, email_enabled, with_page=False):
     root = page.controls[0]
     content_area = root.controls[1].controls[1].content
     search_input = content_area.controls[0].controls[0].content.controls[0].controls[0]
-    summary_col = content_area.controls[1].controls[0].content
-    cobrar = content_area.controls[1].controls[3]
+    summary_col = content_area.controls[1].controls[0].controls[0].content
+    cobrar = content_area.controls[1].controls[1]
     ultimo = summary_col.controls[6]
     assert ultimo.visible is False
 
