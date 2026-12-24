@@ -62,7 +62,7 @@ def _total_cobro(dlg):
 
 
 def _confirmar(dlg):
-    asyncio.run([b for b in dlg.actions if getattr(b, "content", None) == "Confirmar"][0].on_click(None))
+    asyncio.run([b for b in dlg.actions if getattr(b, "content", None) == "Cobrar sin imprimir (F2)"][0].on_click(None))
 
 
 def _venta():

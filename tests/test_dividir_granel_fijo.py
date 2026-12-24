@@ -206,7 +206,7 @@ def test_ui_caja_adicional_marca_todo_y_cobra(cliente):  # noqa: F811
     recibido = _find(cobro.content, lambda c: getattr(c, "label", None) == "Monto recibido")[0]
     recibido.value = "1.000"
     recibido.on_change(None)
-    asyncio.run(cobro.actions[0].on_click(None))
+    asyncio.run(cobro.actions[1].on_click(None))
     with db_manager.get_conn() as con:
         assert con.execute("SELECT total FROM sales").fetchall() == [(1000,)]
     assert ts.get_ticket(tid)["pending_total"] == 1990

@@ -83,7 +83,7 @@ def test_insignia_se_actualiza_tras_venta(temp_db, tmp_path, monkeypatch):
                     and c.label == "Monto recibido")
     recibido.value = "1.000"
     recibido.on_change(None)
-    asyncio.run(dlg.actions[0].on_click(None))
+    asyncio.run(dlg.actions[1].on_click(None))
     insignia = _insignia(page)
     assert insignia.content.value == "1" and insignia.bgcolor == "#c0392b"  # quedo en 0
 

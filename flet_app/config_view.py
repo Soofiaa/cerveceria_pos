@@ -26,7 +26,7 @@ from core import licencia as core_licencia
 from core import respaldo_service
 from core import session as core_session
 from core import user_service as us
-from core.utils_format import fmt_fecha_hora
+from core.utils_format import fmt_fecha_hora, fmt_rut
 from flet_app import boletas as bol
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
@@ -131,7 +131,9 @@ class ConfigView(ft.Column):
                        phone=server_cfg.get("phone", ""), logo_path="")
 
         self.in_name = self._field("Nombre del negocio", cfg.get("business_name", ""), disabled=self.is_remote)
-        self.in_rut = self._field("RUT", cfg.get("rut", ""), disabled=self.is_remote)
+        self.in_rut = self._field("RUT", fmt_rut(cfg.get("rut")), disabled=self.is_remote)
+        self.in_rut.hint_text = "76.123.456-7"
+        self.in_rut.on_blur = self._formatear_rut
         self.in_address = self._field("Dirección", cfg.get("address", ""), disabled=self.is_remote)
         self.in_phone = self._field("Teléfono", cfg.get("phone", ""), disabled=self.is_remote)
         self.in_logo = self._field("Logo del negocio (opcional)", cfg.get("logo_path", ""), disabled=self.is_remote)
@@ -566,6 +568,14 @@ class ConfigView(ft.Column):
         self._instalar_seguimiento()
         self._base_guardada = self._valores_guardables()
         self._refrescar_aviso_pendientes()
+
+    def _formatear_rut(self, e=None):
+        """RUT con puntos y guion al salir del campo y al guardar."""
+        rut = fmt_rut(self.in_rut.value)
+        if rut != self.in_rut.value:
+            self.in_rut.value = rut
+            self._page.update()
+        return rut
 
     # ---------- Boleta electrónica: solo Developer ----------
     def _es_developer(self):
@@ -1452,7 +1462,7 @@ class ConfigView(ft.Column):
         if not self.is_remote:
             cfg_data.update({
                 "business_name": (self.in_name.value or "").strip() or "Mi POS",
-                "rut": (self.in_rut.value or "").strip(),
+                "rut": self._formatear_rut(),
                 "address": (self.in_address.value or "").strip(),
                 "phone": (self.in_phone.value or "").strip(),
                 "logo_path": (self.in_logo.value or "").strip(),

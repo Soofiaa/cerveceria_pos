@@ -181,7 +181,7 @@ def test_apagado_productos_sin_stock_pero_con_costo(cfg):
     page = FakePage()
     view = ProductosView(page)
     view.load_data()
-    titulos = [c.label.value for c in view.table.columns]
+    titulos = [getattr(c.label, "controls", [c.label])[0].value for c in view.table.columns]
     assert "Stock" not in titulos and "Stock mín." not in titulos and "Compra" in titulos
     assert all(len(r.cells) == len(view.table.columns) for r in view.table.rows)
     fila = next(r for r in view.table.rows if r.cells[0].content.value == "Rubia")
@@ -196,7 +196,7 @@ def test_apagado_productos_sin_stock_pero_con_costo(cfg):
 def test_prendido_productos_muestra_stock(cfg):
     view = ProductosView(FakePage())
     view.load_data()
-    assert "Stock" in [c.label.value for c in view.table.columns] and view.btn_telefono.visible
+    assert "Stock" in [getattr(c.label, "controls", [c.label])[0].value for c in view.table.columns] and view.btn_telefono.visible
 
 
 def test_apagado_producto_nuevo_parte_en_cero(cfg):

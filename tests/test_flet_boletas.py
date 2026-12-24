@@ -62,10 +62,10 @@ def test_receipt_text_contenido_y_ancho(temp_db, cols):
     text = bol.receipt_text(data, cols)
     for expected in (
         "Cervecería Ñandú",
-        "RUT: 11.111.111-1",
+        "RUT 11.111.111-1",
         bol.DOC_TITLE,
-        "no válido como boleta",
-        "2 x $1.500",
+        "No válido como boleta",
+        "2 x Cerveza Ñandú 500 ml",
         "$3.000",
         "$4.000",
         "Recibido",
@@ -280,21 +280,21 @@ def test_pdf_incluye_rut_direccion_y_telefono_de_la_config(temp_db, tmp_path, mo
     # cfg=None: los datos salen de load_config(), como al cobrar en la app.
     data = bol.build_receipt(_venta(), received=5000)
     text = _pdf_text(bol.build_pdf(data, str(tmp_path / "c.pdf"), paper_mm=80))
-    for expected in ("Cervecería Prueba", "RUT: 76.123.456-7", "Av. Providencia 1234", "Tel: +56 9 1234 5678"):
+    for expected in ("Cervecería Prueba", "RUT 76.123.456-7", "Av. Providencia 1234", "+56 9 1234 5678"):
         assert expected in text, expected
     # Orden del encabezado: nombre, RUT, direccion, telefono y luego el titulo.
-    order = [text.index(x) for x in ("Cervecería Prueba", "RUT:", "Av. Providencia", "Tel:", bol.DOC_TITLE)]
+    order = [text.index(x) for x in ("Cervecería Prueba", "RUT", "Av. Providencia", "+56 9", bol.DOC_TITLE)]
     assert order == sorted(order)
 
 
-def test_pdf_mantiene_titulo_aviso_numero_fecha_y_gracias(temp_db, tmp_path, monkeypatch):
+def test_pdf_mantiene_titulo_aviso_fecha_y_gracias(temp_db, tmp_path, monkeypatch):
     _cfg_file(tmp_path, monkeypatch, rut="76.123.456-7")
     sale_id = _venta()
     data = bol.build_receipt(sale_id, received=5000)
     text = _pdf_text(bol.build_pdf(data, str(tmp_path / "c.pdf")))
     assert bol.DOC_TITLE in text
-    assert "no válido como boleta tributaria" in text
-    assert f"N° {sale_id}" in text and fmt_fecha_hora(data["created_at"]) in text
+    assert "No válido como boleta tributaria" in text
+    assert "N°" not in text and fmt_fecha_hora(data["created_at"]) in text
     assert bol.THANKS.replace("¡", "") in text.replace("¡", "")
 
 
@@ -302,8 +302,8 @@ def test_pdf_con_campos_vacios_no_imprime_lineas_en_blanco(temp_db, tmp_path, mo
     _cfg_file(tmp_path, monkeypatch, business_name="Mi POS", rut="", address="", phone="")
     data = bol.build_receipt(_venta(), received=5000)
     blocks = bol.receipt_blocks(data, 42)
-    # Sin datos opcionales: nombre y enseguida la primera linea separadora.
-    assert blocks[0][0].strip() == "Mi POS" and blocks[1][1] == "rule"
+    # Sin datos opcionales: nombre y enseguida el titulo.
+    assert blocks[0][0].strip() == "Mi POS" and blocks[1][0].strip() == bol.DOC_TITLE
     assert all(text.strip() for text, _style in blocks)  # ninguna linea vacia
     text = _pdf_text(bol.build_pdf(data, str(tmp_path / "c.pdf")))
     assert "RUT" not in text and "Tel:" not in text
@@ -325,7 +325,7 @@ def test_pdf_no_se_rompe_con_valores_raros_en_config(temp_db, tmp_path, cfg):
     text = _pdf_text(path)
     assert bol.DOC_TITLE in text
     if cfg.get("phone") == 56912345678:
-        assert "Tel: 56912345678" in text
+        assert "56912345678" in text
     elif "business_name" in cfg:
         assert "Mi POS" in text
     else:
@@ -336,15 +336,13 @@ def test_pdf_separadores_entre_encabezado_items_y_totales(temp_db):
     data = bol.build_receipt(_venta(), received=5000, cfg=CFG)
     styles = [s for _t, s in bol.receipt_blocks(data, 42)]
     texts = [t for t, _s in bol.receipt_blocks(data, 42)]
-    rules = [i for i, s in enumerate(styles) if s == "rule"]
-    first_item = next(i for i, t in enumerate(texts) if t.startswith("Cerveza"))
+    punteado, grueso = styles.index("rule"), styles.index("thick")
+    primero = next(i for i, t in enumerate(texts) if "Cerveza" in t)
     total = next(i for i, t in enumerate(texts) if t.startswith("TOTAL"))
-    # Hay una regla antes de los items, otra entre items y totales, y otra al cierre.
-    assert any(r < first_item for r in rules)
-    assert any(first_item < r < total for r in rules)
-    assert any(r > total for r in rules)
-    assert styles[total] == "bold_left"  # TOTAL en negrita
-    assert styles[0] == "big_center"     # nombre centrado y en negrita
+    # Punteado antes de los items y grueso antes del TOTAL; al cierre, «Gracias» va sin separador.
+    assert punteado < primero < grueso < total
+    assert styles.count("rule") == styles.count("thick") == 1
+    assert styles[total] == "total" and styles[0] == "big_center"
 
 
 def test_pdf_es_blanco_y_negro_ancho_ticket_sin_imagenes(temp_db, tmp_path):
@@ -370,7 +368,7 @@ def test_pdf_nombre_largo_cabe_en_el_ancho_del_ticket(temp_db, tmp_path):
 def test_pdf_cambios_no_tocan_el_contenido_de_la_venta(temp_db):
     data = bol.build_receipt(_venta(), received=5000, cfg=CFG)
     text = bol.receipt_text(data, 42)
-    for expected in ("2 x $1.500", "$3.000", "1 x $1.000", "$4.000", "Efectivo", "$5.000", "$1.000"):
+    for expected in ("2 x Cerveza", "$3.000", "1 x Papas", "$4.000", "Efectivo", "$5.000", "$1.000"):
         assert expected in text, expected
 
 

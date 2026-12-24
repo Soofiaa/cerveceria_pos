@@ -279,6 +279,27 @@ def guardar_plantilla_etiquetas(clave):
     save_config(cfg, interno=True)
 
 
+def guardar_impresora_etiquetas(nombre):
+    """0.2.10: ultima impresora de etiquetas de esta maquina (preferencia local, como la plantilla)."""
+    cfg = load_config()
+    cfg["etiquetas_impresora"] = str(nombre or "")
+    save_config(cfg, interno=True)
+
+
+def costo_oculto(cfg=None):
+    """0.2.10: ¿Productos tapa el precio de compra en esta maquina? (el ojo)."""
+    cfg = load_config() if cfg is None else cfg
+    return cfg.get("ocultar_precio_compra") is True
+
+
+def guardar_costo_oculto(valor):
+    """Preferencia local de pantalla, como la plantilla de etiquetas: no es un permiso, asi que
+    funciona para cualquier usuario y en solo lectura."""
+    cfg = load_config()
+    cfg["ocultar_precio_compra"] = bool(valor)
+    save_config(cfg, interno=True)
+
+
 def load_config(config_path=None):
     """Carga config.json. Siempre devuelve una copia profunda para evitar mutar
     el objeto compartido DEFAULT_CONFIG."""

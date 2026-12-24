@@ -35,6 +35,8 @@ from core import etiquetas_service as etq
 from core import session as core_session
 from core.utils_format import fmt_money as _fmt_money, parse_money
 from core.venta_peso import PESO, UNIDAD, fmt_kg_input, fmt_precio, fmt_qty, parse_kilos
+from flet_app import boletas as bol
+from flet_app import etiquetas_impresora
 from flet_app import multicaja
 from flet_app.api_client import ApiError, RespuestaPerdida, SinConexion
 from flet_app.backend import LocalBackend, inventario_enabled as backend_inventario_enabled
@@ -121,6 +123,7 @@ def _state_style(bg, fg, radius=10):
     )
 
 
+COSTO_TAPADO = "••••"
 TANDA = 50  # filas que muestra Productos al entrar y que suma cada «Mostrar más»
 
 
@@ -192,12 +195,18 @@ class ProductosView(ft.Column):
             color=MUTED,
             visible=False,
         )
+        # 0.2.10: el ojo tapa el precio de compra a quien mira la pantalla.
+        self.costo_oculto = core_config.costo_oculto()
+        self.btn_ojo = ft.IconButton(icon_size=18, icon_color=MUTED, padding=4,
+                                     on_click=lambda e: self._alternar_costo())
+        self._pintar_ojo()
         self._columnas = [
                 ft.DataColumn(ft.Text("Nombre", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Categoría", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Código", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Venta", color=TEXT, weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(ft.Text("Compra", color=TEXT, weight=ft.FontWeight.BOLD)),
+                ft.DataColumn(ft.Row([ft.Text("Compra", color=TEXT, weight=ft.FontWeight.BOLD),
+                                      self.btn_ojo], spacing=0, tight=True)),
                 ft.DataColumn(ft.Text("Stock", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Stock mín.", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Estado", color=TEXT, weight=ft.FontWeight.BOLD)),
@@ -306,6 +315,20 @@ class ProductosView(ft.Column):
             await self.search.focus()
         except Exception:
             pass
+
+    # ---------- Ojo del precio de compra (0.2.10) ----------
+    def _pintar_ojo(self):
+        self.btn_ojo.icon = ft.Icons.VISIBILITY_OFF if self.costo_oculto else ft.Icons.VISIBILITY
+        self.btn_ojo.tooltip = ("Mostrar" if self.costo_oculto else "Ocultar") + " precio de compra"
+
+    def _alternar_costo(self):
+        self.costo_oculto = not self.costo_oculto
+        try:
+            core_config.guardar_costo_oculto(self.costo_oculto)
+        except OSError:
+            pass  # sin poder recordarlo, igual vale para esta sesion
+        self._pintar_ojo()
+        self.load_data()
 
     # ---------- Solo lectura (Fase U) ----------
     def set_read_only(self, value):
@@ -499,7 +522,7 @@ class ProductosView(ft.Column):
             # Lo que no cambio reutiliza sus controles. Packs y fotos no: su celda
             # depende de los componentes o del archivo, no solo del producto.
             firma = None if p.get("es_pack") or p.get("foto") else (
-                tuple(p.items()), inventario, con_envase, self.read_only)
+                tuple(p.items()), inventario, con_envase, self.read_only, self.costo_oculto)
             previa = self._filas.get(pid)
             if firma is not None and previa is not None and previa[0] == firma:
                 filas[pid] = previa
@@ -555,7 +578,8 @@ class ProductosView(ft.Column):
                         ft.DataCell(ft.Text(p.get("category_name") or "Sin categoría", color=TEXT)),
                         ft.DataCell(ft.Text(p["barcode"] or "", color=TEXT)),
                         ft.DataCell(ft.Text(fmt_precio(p["sale_price"], modo), color=TEXT)),
-                        ft.DataCell(ft.Text(fmt_precio(p["purchase_price"], modo), color=TEXT)),
+                        ft.DataCell(ft.Text(COSTO_TAPADO if self.costo_oculto
+                                            else fmt_precio(p["purchase_price"], modo), color=TEXT)),
                         ft.DataCell(stock_text),
                         ft.DataCell(ft.Text(fmt_qty(min_stock, modo) if lleva else "—", color=TEXT)),
                         ft.DataCell(ft.Text(estado, color=ERROR if low else TEXT)),
@@ -653,6 +677,8 @@ class ProductosView(ft.Column):
             _fmt_money(data.get("purchase_price")) if data else "",
             keyboard_number=True,
         )
+        if is_edit and self.costo_oculto:  # tapado tambien en la ficha, con su propio ojo
+            in_purchase.password = in_purchase.can_reveal_password = True
         in_barcode = field("Código de barras", (data.get("barcode") or "") if data else (barcode or ""))
         in_stock = field(
             labels["stock"],
@@ -1229,11 +1255,21 @@ class ProductosView(ft.Column):
             options=[ft.DropdownOption(key=k, text=v["nombre"])
                      for k, v in etq.PLANTILLAS.items()],
         )
+        # 0.2.10: directo a la impresora de etiquetas; sin impresoras instaladas queda solo el PDF.
+        impresoras = bol.list_windows_printers()
+        guardada = core_config.load_config().get("etiquetas_impresora")
+        in_impresora = ft.Dropdown(
+            label="Impresora de etiquetas", width=280, height=48, color=TEXT, bgcolor=WHITE,
+            label_style=ft.TextStyle(color=MUTED), visible=bool(impresoras),
+            value=guardada if guardada in impresoras else None,
+            options=[ft.DropdownOption(key=n, text=n) for n in impresoras],
+        )
         contador = ft.Text("", color=TEXT)
         aviso = ft.Text("", color=WARN_TEXT)
         in_asignar = ft.Switch(value=False, disabled=self.read_only)
         error_lbl = ft.Text("", color=ERROR)
-        lista = ft.Column(tight=True, spacing=2, scroll=ft.ScrollMode.AUTO, height=300)
+        lista = ft.Column(tight=True, spacing=2, scroll=ft.ScrollMode.AUTO,
+                          height=190 if impresoras else 300)
 
         def visibles():
             q = (in_buscar.value or "").strip().lower()
@@ -1334,6 +1370,9 @@ class ProductosView(ft.Column):
                             ft.Text("Asignar código interno a los sin código (MP000123)",
                                     color=TEXT, size=13.5)],
                            spacing=4),
+                    ft.Row([in_impresora, ft.Text("Usa el tamaño de etiqueta elegido en Windows.", color=MUTED,
+                                                  size=12.5, visible=bool(impresoras))],
+                           spacing=10, visible=bool(impresoras)),
                     error_lbl,
                 ],
                 tight=True, width=620, spacing=8,
@@ -1341,12 +1380,13 @@ class ProductosView(ft.Column):
             bgcolor=WHITE,
         )
 
-        def generar(ev=None):
+        def preparar(hacer):
+            """Valida, asigna codigos si se pidio y entrega las etiquetas a `hacer`. None si hubo error."""
             error_lbl.value = ""
             if not elegidos:
                 error_lbl.value = "Elige al menos un producto."
                 self._page.update()
-                return
+                return None
             copias = {}
             try:
                 for pid, texto in elegidos.items():
@@ -1356,7 +1396,7 @@ class ProductosView(ft.Column):
             except ValueError as exc:
                 error_lbl.value = str(exc)
                 self._page.update()
-                return
+                return None
             ids = [p["id"] for p in productos if p["id"] in elegidos]
             try:
                 if in_asignar.value:
@@ -1365,12 +1405,35 @@ class ProductosView(ft.Column):
                     if sin_codigo:
                         self.backend.asignar_codigos_internos(sin_codigo)
                 datos = self.backend.datos_etiquetas(ids)
-                etiquetas = etq.expandir_etiquetas(datos, copias)
-                pdf_bytes = generar_pdf_etiquetas(etiquetas, in_plantilla.value)
+                return hacer(etq.expandir_etiquetas(datos, copias))
             except (ValueError, ApiError, SinConexion,
                     core_licencia.SoloLecturaError) as exc:
                 error_lbl.value = str(getattr(exc, "mensaje", exc))
                 self._page.update()
+                return None
+
+        def imprimir(ev=None):
+            if not in_impresora.value:
+                error_lbl.value = "Elige la impresora de etiquetas."
+                self._page.update()
+                return
+
+            def mandar(etiquetas):
+                etiquetas_impresora.imprimir(etiquetas, in_impresora.value)
+                return len(etiquetas)
+
+            n = preparar(mandar)
+            if n is None:
+                return
+            core_config.guardar_impresora_etiquetas(in_impresora.value)
+            self._close_dialog(dlg)
+            self.load_data()
+            self._notify_changed()
+            self._show_message(f"{n} etiqueta(s) enviada(s) a «{in_impresora.value}».")
+
+        def generar(ev=None):
+            pdf_bytes = preparar(lambda etiquetas: generar_pdf_etiquetas(etiquetas, in_plantilla.value))
+            if pdf_bytes is None:
                 return
             carpeta = os.path.join(core_config.USER_DATA_DIR, "etiquetas")
             os.makedirs(carpeta, exist_ok=True)
@@ -1387,6 +1450,8 @@ class ProductosView(ft.Column):
             self._notify_changed()
 
         dlg.actions = [
+            ft.FilledButton("Imprimir etiquetas", on_click=imprimir, height=48, visible=bool(impresoras),
+                            style=_state_style(PRIMARY, PRIMARY_TEXT)),
             ft.FilledButton("Generar PDF", on_click=generar, height=48,
                             style=_state_style(PRIMARY, PRIMARY_TEXT)),
             ft.TextButton("Cancelar", on_click=lambda ev: self._close_dialog(dlg),

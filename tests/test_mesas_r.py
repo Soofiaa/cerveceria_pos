@@ -347,7 +347,7 @@ def test_al_cobrar_la_mesa_vuelve_a_libre_en_la_grilla(temp_db, cfg_file, monkey
 
     # Cobro por el dialogo real de la vista.
     area = page.controls[0].controls[1].controls[1].content
-    area.controls[1].controls[3].on_click(None)
+    area.controls[1].controls[1].on_click(None)
     dlg = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open][-1]
     recibido = next(c for c in dlg.content.controls if isinstance(c, ft.TextField))
     recibido.value = "2000"

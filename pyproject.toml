@@ -4,7 +4,7 @@
 
 [project]
 name = "mi_pos"
-version = "0.2.9"
+version = "0.2.10"
 description = "Mi POS - punto de venta"
 # pywin32==308 solo tiene ruedas hasta Python 3.12; Flet empaqueta 3.14 por defecto.
 requires-python = ">=3.12,<3.13"
@@ -30,6 +30,20 @@ product = "Mi POS"
 artifact = "MiPOS"
 # Estables desde el primer release: Flet guarda sus datos en %APPDATA%\<company>\<product>.
 company = "MiPOS"
+
+# Lo que se ve desde que Windows crea la ventana hasta que Python pinta (flet_app/arranque.py).
+# Sin esto Flet muestra una ventana en blanco, sin texto. Colores del tema lila.
+[tool.flet.boot_screen]
+name = "flet"
+
+[tool.flet.boot_screen.flet]
+theme_mode = "light"
+bgcolor_light = "#f6eff7"
+spinner_color_light = "#6c3483"
+spinner_size = 34
+text_color_light = "#1c2833"
+prepare_message = "Abriendo Mi POS…"
+startup_message = "Abriendo Mi POS…"
 
 [tool.flet.app]
 module = "flet_entry"

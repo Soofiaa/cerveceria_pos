@@ -91,27 +91,7 @@ def test_visor_abre_en_portada_con_indice_y_navegacion():
     assert imagen.width == ayuda.ANCHO_BASE
 
 
-def test_pastilla_ayuda_flotante_visible_para_admin_y_cajero():
+def test_ayuda_no_flota_ni_usa_floating_action_button():
+    # 0.2.10: va en la barra superior (tests/test_fiado_visible_0210.py); la pastilla tapaba Cobrar.
     fuente = (Path(__file__).parent.parent / "flet_app" / "main.py").read_text(encoding="utf-8")
-    # Maqueta 2: pastilla flotante «? Ayuda», ya no en la barra superior.
-    assert 'ft.TextButton("Ayuda"' not in fuente
-    # FloatingActionButton es un circulo fijo y recorta «? Ayuda»: no se usa.
-    assert "ft.FloatingActionButton(" not in fuente
-    assert "page.floating_action_button = None" in fuente
-    # Pastilla propia en overlay, abajo a la derecha, icono + texto completos.
-    assert "ayuda_pill = ft.Container(" in fuente
-    assert "page.overlay.append(ayuda_pill)" in fuente
-    # Centrada en el container derecho del POS (columna de 270, padding 16)
-    # y mas grande para que se note (decision de Sofia).
-    assert "width=270" in fuente and "right=16" in fuente and "bottom=24" in fuente
-    assert "alignment=ft.Alignment.CENTER" in fuente
-    assert "size=23" in fuente and "size=16.5" in fuente
-    assert "horizontal=26, vertical=17" in fuente
-    assert "ft.Icons.HELP_OUTLINE" in fuente
-    assert 'ft.Text("Ayuda"' in fuente
-    assert "RoundedRectangleBorder(radius=999)" in fuente
-    assert 'tooltip="Ayuda · Manual"' in fuente
-    assert "ayuda.abrir_ayuda(page, _colors())" in fuente
-    assert "ayuda_pill.visible = not dev" in fuente  # admin/cajero la ven; Developer no
-    paint = fuente.split("def paint_session")[1].split("def after_login")[0]
-    assert "Ayuda" not in paint
+    assert "ayuda_pill" not in fuente and "FloatingActionButton" not in fuente

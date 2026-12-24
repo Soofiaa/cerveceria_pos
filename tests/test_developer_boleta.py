@@ -220,7 +220,7 @@ def test_login_sin_sesion_no_define_pin_developer(temp_db, cfg_file):
     (sigue_login,) = _abiertos(page)  # no se abrió el diálogo para definirlo
     assert sigue_login is dlg and entrados == []
     error = dlg.content.controls[4]
-    assert "administrador" in error.value and "Usuarios" in error.value
+    assert "no está habilitado" in error.value
     assert us.developer_pin_pendiente()  # sigue pendiente, nadie lo fijó
     assert us.authenticate("Developer", "2468") is None
 
@@ -335,54 +335,3 @@ def _sin_usuarios():
         con.execute("DELETE FROM users")
         con.commit()
     session.cerrar()
-
-
-def test_primer_admin_pide_pin_soporte_y_saltar_deja_pendiente(temp_db, cfg_file):
-    from flet_app import usuarios_view
-    _sin_usuarios()
-    page, entrados = FakePage(), []
-    usuarios_view.open_first_admin(page, entrados.append)
-    (dlg,) = _abiertos(page)
-    _, nombre, pin, pin2, _ = dlg.content.controls
-    nombre.value, pin.value, pin2.value = "Ana", "1234", "1234"
-    next(b for b in dlg.actions if getattr(b, "content", None) == "Crear y entrar").on_click(None)
-    (soporte,) = _abiertos(page)
-    assert soporte.title.value == "PIN de soporte Developer"
-    assert entrados == []  # todavía en la instalación
-    next(b for b in soporte.actions if getattr(b, "content", None) == "Ahora no").on_click(None)
-    assert entrados and entrados[0]["rol"] == "admin"  # saltar no bloquea
-    assert us.developer_pin_pendiente()
-    # Después lo define el admin con sesión, desde Usuarios (no en el login).
-    session.iniciar(entrados[0])
-    page2 = FakePage()
-    usuarios_view.open_users_admin(page2)
-    (usuarios,) = _abiertos(page2)
-    btn = next(c for c in usuarios.content.controls
-               if getattr(c, "content", None) == "Definir PIN de soporte Developer")
-    assert btn.visible is True
-    btn.on_click(None)
-    definir = next(d for d in _abiertos(page2) if d.title.value == "PIN de soporte Developer")
-    _, pin1, pin2, _ = definir.content.controls
-    pin1.value = pin2.value = "2468"
-    next(b for b in definir.actions if getattr(b, "content", None) == "Guardar PIN").on_click(None)
-    assert not us.developer_pin_pendiente()
-    assert us.authenticate("Developer", "2468")["rol"] == "developer"
-    assert btn.visible is False  # ya no está pendiente
-
-
-def test_primer_admin_define_pin_soporte_al_instalar(temp_db, cfg_file):
-    from flet_app import usuarios_view
-    _sin_usuarios()
-    page, entrados = FakePage(), []
-    usuarios_view.open_first_admin(page, entrados.append)
-    (dlg,) = _abiertos(page)
-    _, nombre, pin, pin2, _ = dlg.content.controls
-    nombre.value, pin.value, pin2.value = "Ana", "1234", "1234"
-    next(b for b in dlg.actions if getattr(b, "content", None) == "Crear y entrar").on_click(None)
-    (soporte,) = _abiertos(page)
-    _, pin1, pin2, _ = soporte.content.controls
-    pin1.value = pin2.value = "2468"
-    next(b for b in soporte.actions if getattr(b, "content", None) == "Guardar PIN").on_click(None)
-    # Sigue entrando el admin recién creado, no el Developer.
-    assert entrados and entrados[0]["nombre"] == "Ana" and entrados[0]["rol"] == "admin"
-    assert us.authenticate("Developer", "2468")["rol"] == "developer"

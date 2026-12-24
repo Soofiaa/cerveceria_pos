@@ -71,7 +71,7 @@ def test_subcuenta_con_respuesta_perdida_se_reintenta_en_la_misma_ventana(red, p
     page, pid, tid = pos
     cobro = _abrir_subcuenta(page)
     red.perder = 1
-    _pulsar(cobro, "Confirmar")
+    _pulsar(cobro, "Cobrar sin imprimir (F2)")
     assert cobro.open and "no se supo si" in _texto(cobro).lower() and "no se repite" in _texto(cobro)
     assert cobro.content.disabled is True   # reintentar manda exactamente lo mismo
     _pulsar(cobro, "Reintentar")
@@ -79,7 +79,7 @@ def test_subcuenta_con_respuesta_perdida_se_reintenta_en_la_misma_ventana(red, p
     assert ts.list_items(tid)[0]["qty"] == 2 and ps.get_product(pid)["stock"] == 49
     assert "Venta 1 cobrada" in _texto(_abiertos(page))
     # la siguiente persona paga lo mismo: subcuenta nueva
-    _pulsar(_abrir_subcuenta(page), "Confirmar")
+    _pulsar(_abrir_subcuenta(page), "Cobrar sin imprimir (F2)")
     assert _n("SELECT COUNT(*) FROM sales") == 2 and ts.list_items(tid)[0]["qty"] == 1
 
 
@@ -87,10 +87,10 @@ def test_subcuenta_sin_red_no_se_cobro_y_se_cobra_al_volver(red, pos):  # noqa: 
     page, _pid, _tid = pos
     cobro = _abrir_subcuenta(page)
     red.caida = True
-    _pulsar(cobro, "Confirmar")
+    _pulsar(cobro, "Cobrar sin imprimir (F2)")
     assert cobro.open and "la subcuenta no se cobró" in _texto(cobro)
     red.caida = False
-    _pulsar(cobro, "Confirmar")
+    _pulsar(cobro, "Cobrar sin imprimir (F2)")
     assert not cobro.open and _n("SELECT COUNT(*) FROM sales") == 1
 
 
@@ -98,7 +98,7 @@ def test_subcuenta_perdida_y_despues_caida_sigue_siendo_dudosa(red, pos):  # noq
     page, _pid, _tid = pos
     cobro = _abrir_subcuenta(page)
     red.perder = 1
-    _pulsar(cobro, "Confirmar")
+    _pulsar(cobro, "Cobrar sin imprimir (F2)")
     red.caida = True
     _pulsar(cobro, "Reintentar")
     assert cobro.open and "no se supo si" in _texto(cobro) and "no se cobró" not in _texto(cobro)
@@ -126,7 +126,7 @@ def test_cobro_completo_con_respuesta_perdida_conserva_su_aviso(red, pos):  # no
     metodo.value = "debito"
     _correr(metodo.on_change(None))
     red.perder = 1
-    _pulsar(cobro, "Confirmar")
+    _pulsar(cobro, "Cobrar sin imprimir (F2)")
     assert not cobro.open and "antes de cobrar de nuevo" in _texto(_abiertos(page))
     assert _n("SELECT COUNT(*) FROM sales") == 1
 
