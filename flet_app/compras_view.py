@@ -448,12 +448,41 @@ class ComprasView(ft.Column):
 
     def _dialogo_ajuste(self, p, merma):
         peso = p["sale_mode"] == PESO
-        qty = ft.TextField(label=("Peso" if peso else "Cantidad") + ("" if merma else " (negativa para restar)"),
+        qty = ft.TextField(label=("Peso" if peso else "Cantidad") + ("" if merma else " (negativa para restar)"), helper_max_lines=3,
                            autofocus=True)
+        hay = fmt_qty(p["stock"], p["sale_mode"])
         motivo = ft.TextField(label="Motivo (obligatorio)")
         error = ft.Text("", color=self.c["danger"])
         op = Intencion()
         que = "la merma" if merma else "el ajuste"
+
+        def leer():
+            """Cantidad con signo (en unidades o gramos), None si aun no hay; ValueError si no se entiende."""
+            txt = (qty.value or "").strip()
+            n = _leer_cantidad(txt.lstrip("-"), p["sale_mode"])
+            return -n if n and (merma or txt.startswith("-")) else n
+
+        def ver_resultado(e=None):
+            """0.2.9: como quedara el stock segun lo escrito, y el aviso si queda bajo cero."""
+            try:
+                n = leer()
+            except ValueError:
+                n = None
+            queda = int(p["stock"]) + (n or 0)
+            if not n:
+                qty.helper = f"Ahora hay: {hay}"
+            elif queda < 0 and merma:
+                qty.helper = f"No alcanza: hay {hay}."
+            else:
+                qty.helper = (f"Quedará en: {fmt_qty(queda, p['sale_mode'])}"
+                              + (". Ojo: el stock queda negativo." if queda < 0 else ""))
+            qty.helper_style = ft.TextStyle(color=self.c["danger"] if n and queda < 0 else self.c["text"],
+                                            weight=ft.FontWeight.BOLD if n else None)
+            if e is not None:
+                self._update()
+
+        qty.on_change = ver_resultado
+        ver_resultado()
 
         def cancelar(e):
             dlg.open = False
@@ -463,16 +492,14 @@ class ComprasView(ft.Column):
                 self._update()
 
         def guardar(e):
-            txt = (qty.value or "").strip()
-            signo = -1 if txt.startswith("-") else 1
             try:
-                n = _leer_cantidad(txt.lstrip("-"), p["sale_mode"])
+                n = leer()
                 if not n:
                     raise ValueError("Escribe la cantidad.")
                 if merma:
-                    op.ejecutar(self.backend.registrar_merma, p["id"], n, motivo.value)
+                    op.ejecutar(self.backend.registrar_merma, p["id"], -n, motivo.value)
                 else:
-                    op.ejecutar(self.backend.ajustar_stock, p["id"], signo * n, motivo.value)
+                    op.ejecutar(self.backend.ajustar_stock, p["id"], n, motivo.value)
             except _ERRORES as exc:
                 error.value = op.mensaje(exc, f"{que} quedó registrad{'a' if merma else 'o'}", f"{que} no se registró")
                 self._update()

@@ -152,7 +152,7 @@ def test_no_aparecen_en_reportes_ni_csv(temp_db, tmp_path):
     ReportesView(FakePage(), get_theme("lila"))._save_csv_to(str(destino), HOY, HOY)
     with open(destino, encoding="utf-8-sig") as f:
         filas = list(csv.reader(f))
-    assert [f[1:] for f in filas[1:]] == [["Venta", str(sale_id), "3000", "0"]]
+    assert [f[1:] for f in filas[1:]] == [["Venta", str(sale_id), "3000", "0", "0"]]
 
 
 # ---------- licencia ----------

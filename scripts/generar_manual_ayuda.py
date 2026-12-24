@@ -4,7 +4,7 @@ Uso (con PyMuPDF y Pillow instalados, no van en la app):
     python scripts/generar_manual_ayuda.py <ruta-al-manual.pdf>
 
 Deja en assets/manual/: pagina-01.webp ... pagina-NN.webp (1200 px de
-ancho, calidad 80), manual-mi-pos.pdf (original, para abrir/imprimir) y
+ancho, calidad 78), manual-mi-pos.pdf (original, para abrir/imprimir) y
 texto_paginas.py se pega a mano en flet_app/ayuda.py (TEXTO_PAGINAS),
 porque el build prohíbe .json/.txt/.md dentro del paquete.
 """
@@ -20,7 +20,7 @@ import fitz  # PyMuPDF, solo para regenerar; la app no lo usa
 from PIL import Image
 
 ANCHO = 1200
-CALIDAD = 80
+CALIDAD = 78  # con 80, el manual de la 0.2.9 pasaba los 3,5 MB que admite test_ayuda
 
 
 def main():

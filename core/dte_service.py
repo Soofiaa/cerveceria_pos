@@ -77,7 +77,8 @@ def registrar_documento(sale_id: int) -> Optional[Dict[str, Any]]:
         # no tiene campo propio en el detalle y no se inventa uno.
         # Fase AS: el deposito de envases tampoco va (queda fuera de las lineas de producto).
         # shortcut: tratamiento tributario del deposito sin confirmar; confirmarlo con OpenFactura/SII antes de produccion.
-        r = cur.execute("SELECT total - COALESCE(redondeo, 0) - COALESCE(deposito_envases, 0) "
+        # La propina no es venta: tampoco va en la boleta.
+        r = cur.execute("SELECT total - propina - COALESCE(redondeo, 0) - COALESCE(deposito_envases, 0) "
                         "+ COALESCE(devolucion_envases, 0) FROM sales WHERE id=?", (sale_id,)).fetchone()
         if r is None:
             return None
@@ -428,7 +429,7 @@ def encolar_notas_devolucion(sale_id: int) -> List[Dict[str, Any]]:
                                           (sale_id,)).fetchone())
         if boleta is None or boleta["estado"] != "emitida":
             return notas
-        devs = cur.execute("SELECT id, monto_total - COALESCE(redondeo, 0) FROM devoluciones "
+        devs = cur.execute("SELECT id, monto_total - propina - COALESCE(redondeo, 0) FROM devoluciones "
                            "WHERE sale_id=? AND dte_nota_61_id IS NULL "
                            "ORDER BY id", (sale_id,)).fetchall()
         for dev_id, monto in devs:

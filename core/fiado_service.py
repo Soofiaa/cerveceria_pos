@@ -110,7 +110,7 @@ def list_clientes(q: str = "", solo_con_deuda: bool = False) -> List[Dict[str, A
 
 def registrar_abono(cliente_id: int, monto: int, medio: str, user_id: Optional[int] = None,
                     caja: str = "Caja 1", caja_id: Optional[str] = None) -> int:
-    """Abono parcial o total. En efectivo entra al turno abierto de quien lo recibe."""
+    """Abono parcial o total. Queda en el turno abierto de la caja; en efectivo es obligatorio."""
     exigir_escritura()
     user_id = session.exigir_sesion_de(user_id)["id"]
     if medio not in MEDIOS_ABONO:
@@ -118,13 +118,12 @@ def registrar_abono(cliente_id: int, monto: int, medio: str, user_id: Optional[i
     if isinstance(monto, bool) or not isinstance(monto, int) or monto <= 0:
         raise ValueError("El monto del abono debe ser un entero mayor que 0.")
 
-    turno_id = None
-    if medio == "efectivo":
-        from core import turno_service
-        turno = turno_service.get_open_turn(user_id, caja, caja_id)
-        if not turno:
-            raise ValueError("No se puede recibir un abono en efectivo sin un turno abierto.")
-        turno_id = turno["id"]
+    from core import turno_service
+    turno = turno_service.get_open_turn(user_id, caja, caja_id)
+    if not turno and medio == "efectivo":
+        raise ValueError("No se puede recibir un abono en efectivo sin un turno abierto.")
+    # Con tarjeta no hace falta turno, pero si hay uno queda en él para que el cierre lo informe.
+    turno_id = turno["id"] if turno else None
 
     with get_conn() as con:
         cur = con.cursor()

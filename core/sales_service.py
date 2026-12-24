@@ -5,6 +5,7 @@ from core.licencia import exigir_escritura
 from core.time_utils import now_local_str
 from core import config as core_config
 from core import product_service as ps
+from core import propinas
 from core import session
 from core.venta_peso import line_total as _line_total, sql_line_total, total_parcial
 from core.compras_service import mover_stock
@@ -629,8 +630,10 @@ def cobrar_por_monto(
             redondeo=redondeo, deposito_envases=deposito, devolucion_envases=dev_envases, propina=propina)
         sale_id, warnings = _registrar_venta(cur, lineas, subtotal, descuento, venta, env_items)
         _registrar_movimientos_envase(cur, sale_id, venta, env_items, devs)
-        cur.executemany("INSERT INTO venta_pagos (sale_id, orden, medio, monto) VALUES (?, ?, ?, ?)",
-                        [(sale_id, i, m, x) for i, (m, x) in enumerate(validos, 1)])
+        # La propina de cada parte va en proporcion a lo que paga y queda con su medio.
+        partes = propinas.repartir(propina, [x for _m, x in validos])
+        cur.executemany("INSERT INTO venta_pagos (sale_id, orden, medio, monto, propina) VALUES (?, ?, ?, ?, ?)",
+                        [(sale_id, i, m, x, p) for i, ((m, x), p) in enumerate(zip(validos, partes), 1)])
         _cerrar_lineas(con, cur, ticket_id, lineas, False)
         con.commit()
         return sale_id, warnings
@@ -699,10 +702,10 @@ def annul_sale(sale_id: int, user_id: Optional[int] = None, caja: str = "Caja 1"
         cur.execute("BEGIN IMMEDIATE")
 
         row = cur.execute("SELECT status, pay_method, total, turno_id, cliente_fiado_id, "
-                          "monto_efectivo, monto_tarjeta FROM sales WHERE id=?", (sale_id,)).fetchone()
+                          "monto_efectivo, monto_tarjeta, propina FROM sales WHERE id=?", (sale_id,)).fetchone()
         if not row:
             raise ValueError("La venta no existe.")
-        status, pay_method, total, turno_venta, cliente_id, monto_ef, monto_tj = row
+        status, pay_method, total, turno_venta, cliente_id, monto_ef, monto_tj, propina = row
         if status == 'anulada':
             raise ValueError("La venta ya está anulada.")
         # Fase AF: anular devolveria otra vez el stock y la plata ya devueltos.
@@ -750,17 +753,20 @@ def annul_sale(sale_id: int, user_id: Optional[int] = None, caja: str = "Caja 1"
                     reembolsos.append((medio, monto, None,
                                        f"Anulación de la venta #{sale_id} de otro turno"))
 
+        propina_medio = propinas.por_medio(cur, sale_id, pay_method, propina, monto_ef, monto_tj)
         annulled_at = now_local_str()
         cur.execute("UPDATE sales SET status='anulada', annulled_at=? WHERE id=?",
                     (annulled_at, sale_id))
         for medio, monto, cliente_reemb, motivo in reembolsos:
             if monto > 0:
                 registrar_reembolso_anulacion(cur, turno_actual, uid, int(sale_id), monto, medio,
-                                              motivo, cliente_fiado_id=cliente_reemb)
+                                              motivo, cliente_fiado_id=cliente_reemb,
+                                              propina=propina_medio.get(medio, 0))
             else:
                 cur.execute("INSERT INTO movimientos_caja (turno_id, user_id, creado_en, tipo, monto, "
-                            "motivo, medio, sale_id) VALUES (?, ?, ?, 'entrada', ?, ?, ?, ?)",
-                            (turno_actual, uid, annulled_at, -monto, motivo, medio, int(sale_id)))
+                            "motivo, medio, sale_id, propina) VALUES (?, ?, ?, 'entrada', ?, ?, ?, ?, ?)",
+                            (turno_actual, uid, annulled_at, -monto, motivo, medio, int(sale_id),
+                             propina_medio.get(medio, 0)))
 
         common_row = cur.execute("SELECT id FROM products WHERE name='Producto común' LIMIT 1").fetchone()
         common_product_id = common_row[0] if common_row else None
@@ -887,13 +893,17 @@ def detalle_devolucion(sale_id: int) -> Dict[str, Any]:
     """Venta con sus lineas, lo que queda devolvible por linea y el historial de devoluciones."""
     with get_conn() as con:
         cur = con.cursor()
-        s = cur.execute("SELECT id, created_at, total, pay_method, status, cliente_fiado_id FROM sales WHERE id=?",
-                        (int(sale_id),)).fetchone()
+        s = cur.execute("SELECT id, created_at, total, pay_method, status, cliente_fiado_id, propina, "
+                        "monto_efectivo, monto_tarjeta FROM sales WHERE id=?", (int(sale_id),)).fetchone()
         if not s:
             raise ValueError("La venta no existe.")
+        # Se sugiere devolver por donde entro la plata: tarjeta solo si nada se pago en efectivo.
+        # Por transferencia no se registra devolucion: se sugiere efectivo.
+        pagado = {m for m, _x in _partes_pago_venta(cur, int(sale_id), s[3], s[2], s[7], s[8])}
+        medio_sugerido = "tarjeta" if pagado == {"tarjeta"} else "efectivo"
         lineas = _lineas_devolvibles(cur, int(sale_id))
         devs = cur.execute("""
-            SELECT d.id, d.creado_en, d.medio, d.monto_total, d.monto_deuda, d.motivo, u.nombre
+            SELECT d.id, d.creado_en, d.medio, d.monto_total, d.monto_deuda, d.motivo, u.nombre, d.propina
             FROM devoluciones d LEFT JOIN users u ON u.id = d.user_id
             WHERE d.sale_id=? ORDER BY d.creado_en DESC, d.id DESC
         """, (int(sale_id),)).fetchall()
@@ -908,7 +918,7 @@ def detalle_devolucion(sale_id: int) -> Dict[str, Any]:
             """, (d[0],)).fetchall()
             historial.append({
                 "id": d[0], "fecha": d[1], "medio": d[2], "monto_total": int(d[3]), "monto_deuda": int(d[4]),
-                "motivo": d[5], "usuario": d[6],
+                "motivo": d[5], "usuario": d[6], "propina": int(d[7]),
                 "items": [{"sale_item_id": i[0], "product_name": i[1], "qty": int(i[2]), "monto": int(i[3]),
                            "sale_mode": i[4], "vuelve_stock": bool(i[5])} for i in items],
             })
@@ -917,7 +927,8 @@ def detalle_devolucion(sale_id: int) -> Dict[str, Any]:
             ln.pop(k)
     return {
         "venta": {"id": s[0], "created_at": s[1], "total": int(s[2]), "pay_method": s[3], "status": s[4],
-                  "cliente_fiado_id": s[5]},
+                  "cliente_fiado_id": s[5], "propina": int(s[6])},
+        "medio_sugerido": medio_sugerido,
         "lineas": lineas,
         "devoluciones": historial,
     }
@@ -933,6 +944,8 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
     lo ya devuelto: la ultima devolucion de la linea cierra exacto en line_total y en su
     ganancia (core.venta_peso.line_profit). En una venta fiada la devolucion rebaja primero la
     deuda del cliente (monto_deuda); solo lo que el cliente ya pago se le reembolsa por `medio`.
+    La propina (0.2.9) vuelve en la misma proporcion que los productos, tambien acumulada: devolver
+    todo devuelve toda la propina y la suma nunca la supera. monto_total la incluye.
     El turno se deriva de quien devuelve en su caja; sin turno abierto no se devuelve.
     """
     from core.venta_peso import fmt_qty, line_profit
@@ -968,10 +981,10 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
         if turno_id is None:
             raise ValueError("No se puede registrar una devolución sin un turno abierto.")
         s = cur.execute("SELECT status, cliente_fiado_id, pay_method, COALESCE(redondeo, 0), "
-                        "subtotal - COALESCE(descuento, 0) FROM sales WHERE id=?", (int(sale_id),)).fetchone()
+                        "subtotal - COALESCE(descuento, 0), propina FROM sales WHERE id=?", (int(sale_id),)).fetchone()
         if not s:
             raise ValueError("La venta no existe.")
-        status, cliente_id, pay_method, redondeo_venta, neto_lineas = s
+        status, cliente_id, pay_method, redondeo_venta, neto_lineas, propina_venta = s
         if status == "anulada":
             raise ValueError("La venta está anulada: no se puede devolver.")
         por_id = {ln["id"]: ln for ln in _lineas_devolvibles(cur, int(sale_id))}
@@ -989,7 +1002,8 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
                                  f"{fmt_qty(ln['devolvible'], ln['sale_mode'])} por devolver.")
             acumulado = ln["devuelto"] + p["qty"]
             # Fase AH: line_total ya viene neto del descuento; la ganancia tambien se rebaja.
-            ganancia_linea = (line_profit(ln["qty"], ln["unit_price"], ln["gain_per_unit"], ln["sale_mode"])
+            ganancia_linea = (line_profit(ln["qty"], ln["unit_price"], ln["gain_per_unit"], ln["sale_mode"],
+                                          cobrado=ln["line_total"] + ln["descuento_linea"])
                               - ln["descuento_linea"])
             monto = _proporcional(ln["line_total"], acumulado, ln["qty"]) - ln["monto_devuelto"]
             ganancia = _proporcional(ganancia_linea, acumulado, ln["qty"]) - ln["ganancia_devuelta"]
@@ -1002,13 +1016,20 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
 
         # Fase AJ: el redondeo de la venta se devuelve en proporcion a lo devuelto de las lineas,
         # acumulado: cuando ya se devolvio todo, la suma de los redondeos devueltos es exacta.
-        redondeo = 0
-        if redondeo_venta:
-            ya = cur.execute("SELECT COALESCE(SUM(di.monto), 0), (SELECT COALESCE(SUM(redondeo), 0) FROM devoluciones "
-                             "WHERE sale_id=?) FROM devolucion_items di JOIN devoluciones d ON d.id = di.devolucion_id "
-                             "WHERE d.sale_id=?", (int(sale_id), int(sale_id))).fetchone()
-            redondeo = _proporcional(redondeo_venta, int(ya[0]) + monto_total, neto_lineas) - int(ya[1])
-        monto_total += redondeo
+        # La propina sigue la misma regla.
+        redondeo = propina = 0
+        if redondeo_venta or propina_venta:
+            ya_lineas = cur.execute("SELECT COALESCE(SUM(di.monto), 0) FROM devolucion_items di JOIN devoluciones d "
+                                    "ON d.id = di.devolucion_id WHERE d.sale_id=?", (int(sale_id),)).fetchone()[0]
+            ya_redondeo, ya_propina = cur.execute(
+                "SELECT COALESCE(SUM(redondeo), 0), COALESCE(SUM(propina), 0) FROM devoluciones WHERE sale_id=?",
+                (int(sale_id),)).fetchone()
+            hasta = int(ya_lineas) + monto_total
+            if neto_lineas <= 0:  # venta de $0 en productos: no hay proporcion posible, vuelve entera
+                hasta = neto_lineas = 1
+            redondeo = _proporcional(redondeo_venta, hasta, neto_lineas) - int(ya_redondeo)
+            propina = _proporcional(propina_venta, hasta, neto_lineas) - int(ya_propina)
+        monto_total += redondeo + propina
 
         monto_deuda = 0
         if pay_method == "fiado" and cliente_id is not None:
@@ -1018,9 +1039,10 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
 
         cur.execute("""
             INSERT INTO devoluciones (sale_id, user_id, turno_id, creado_en, medio, monto_total, monto_deuda, motivo,
-                                      redondeo)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (int(sale_id), user_id, turno_id, now_local_str(), medio, monto_total, monto_deuda, motivo, redondeo))
+                                      redondeo, propina)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (int(sale_id), user_id, turno_id, now_local_str(), medio, monto_total, monto_deuda, motivo, redondeo,
+              propina))
         dev_id = cur.lastrowid
         for sid, qty, monto, ganancia, vuelve, product_id, es_pack, ln_qty, devuelto_previo, acumulado in filas:
             cur.execute("INSERT INTO devolucion_items (devolucion_id, sale_item_id, qty, monto, ganancia, vuelve_stock) "
@@ -1035,7 +1057,7 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
                                 ref_id=dev_id)
         con.commit()
     return {"id": dev_id, "sale_id": int(sale_id), "monto_total": monto_total, "monto_deuda": monto_deuda,
-            "reembolso": monto_total - monto_deuda, "medio": medio}
+            "reembolso": monto_total - monto_deuda, "medio": medio, "propina": propina}
 
 
 def ventas_por_rango(desde_iso: str, hasta_iso: str) -> List[Dict[str, Any]]:

@@ -124,7 +124,7 @@ def test_abono_en_efectivo_suma_al_turno_de_quien_lo_recibe(temp_db):
     assert turno_service.get_expected_cash(turno) == 1200
     with db_manager.get_conn() as con:
         assert con.execute("SELECT turno_id, user_id FROM abonos WHERE medio='efectivo'").fetchone() == (turno, 1)
-        assert con.execute("SELECT turno_id FROM abonos WHERE medio='tarjeta'").fetchone()[0] is None
+        assert con.execute("SELECT turno_id FROM abonos WHERE medio='tarjeta'").fetchone()[0] == turno  # 0.2.9: el cierre lo informa
     assert turno_service.close_turn(turno, 1200, 1)["diferencia"] == 0
 
 

@@ -66,6 +66,21 @@ def _linea_movimiento(m):
     return txt
 
 
+def lineas_medios(d, nota=''):
+    """0.2.9: lo que el cierre informa ademas del efectivo y la tarjeta, cada medio en su linea.
+    Transferencia sale siempre; lo demas solo si hubo. La propina ya va dentro de cada medio."""
+    out = [f'Transferencia (aparte, no va en caja): {fmt_money(d.get("transferencia") or 0)}{nota}']
+    for clave, texto in (('fiado', 'Fiado (por cobrar)'),
+                         ('abonos_tarjeta', 'Abonos de fiado con tarjeta'),
+                         ('abonos_transferencia', 'Abonos de fiado por transferencia')):
+        if d.get(clave):
+            out.append(f'{texto}: {fmt_money(d[clave])}{nota}')
+    if d.get('propinas') or d.get('propinas_medios'):
+        medios = ''.join(f' · {m} {fmt_money(x)}' for m, x in (d.get('propinas_medios') or {}).items())
+        out.append(f'Propinas (ya incluidas arriba, no son venta): {fmt_money(d["propinas"])}{medios}{nota}')
+    return out
+
+
 def _resumen_movimientos(movs):
     """Fase AG: movimientos de caja del turno en el resumen del cierre."""
     if not movs:
@@ -186,6 +201,7 @@ def close_turn_dialog(page, on_done, backend=None):
                     ft.Text(f'Efectivo esperado: {fmt_money(res["efectivo_esperado"])}'),
                     ft.Text(f'Efectivo contado: {fmt_money(res["efectivo_contado"])}'),
                     ft.Text(f'Tarjeta (aparte, no va en caja): {fmt_money(res["tarjeta"])}'),
+                    *[ft.Text(linea) for linea in lineas_medios(res)],
                     ft.Text(f'Diferencia: {fmt_money(res["diferencia"])}', weight=ft.FontWeight.BOLD, 
                             color=ft.Colors.RED if res["diferencia"] != 0 else ft.Colors.GREEN),
                     *_resumen_movimientos(res.get("movimientos") or []),

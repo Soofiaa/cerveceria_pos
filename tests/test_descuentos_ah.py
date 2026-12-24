@@ -226,8 +226,8 @@ def test_csv_total_neto_y_descuento_aparte(temp_db, tmp_path):
     destino = tmp_path / "v.csv"
     ReportesView(ReportesPage(), get_theme("lila"))._save_csv_to(str(destino), HOY, HOY)
     filas = list(csv.reader(destino.read_text(encoding="utf-8-sig").splitlines()))
-    assert filas[0] == ["Fecha/hora", "Tipo", "N° venta", "Total", "Descuento"]
-    assert [f[1:] for f in filas[1:]] == [["Venta", str(sale_id), "2700", "300"]]
+    assert filas[0] == ["Fecha/hora", "Tipo", "N° venta", "Total", "Descuento", "Propina"]
+    assert [f[1:] for f in filas[1:]] == [["Venta", str(sale_id), "2700", "300", "0"]]
 
 
 def test_reporte_muestra_descuentos_del_periodo(temp_db):

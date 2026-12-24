@@ -164,7 +164,7 @@ def test_csv_lleva_tipo_y_devolucion_negativa(temp_db, tmp_path):
     destino = tmp_path / "v.csv"
     ReportesView(FakePage(), get_theme("lila"))._save_csv_to(str(destino), hoy, hoy)
     filas = list(csv.reader(destino.read_text(encoding="utf-8-sig").splitlines()))
-    assert filas[0] == ["Fecha/hora", "Tipo", "N° venta", "Total", "Descuento"]
+    assert filas[0] == ["Fecha/hora", "Tipo", "N° venta", "Total", "Descuento", "Propina"]
     assert sorted((f[1], f[2], f[3]) for f in filas[1:]) == [("Devolución", str(s1), "-1000"),
                                                               ("Venta", str(s1), "3000")]
     assert sum(int(f[3]) for f in filas[1:]) == 2000

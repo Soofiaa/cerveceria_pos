@@ -1,8 +1,8 @@
 from typing import List, Dict, Any, Optional
 from core.db_manager import get_conn
-from core import session
-from core.turno_service import SQL_EFECTIVO, SQL_TARJETA
-from core.venta_peso import line_profit, line_total, sql_line_total
+from core import propinas, session
+from core.turno_service import SQL_EFECTIVO, SQL_FIADO, SQL_TARJETA, SQL_TRANSFERENCIA
+from core.venta_peso import line_profit, sql_line_total
 
 def _to_date_str(d) -> str:
     """Acepta QDate o str y devuelve 'YYYY-MM-DD'."""
@@ -16,7 +16,7 @@ def list_sales(date_from, date_to) -> List[Dict[str, Any]]:
         cur = con.cursor()
         cur.execute("""
             SELECT s.id, s.created_at, IFNULL(s.total,0), s.status, s.annulled_at,
-                   d.estado AS dte_estado, u.nombre AS user_nombre, COALESCE(s.descuento, 0)
+                   d.estado AS dte_estado, u.nombre AS user_nombre, COALESCE(s.descuento, 0), s.propina
             FROM sales s
             LEFT JOIN dte_documentos d ON d.sale_id = s.id AND d.tipo_dte = 39
             LEFT JOIN users u ON u.id = s.user_id
@@ -26,7 +26,7 @@ def list_sales(date_from, date_to) -> List[Dict[str, Any]]:
         return [
             {"id": r[0], "created_at": r[1], "total": int(r[2] or 0),
              "status": r[3], "annulled_at": r[4], "dte_estado": r[5],
-             "user_nombre": r[6], "descuento": int(r[7])}
+             "user_nombre": r[6], "descuento": int(r[7]), "propina": int(r[8])}
             for r in cur.fetchall()
         ]
 
@@ -42,10 +42,11 @@ def _devuelto_por_linea(cur, d1, d2) -> Dict[int, Any]:
 
 
 # SQL: (fecha, monto) de ventas vigentes en positivo y devoluciones en negativo, cada una en su fecha.
+# Sin la propina, que no es venta.
 _MOVIMIENTOS_SQL = """
-    SELECT created_at AS f, total AS t FROM sales WHERE status <> 'anulada'
+    SELECT created_at AS f, total - propina AS t FROM sales WHERE status <> 'anulada'
     UNION ALL
-    SELECT creado_en AS f, -monto_total AS t FROM devoluciones
+    SELECT creado_en AS f, propina - monto_total AS t FROM devoluciones
 """
 
 
@@ -60,6 +61,9 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
     las ventas anteriores se congelaron una sola vez en la migración de gain_frozen.
     Así la ganancia histórica no cambia cuando el costo de un producto sube o baja después.
 
+    Cuadre (0.2.9): listado - devoluciones = total + propinas + envases, y efectivo + tarjeta +
+    transferencia + fiado suma lo mismo. Los medios incluyen la propina, que se informa aparte.
+
     Solo admin: trae ganancia y margen (SinPermisoError para cajero).
     """
     session.exigir_admin_de(user_id)
@@ -67,14 +71,15 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
 
     with get_conn() as con:
         cur = con.cursor()
-        cur.execute("""
+        cur.execute(f"""
             SELECT
                 si.id,
                 si.qty,
                 si.unit_price,
                 COALESCE(si.gain_per_unit, 0) AS gain_per_unit,
                 si.sale_mode,
-                COALESCE(si.descuento_linea, 0)
+                COALESCE(si.descuento_linea, 0),
+                {sql_line_total('si')}
             FROM sales s
             JOIN sale_items si ON si.sale_id = s.id
             JOIN products p ON p.id = si.product_id
@@ -91,17 +96,19 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
         margins_sum = 0.0
         margin_count = 0
 
-        for item_id, qty, unit_price, gain_per_unit, sale_mode, desc_linea in vendidas:
+        for item_id, qty, unit_price, gain_per_unit, sale_mode, desc_linea, cobrado in vendidas:
             qty = int(qty or 0)
             unit_price = int(unit_price or 0)
             gain_per_unit = int(gain_per_unit or 0)
             dev_monto, dev_ganancia = devuelto.pop(item_id, (0, 0))
 
             # Fase AH: ingreso y ganancia netos del descuento prorrateado de la linea.
-            line_revenue = line_total(qty, unit_price, sale_mode) - int(desc_linea) - dev_monto
+            # El granel «por monto» vale lo cobrado, no gramos x precio.
+            line_revenue = int(cobrado) - int(desc_linea) - dev_monto
             total_revenue += line_revenue
 
-            profit = line_profit(qty, unit_price, gain_per_unit, sale_mode) - int(desc_linea) - dev_ganancia
+            profit = (line_profit(qty, unit_price, gain_per_unit, sale_mode, cobrado=cobrado)
+                      - int(desc_linea) - dev_ganancia)
 
             total_profit += profit
 
@@ -141,13 +148,16 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
 
         avg_margin = (margins_sum / margin_count) if margin_count > 0 else 0.0
 
-        # Fase AC: efectivo y tarjeta; cada parte de una venta mixta cuenta en su medio.
+        # Fase AC: cada parte de una venta mixta o dividida cuenta en su medio.
         cur.execute(f"""
-            SELECT IFNULL(SUM({SQL_EFECTIVO}), 0), IFNULL(SUM({SQL_TARJETA}), 0)
+            SELECT IFNULL(SUM({SQL_EFECTIVO}), 0), IFNULL(SUM({SQL_TARJETA}), 0),
+                   IFNULL(SUM({SQL_TRANSFERENCIA}), 0), IFNULL(SUM({SQL_FIADO}), 0),
+                   IFNULL(SUM(total), 0),
+                   IFNULL(SUM(COALESCE(deposito_envases, 0) - COALESCE(devolucion_envases, 0)), 0)
             FROM sales
             WHERE date(created_at) BETWEEN ? AND ? AND status <> 'anulada'
         """, (d1, d2))
-        efectivo, tarjeta = cur.fetchone()
+        efectivo, tarjeta, transferencia, fiado, listado, envases = cur.fetchone()
 
         # Fase AH: informativo; "total" ya viene neto, no se resta otra vez.
         descuentos = cur.execute("""
@@ -159,17 +169,11 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
         cur.execute("""
             SELECT IFNULL(SUM(d.monto_total), 0),
                    IFNULL(SUM(CASE WHEN d.medio = 'efectivo' THEN d.monto_total - d.monto_deuda END), 0),
-                   IFNULL(SUM(CASE WHEN d.medio = 'tarjeta' THEN d.monto_total - d.monto_deuda END), 0)
+                   IFNULL(SUM(CASE WHEN d.medio = 'tarjeta' THEN d.monto_total - d.monto_deuda END), 0),
+                   IFNULL(SUM(d.monto_deuda), 0)
             FROM devoluciones d WHERE date(d.creado_en) BETWEEN ? AND ?
         """, (d1, d2))
-        dev_total, dev_efectivo, dev_tarjeta = cur.fetchone()
-
-        # Propina: no es venta ni ganancia; se informa aparte. El efectivo/tarjeta
-        # de arriba ya la incluye porque sales.total es lo que pago el cliente.
-        propinas = cur.execute("""
-            SELECT IFNULL(SUM(propina), 0) FROM sales
-            WHERE date(created_at) BETWEEN ? AND ? AND status <> 'anulada'
-        """, (d1, d2)).fetchone()[0]
+        dev_total, dev_efectivo, dev_tarjeta, dev_fiado = cur.fetchone()
 
         return {
             "total": total_revenue,
@@ -181,7 +185,12 @@ def summary(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]
             "tarjeta": int(tarjeta) - int(dev_tarjeta),
             "devoluciones": int(dev_total),
             "descuentos": int(descuentos),
-            "propinas": int(propinas),
+            "transferencia": int(transferencia),
+            "fiado": int(fiado) - int(dev_fiado),
+            "listado": int(listado),
+            "envases": int(envases),
+            # Propina: no es venta ni ganancia. Los medios de arriba ya la incluyen.
+            **propinas.del_periodo(cur, d1, d2),
         }
 
 
@@ -190,13 +199,13 @@ def list_devoluciones(date_from, date_to) -> List[Dict[str, Any]]:
     d1, d2 = _to_date_str(date_from), _to_date_str(date_to)
     with get_conn() as con:
         rows = con.execute("""
-            SELECT d.id, d.sale_id, d.creado_en, d.monto_total, d.monto_deuda, d.medio, u.nombre
+            SELECT d.id, d.sale_id, d.creado_en, d.monto_total, d.monto_deuda, d.medio, u.nombre, d.propina
             FROM devoluciones d LEFT JOIN users u ON u.id = d.user_id
             WHERE date(d.creado_en) BETWEEN ? AND ?
             ORDER BY datetime(d.creado_en) DESC, d.id DESC
         """, (d1, d2)).fetchall()
     return [{"id": r[0], "sale_id": r[1], "created_at": r[2], "monto_total": int(r[3]), "monto_deuda": int(r[4]),
-             "medio": r[5], "user_nombre": r[6]} for r in rows]
+             "medio": r[5], "user_nombre": r[6], "propina": int(r[7])} for r in rows]
 
 
 def top_products(date_from, date_to, limit:int=10) -> List[Dict[str, Any]]:

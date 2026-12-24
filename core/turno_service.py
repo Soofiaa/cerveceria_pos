@@ -1,10 +1,11 @@
 # core/turno_service.py
+import json
 from datetime import datetime
 from typing import List, Dict, Optional, Any
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
-from core import caja_service
+from core import caja_service, propinas
 
 # Parte en efectivo y en tarjeta de cada venta (Fase AC: la mixta aporta a las dos).
 # Fase AM: la dividida por monto suma solo desde venta_pagos (sus campos de medio unico quedan NULL).
@@ -17,6 +18,34 @@ SQL_TARJETA = ("CASE WHEN pay_method IN ('credito', 'debito') THEN total "
                "WHEN pay_method = 'mixto' THEN COALESCE(monto_tarjeta, 0) "
                "WHEN pay_method = 'dividido' THEN (SELECT COALESCE(SUM(vp.monto), 0) FROM venta_pagos vp "
                "WHERE vp.sale_id = sales.id AND vp.medio IN ('credito', 'debito')) ELSE 0 END")
+
+SQL_TRANSFERENCIA = ("CASE pay_method WHEN 'transferencia' THEN total "
+                     "WHEN 'dividido' THEN (SELECT COALESCE(SUM(vp.monto), 0) FROM venta_pagos vp "
+                     "WHERE vp.sale_id = sales.id AND vp.medio = 'transferencia') ELSE 0 END")
+SQL_FIADO = "CASE pay_method WHEN 'fiado' THEN total ELSE 0 END"
+
+
+def medios_del_turno(turno_id: int) -> Dict[str, Any]:
+    """0.2.9: lo que se informa al cerrar y no pasa por el cajon (el efectivo esperado no lo mira).
+    transferencia: ventas menos reembolsos de anulacion. fiado: lo que quedo por cobrar, menos la
+    deuda rebajada por devoluciones. abonos_*: abonos de fiado que no fueron en efectivo.
+    propinas: ya van dentro de cada medio; se informan aparte porque no son venta."""
+    with get_conn() as con:
+        cur = con.cursor()
+        transferencia, fiado = cur.execute(
+            f"SELECT COALESCE(SUM({SQL_TRANSFERENCIA}), 0), COALESCE(SUM({SQL_FIADO}), 0) FROM sales "
+            "WHERE turno_id = ? AND status <> 'anulada'", (turno_id,)).fetchone()
+        transferencia -= cur.execute("SELECT COALESCE(SUM(monto), 0) FROM movimientos_caja WHERE turno_id=? AND "
+                                     "estado='vigente' AND tipo='salida' AND medio='transferencia'",
+                                     (turno_id,)).fetchone()[0]
+        fiado -= cur.execute("SELECT COALESCE(SUM(monto_deuda), 0) FROM devoluciones WHERE turno_id=?",
+                             (turno_id,)).fetchone()[0]
+        abonos = dict(cur.execute("SELECT medio, SUM(monto) FROM abonos WHERE turno_id=? GROUP BY medio",
+                                  (turno_id,)).fetchall())
+        return {"transferencia": int(transferencia), "fiado": int(fiado),
+                "abonos_tarjeta": int(abonos.get("tarjeta", 0)),
+                "abonos_transferencia": int(abonos.get("transferencia", 0)),
+                **propinas.del_turno(cur, turno_id)}
 
 
 def get_card_total(turno_id: int) -> int:
@@ -128,6 +157,7 @@ def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int) -> Dict[s
         cur.execute("BEGIN IMMEDIATE")
         esperado = get_expected_cash(turno_id)
         tarjeta = get_card_total(turno_id)  # Fase AI: queda guardada, el historial no la recalcula
+        medios = medios_del_turno(turno_id)
         diferencia = efectivo_contado - esperado
         cur.execute("""
             UPDATE turnos
@@ -136,9 +166,10 @@ def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int) -> Dict[s
                 efectivo_esperado = ?,
                 diferencia = ?,
                 cerrado_por = ?,
-                tarjeta_total = ?
+                tarjeta_total = ?,
+                medios_cierre = ?
             WHERE id = ? AND cerrado_en IS NULL
-        """, (now, efectivo_contado, esperado, diferencia, cerrado_por, tarjeta, turno_id))
+        """, (now, efectivo_contado, esperado, diferencia, cerrado_por, tarjeta, json.dumps(medios), turno_id))
         if cur.rowcount == 0:
             raise ValueError("El turno no existe o ya está cerrado.")
         con.commit()
@@ -148,12 +179,13 @@ def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int) -> Dict[s
         "efectivo_contado": efectivo_contado,
         "diferencia": diferencia,
         "tarjeta": tarjeta,
+        **medios,
         "movimientos": caja_service.list_turno(turno_id),
     }
 
 _SELECT_TURNO = """
     SELECT t.id, u.nombre, t.caja, t.fondo_inicial, t.abierto_en, t.cerrado_en,
-           t.efectivo_contado, t.efectivo_esperado, t.diferencia, cp.nombre, t.tarjeta_total
+           t.efectivo_contado, t.efectivo_esperado, t.diferencia, cp.nombre, t.tarjeta_total, t.medios_cierre
     FROM turnos t
     JOIN users u ON u.id = t.user_id
     LEFT JOIN users cp ON cp.id = t.cerrado_por
@@ -189,15 +221,18 @@ def detalle_turno(turno_id: int, user_id: Optional[int] = None) -> Dict[str, Any
             raise ValueError("El turno no existe.")
         if not r[5]:
             raise ValueError("El turno sigue abierto: su detalle se ve recién al cerrarlo.")
-        devs = con.execute("SELECT id, sale_id, creado_en, monto_total, monto_deuda, medio FROM devoluciones "
+        devs = con.execute("SELECT id, sale_id, creado_en, monto_total, monto_deuda, medio, propina FROM devoluciones "
                            "WHERE turno_id = ? ORDER BY id", (int(turno_id),)).fetchall()
     d = _turno_dict(r)
     # Turnos cerrados antes de la Fase AI no guardaron la tarjeta: se calcula hoy y se marca.
     d["tarjeta_calculada"] = r[10] is None
     d["tarjeta"] = get_card_total(int(turno_id)) if r[10] is None else r[10]
+    # Igual con los demas medios en los turnos cerrados antes de la 0.2.9.
+    d["medios_calculados"] = r[11] is None
+    d.update(medios_del_turno(int(turno_id)) if r[11] is None else json.loads(r[11]))
     d["movimientos"] = caja_service.list_turno(int(turno_id))
     d["devoluciones"] = [{"id": x[0], "sale_id": x[1], "fecha": x[2], "monto_total": x[3], "monto_deuda": x[4],
-                          "medio": x[5]} for x in devs]
+                          "medio": x[5], "propina": x[6]} for x in devs]
     return d
 
 def get_turn_by_id(turno_id: int) -> Optional[Dict[str, Any]]:

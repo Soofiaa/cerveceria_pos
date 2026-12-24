@@ -1301,9 +1301,12 @@ def main(page: ft.Page, restore=None):
         cobrar_btn.disabled = dividir_btn.disabled = True
 
     def set_online():
+        volvio = not conn["online"]
         conn["online"] = True
         conn_bar.visible = False
         conn_badge.visible = False
+        if volvio:  # 0.2.9: sin esto el resumen quedaba en «Hoy: sin conexión» hasta la venta siguiente
+            refresh_hoy()
 
     def retry_connection():
         """Vuelve a consultar la Caja 1; si responde, la caja retoma su estado normal."""
@@ -2486,6 +2489,11 @@ def main(page: ft.Page, restore=None):
             descuento_motivo=(estado.get("motivo") or "").strip() or None,
             pin_admin=(estado.get("pin") or "").strip() or None)
 
+    def sugerencia_propina(subtotal_productos, tid):
+        """10% del total ya con descuento (0.2.9), sin envases. Con el descuento mal escrito, del subtotal."""
+        descuento, _msg, _estado = _desc_actual(subtotal_productos, tid)
+        return str(propina_sugerida(subtotal_productos - (descuento or 0)))
+
     def open_charge_dialog(e, seleccion=None, sub_total=None):
         """Cobro normal. Con `seleccion` (Fase AM) cobra solo esa subcuenta de `sub_total`."""
         if blocked():
@@ -2598,7 +2606,7 @@ def main(page: ft.Page, restore=None):
             propina_on = backend_propina_enabled(backend)
             propina_campo = ft.TextField(
                 label="Propina (sugerida 10%, editable)", visible=propina_on,
-                value=str(propina_sugerida(subtotal_productos)) if propina_on else "0",
+                value=sugerencia_propina(subtotal_productos, tid) if propina_on else "0",
                 color=TEXT, bgcolor=WHITE, label_style=ft.TextStyle(color=MUTED),
                 border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
                 helper="No es venta ni ganancia; va aparte. Déjala en 0 si no quieren dejar.")
@@ -3076,22 +3084,37 @@ def main(page: ft.Page, restore=None):
         monto_lbl = ft.Text("", size=16, weight=ft.FontWeight.BOLD, color=ERROR)
         monto_btn = ft.FilledButton("Cobrar", height=48, style=_state_style(PRIMARY, PRIMARY_TEXT))
 
+        # 0.2.9: propina igual que en el cobro completo; se reparte segun lo que paga cada uno.
+        propina_on = backend_propina_enabled(backend)
+        propina_campo = ft.TextField(
+            label="Propina (sugerida 10%, editable)", visible=propina_on,
+            value=sugerencia_propina(subtotal_productos, tid) if propina_on else "0",
+            color=TEXT, bgcolor=WHITE, label_style=ft.TextStyle(color=MUTED),
+            border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
+            helper_max_lines=2, helper="Se reparte según lo que paga cada uno.")
+
+        def propina_actual():
+            return max(0, parse_price(propina_campo.value)) if propina_on else 0
+
         def neto_actual():
             # Fase AS: descuento solo sobre productos; lo que se reparte es el neto con envases.
             descuento, msg, _estado = _desc_actual(subtotal_productos, tid)
             if descuento is None:
                 return None, None, msg
             _neto_prod, neto = totales_cobro(subtotal_productos, descuento, env_neto)
-            return neto, descuento, msg
+            return neto + propina_actual(), descuento, msg
 
         def update_monto(e=None):
             neto, descuento, desc_msg = neto_actual()
-            if descuento or env_neto:
+            propina = propina_actual()
+            if descuento or env_neto or (propina and descuento is not None):
                 partes = [f"Subtotal {fmt_money(subtotal_productos)}"]
                 if descuento:
                     partes.append(f"Descuento -{fmt_money(descuento)}")
                 if env_neto:
                     partes.append(f"Envases {'+' if env_neto > 0 else '-'}{fmt_money(abs(env_neto))}")
+                if propina:
+                    partes.append(f"Propina {fmt_money(propina)}")
                 desc_resumen.value = " · ".join(partes)
                 desc_resumen.color = TEXT
             else:
@@ -3149,7 +3172,7 @@ def main(page: ft.Page, restore=None):
             update_monto()
 
         def bloquear_reparto(si):
-            pagadores_col.disabled = botones_reparto.disabled = tab_consumo.disabled = si
+            pagadores_col.disabled = botones_reparto.disabled = tab_consumo.disabled = propina_campo.disabled = si
             monto_btn.content = "Reintentar" if si else "Cobrar"
 
         async def cobrar_monto(e):
@@ -3161,7 +3184,7 @@ def main(page: ft.Page, restore=None):
                 return
             if not op.dudosa:  # con el envio en duda se reenvia exactamente lo mismo
                 envio.clear()
-                envio.update(pagos=pagos, expected_total=subtotal_productos,
+                envio.update(pagos=pagos, expected_total=subtotal_productos, propina=propina_actual() or None,
                              **descuento_kwargs(descuento, estado_desc))
             state["charging"] = True
             monto_btn.disabled = True
@@ -3201,13 +3224,14 @@ def main(page: ft.Page, restore=None):
         agregar(refrescar=False)
         agregar(refrescar=False)
         monto_btn.on_click = cobrar_monto
+        propina_campo.on_change = update_monto
         botones_reparto = ft.Row([
             ft.TextButton("Agregar pagador", icon=ft.Icons.PERSON_ADD, height=48, on_click=agregar,
                           style=ft.ButtonStyle(color=PRIMARY)),
             ft.TextButton("Partes iguales", icon=ft.Icons.DRAG_HANDLE, height=48, on_click=iguales,
                           style=ft.ButtonStyle(color=PRIMARY))], wrap=True)
         tab_monto = ft.Column(
-            [_caps("Total a repartir"), neto_lbl, desc_resumen,
+            [_caps("Total a repartir"), neto_lbl, desc_resumen, propina_campo,
              ft.Text("Cada pagador: efectivo, crédito, débito o transferencia.", color=MUTED),
              pagadores_col, botones_reparto,
              monto_lbl, monto_btn],
