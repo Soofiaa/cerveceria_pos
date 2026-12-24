@@ -120,6 +120,9 @@ def _state_style(bg, fg, radius=10):
     )
 
 
+TANDA = 50  # filas que muestra Productos al entrar y que suma cada «Mostrar más»
+
+
 class ProductosView(ft.Column):
     """Vista Productos: tabla, busqueda, crear/editar, quitar, reactivar."""
 
@@ -129,7 +132,7 @@ class ProductosView(ft.Column):
         self.on_products_changed = on_products_changed
         self.backend = backend or LocalBackend()
         self.read_only = False  # Fase U: lo fija main() segun la licencia
-        self._limite = 100  # tandas: no renderizar miles de filas de una vez
+        self._limite = TANDA  # tandas: no renderizar miles de filas de una vez
         self._busqueda_seq = 0
         self._filas = {}  # {id: (firma, DataRow)} de la ultima carga: lo que no cambia se reutiliza
 
@@ -432,11 +435,11 @@ class ProductosView(ft.Column):
             self._recargar_desde_cero()
 
     def _recargar_desde_cero(self):
-        self._limite = 100
+        self._limite = TANDA
         self.load_data()
 
     def _mostrar_mas(self):
-        self._limite += 100
+        self._limite += TANDA
         self.load_data()
 
     def load_data(self, e=None):

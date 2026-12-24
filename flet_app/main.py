@@ -1896,12 +1896,15 @@ def main(page: ft.Page, restore=None):
         grid_box.height = fila if len(shown) <= 3 else fila * 2 + 6
         grid_title.visible = bool(shown) and not q
         grid_title.value = (categoria_pos["nombre"] or "Frecuentes") if not q else ""
-        grid_empty.visible = (bool(q) or categoria_pos["id"] is not None
-                              or error_busqueda) and total_matches == 0
+        # Siempre bool: con None Flet no manda el valor y la ventana dibuja el aviso,
+        # que por eso salia bajo Frecuentes. Frecuentes vacio (sin ventas) no avisa.
+        sin_conexion = backend.is_remote and not conn["online"]
+        grid_empty.visible = total_matches == 0 and bool(
+            q or categoria_pos["id"] is not None or error_busqueda or sin_conexion)
         # Sin red la busqueda falla y no hay coincidencias: no decir "sin resultados".
         if error_busqueda:
             grid_empty.value = error_busqueda
-        elif backend.is_remote and not conn["online"]:
+        elif sin_conexion:
             grid_empty.value = "Sin conexión con la Caja 1. Toca Reintentar arriba."
         elif q:
             grid_empty.value = f'Sin resultados para "{q}". Revisa el código o crea el producto en Productos.'
