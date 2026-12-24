@@ -1,0 +1,323 @@
+"""Productos → Etiquetas: elegir productos, hoja o rollo, y ver la hoja tal como sale antes de imprimir."""
+
+import os
+from datetime import date, datetime
+
+import flet as ft
+
+from core import config as core_config
+from core import etiquetas_service as etq
+from core import licencia as core_licencia
+from core.db_manager import sin_tildes
+from core.venta_peso import UNIDAD, fmt_precio
+from flet_app import boletas as bol
+from flet_app import etiquetas_impresora
+from flet_app.api_client import ApiError, SinConexion
+from flet_app.etiquetas_diseno import ASCENSO, BORDE_MM, disenar, medidas_de, paginar
+from flet_app.etiquetas_pdf import abrir_pdf, generar_pdf_etiquetas
+
+ANCHO_PREVIA = 440
+MSG_100 = "Imprime al 100% (tamaño real), sin «ajustar a la página»: si no, las etiquetas salen corridas."
+_NEGRO, _BLANCO = "#000000", "#ffffff"  # papel y tinta: no cambian con el tema
+
+
+def _n(n, uno, varios):
+    return f"{n} {uno if n == 1 else varios}"
+
+
+def dibujar_hoja(etiquetas, medidas, esc):
+    """La hoja a escala (`esc` = pixeles por mm), con el mismo diseño que se imprime."""
+    dibujo = []
+    ancho, alto = medidas["ancho"] * esc, medidas["alto"] * esc
+    for i, et in enumerate(etiquetas):
+        x, y = (v * esc for v in medidas["posicion"](i))
+        dibujo.append(ft.Container(left=x, top=y, width=ancho, height=alto,
+                                   border=ft.Border.all(max(0.6, BORDE_MM * esc), _NEGRO)))
+        for ln in disenar(et, medidas["ancho"], medidas["alto"]):
+            dibujo.append(ft.Container(
+                ft.Text(ln["texto"], size=ln["mm"] * esc, color=_NEGRO, no_wrap=True, font_family="Arial",
+                        style=ft.TextStyle(letter_spacing=0),
+                        weight=ft.FontWeight.BOLD if ln["negrita"] else ft.FontWeight.NORMAL),
+                left=x + (ln["x"] + ln["ancho"] / 2) * esc - ancho / 2, width=ancho, top=y + (ln["base"] - ASCENSO * ln["mm"]) * esc,
+                alignment=ft.Alignment.TOP_CENTER))
+    return ft.Container(
+        ft.Stack(dibujo, data="hoja", width=medidas["pagina_ancho"] * esc, height=medidas["pagina_alto"] * esc),
+        bgcolor=_BLANCO, border=ft.Border.all(1, "#9a9a9a"))
+
+
+def abrir(vista):
+    """Abre la ventana desde ProductosView."""
+    from flet_app import productos_view as pv  # sus colores siguen el tema
+    page, backend = vista._page, vista.backend
+    try:
+        productos = [p for p in backend.list_products("") if not pv.is_common_product(p)]
+    except (ApiError, SinConexion) as exc:
+        vista._show_message(str(exc))
+        return
+    categorias = {str(p["category_id"]): p.get("category_name") or "Categoría"
+                  for p in productos if p.get("category_id") is not None}
+    orden = {p["id"]: i for i, p in enumerate(productos)}
+    elegidos = {}  # id -> copias (texto del campo)
+    datos = {}     # id -> lo que va en la etiqueta, tal como lo entrego la base
+    est = {"papel": None, "hoja": 0, "etiquetas": []}
+
+    gris = ft.TextStyle(color=pv.MUTED)
+    caja = dict(color=pv.TEXT, bgcolor=pv.WHITE, height=48, label_style=gris)
+    in_buscar = ft.TextField(label="Buscar", expand=True, **caja)
+    in_categoria = ft.Dropdown(
+        label="Categoría", width=200, value="all", **caja,
+        options=[ft.DropdownOption(key="all", text="Todas"), ft.DropdownOption(key="", text="Sin categoría")]
+        + [ft.DropdownOption(key=k, text=v) for k, v in sorted(categorias.items(), key=lambda kv: kv[1])])
+    impresoras = bol.list_windows_printers()
+    guardada = core_config.load_config().get("etiquetas_impresora")
+    in_impresora = ft.Dropdown(
+        label="Impresora", expand=True, visible=bool(impresoras), **caja,
+        value=guardada if guardada in impresoras else None,
+        options=[ft.DropdownOption(key=n, text=n) for n in impresoras])
+    in_hoja = ft.Dropdown(
+        label="Hoja o rollo", expand=True, **caja, value=core_config.plantilla_etiquetas(),
+        options=[ft.DropdownOption(key=k, text=v["nombre"]) for k, v in etq.PLANTILLAS.items()])
+    contador = ft.Text("", color=pv.TEXT, size=13.5)
+    aviso = ft.Text("", color=pv.ERROR, size=13)
+    lista = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO, expand=True)
+    previa = ft.Container(alignment=ft.Alignment.CENTER, bgcolor=pv.SURFACE2, border_radius=10, expand=True,
+                          padding=6, data="previa")
+    resumen = ft.Text("", color=pv.TEXT, size=13.5, weight=ft.FontWeight.BOLD)
+    al_100 = ft.Text(MSG_100, color=pv.TEXT, size=12.5, visible=False)
+    cual = ft.Text("", color=pv.TEXT, size=13)
+
+    def pasar(paso):
+        def handler(e):
+            est["hoja"] += paso
+            pintar_previa()
+        return handler
+    anterior = ft.IconButton(ft.Icons.CHEVRON_LEFT, tooltip="Hoja anterior", on_click=pasar(-1))
+    siguiente = ft.IconButton(ft.Icons.CHEVRON_RIGHT, tooltip="Hoja siguiente", on_click=pasar(1))
+    navegar = ft.Row([anterior, cual, siguiente], alignment=ft.MainAxisAlignment.CENTER, spacing=4)
+
+    alto_ventana = getattr(page, "height", None) or 740
+    ancho_ventana = getattr(page, "width", None) or 1366
+    alto = max(400, min(760, alto_ventana - 195))  # titulo y botones de la ventana
+    alto_previa = alto - 70  # el resumen y el paso de hojas van debajo
+
+    def calcular():
+        """Etiquetas a imprimir segun lo elegido. ValueError con el motivo."""
+        if not elegidos:
+            return []
+        copias = {}
+        for pid, texto in elegidos.items():
+            if not str(texto).strip().isdigit():
+                raise ValueError("Las copias deben ser un número entero.")
+            copias[pid] = etq.validar_copias(int(str(texto).strip()))
+        if len(copias) > etq.MAX_PRODUCTOS:
+            raise ValueError(f"Demasiados productos de una vez (máximo {etq.MAX_PRODUCTOS}).")
+        ids = sorted(copias, key=orden.get)
+        nuevos = [i for i in ids if i not in datos]
+        if nuevos:
+            datos.update({d["id"]: d for d in backend.datos_etiquetas(nuevos)})
+        hoy = f"{date.today():%d-%m-%Y}"  # la fecha en que se hace la etiqueta
+        return etq.expandir_etiquetas([dict(datos[i], fecha=hoy) for i in ids], copias)
+
+    def refrescar(motivo=""):
+        """Todo cambio pasa por aqui: la previa queda al dia al tiro."""
+        try:
+            est["etiquetas"] = calcular()
+        except (ValueError, ApiError, SinConexion, PermissionError) as exc:
+            est["etiquetas"], motivo = [], str(getattr(exc, "mensaje", exc))
+        if not motivo and in_impresora.value and est["papel"]:
+            motivo = etiquetas_impresora.no_calza(in_impresora.value, est["papel"], in_hoja.value) or ""
+        aviso.value = motivo
+        aviso.visible = bool(motivo)
+        pintar_previa()
+
+    def pintar_previa():
+        m, ets = medidas_de(in_hoja.value, est["papel"]), est["etiquetas"]
+        hojas = paginar(ets, m) or [[]]
+        est["hoja"] = max(0, min(est["hoja"], len(hojas) - 1))
+        esc = min((alto_previa - 14) / m["pagina_alto"], (ANCHO_PREVIA - 20) / m["pagina_ancho"], 6.5)
+        previa.content = dibujar_hoja(hojas[est["hoja"]], m, esc)
+        es_hoja = m["tipo"] == "hoja"
+        total = _n(len(ets), "etiqueta", "etiquetas")
+        contador.value = f"{_n(len(elegidos), 'producto elegido', 'productos elegidos')} · {total}"
+        nombre = etq.PLANTILLAS[in_hoja.value]["corto"]
+        if es_hoja:
+            resumen.value = (f"{nombre}: {m['por_hoja']} por hoja ({m['columnas']} por fila, {m['filas']} filas) · "
+                             f"{_n(len(hojas) if ets else 0, 'hoja en total', 'hojas en total')}")
+        else:
+            resumen.value = (f"Etiqueta de {round(m['pagina_ancho'])} × {round(m['pagina_alto'])} mm · {total} "
+                             "en total")
+        cual.value = f"{'Hoja' if es_hoja else 'Etiqueta'} {est['hoja'] + 1} de {len(hojas)}"
+        anterior.disabled, siguiente.disabled = est["hoja"] == 0, est["hoja"] == len(hojas) - 1
+        al_100.visible = es_hoja
+        btn_imprimir.disabled = btn_pdf.disabled = not ets
+        page.update()
+
+    def visibles():
+        q = (in_buscar.value or "").strip().lower()
+        q_nombre, cat = sin_tildes(q), in_categoria.value
+        return [p for p in productos
+                if (not q or q_nombre in sin_tildes(p["name"]) or q in (p.get("barcode") or "").lower())
+                and (cat in (None, "all") or (p.get("category_id") is None if cat == ""
+                                              else str(p.get("category_id")) == cat))]
+
+    def fila(p):
+        pid = p["id"]
+        chk = ft.Checkbox(value=pid in elegidos, height=48)
+        copias = ft.TextField(label="Copias", value=str(elegidos.get(pid, 1)), width=90, disabled=pid not in elegidos,
+                              keyboard_type=ft.KeyboardType.NUMBER, **caja)
+
+        def al_marcar(e):
+            if chk.value:
+                elegidos[pid] = copias.value
+            else:
+                elegidos.pop(pid, None)
+            copias.disabled = pid not in elegidos
+            refrescar()
+
+        def al_copias(e):
+            if pid in elegidos:
+                elegidos[pid] = copias.value
+                refrescar()
+        chk.on_change, copias.on_change = al_marcar, al_copias
+        return ft.Row([chk, ft.Text(f"{p['name']} · {fmt_precio(p['sale_price'], p.get('sale_mode') or UNIDAD)}",
+                                    color=pv.TEXT, expand=True), copias], spacing=6)
+
+    def pintar_lista(e=None):
+        # Tanda acotada: buscar para acotar.
+        lista.controls = [fila(p) for p in visibles()[:100]] or [
+            ft.Text("No hay productos para etiquetar.", color=pv.MUTED)]
+        refrescar()
+
+    def todos(marcar):
+        def handler(e):
+            for p in visibles():
+                if marcar:
+                    elegidos.setdefault(p["id"], "1")
+                else:
+                    elegidos.pop(p["id"], None)
+            pintar_lista()
+        return handler
+
+    def leer_papel():
+        """Papel puesto en la impresora elegida. Devuelve el motivo si no se pudo saber."""
+        est["papel"] = None
+        if not in_impresora.value:
+            return ""
+        try:
+            est["papel"] = etiquetas_impresora.papel_de(in_impresora.value)
+        except ValueError as exc:
+            return str(exc)
+        return ""
+
+    def segun_impresora():
+        """La hoja o el rollo que la impresora tiene puesto queda elegido."""
+        papel = est["papel"]
+        if papel and papel["tipo"] == "rollo":
+            if etq.PLANTILLAS[in_hoja.value or etq.PLANTILLA_DEFECTO]["tipo"] != "rollo" or not in_hoja.value:
+                in_hoja.value = "rollo_58x40" if papel["ancho"] >= 55 else "rollo_50x30"
+        elif papel and papel["tipo"]:
+            in_hoja.value = papel["tipo"]
+
+    def al_elegir_impresora(e):
+        motivo = leer_papel()
+        segun_impresora()
+        refrescar(motivo)
+
+    in_buscar.on_change = in_categoria.on_select = pintar_lista
+    in_hoja.on_select = lambda e: refrescar()
+    in_impresora.on_select = al_elegir_impresora
+
+    def confirmar():
+        """Lo que se imprime es lo que se vio: si algo cambio en la base, se muestra antes."""
+        if not est["etiquetas"]:
+            refrescar()
+            return False
+        try:
+            frescos = {d["id"]: d for d in backend.datos_etiquetas(sorted(elegidos, key=orden.get))}
+        except (ValueError, ApiError, SinConexion, PermissionError, core_licencia.SoloLecturaError) as exc:
+            refrescar(str(getattr(exc, "mensaje", exc)))
+            return False
+        cambiados = [frescos[i]["nombre"] for i in elegidos if frescos[i] != datos.get(i)]
+        datos.update(frescos)
+        if cambiados:
+            refrescar(f"«{cambiados[0]}» cambió recién. La vista previa ya está al día: revísala y toca de nuevo.")
+            return False
+        est["etiquetas"] = calcular()  # si paso la medianoche, la fecha es la de ahora
+        return True
+
+    def terminar(mensaje):
+        core_config.guardar_plantilla_etiquetas(in_hoja.value)
+        if in_impresora.value:
+            core_config.guardar_impresora_etiquetas(in_impresora.value)
+        vista._close_dialog(dlg)
+        vista._show_message(mensaje)
+
+    def imprimir(e):
+        if not in_impresora.value:
+            refrescar("Elige la impresora.")
+            return
+        if not confirmar():
+            return
+        ets = est["etiquetas"]
+        try:
+            etiquetas_impresora.imprimir(ets, in_impresora.value, in_hoja.value)
+        except ValueError as exc:
+            refrescar(str(exc))
+            return
+        m = medidas_de(in_hoja.value)
+        if m["tipo"] == "hoja":
+            terminar(f"{_n(len(paginar(ets, m)), 'hoja enviada', 'hojas enviadas')} a «{in_impresora.value}».")
+        else:
+            terminar(f"{_n(len(ets), 'etiqueta enviada', 'etiquetas enviadas')} a «{in_impresora.value}».")
+
+    def guardar_pdf(e):
+        if not confirmar():
+            return
+        carpeta = os.path.join(core_config.USER_DATA_DIR, "etiquetas")
+        os.makedirs(carpeta, exist_ok=True)
+        path = os.path.join(carpeta, f"etiquetas-{datetime.now():%Y%m%d-%H%M%S}.pdf")
+        try:
+            generar_pdf_etiquetas(est["etiquetas"], in_hoja.value, path, est["papel"])
+        except OSError as exc:
+            refrescar(f"No se pudo guardar el PDF: {exc}")
+            return
+        es_hoja = etq.PLANTILLAS[in_hoja.value]["tipo"] == "hoja"
+        terminar(f"PDF guardado en {path}." + (f" {MSG_100}" if es_hoja else ""))
+        abrir_pdf(path)
+
+    btn_imprimir = ft.FilledButton("Imprimir", icon=ft.Icons.PRINT, on_click=imprimir, height=48, disabled=True,
+                                   visible=bool(impresoras), style=pv._state_style(pv.PRIMARY, pv.PRIMARY_TEXT))
+    btn_pdf = ft.FilledButton("Guardar PDF", icon=ft.Icons.PICTURE_AS_PDF, on_click=guardar_pdf, height=48,
+                              disabled=True, style=pv._state_style(pv.PRIMARY, pv.PRIMARY_TEXT))
+    enlace = ft.ButtonStyle(color=pv.PRIMARY)
+    izquierda = max(400, min(620, ancho_ventana - ANCHO_PREVIA - 130))
+    dlg = ft.AlertDialog(
+        title=ft.Text("Etiquetas de precio", color=pv.TEXT, size=20),
+        inset_padding=ft.Padding.symmetric(horizontal=20, vertical=12),
+        title_padding=ft.Padding.only(left=24, top=14, right=24, bottom=6),
+        content=ft.Row([
+            ft.Column([
+                ft.Row([in_impresora, in_hoja], spacing=10),
+                ft.Row([in_buscar, in_categoria], spacing=10),
+                ft.Row([contador,
+                        ft.Row([ft.TextButton("Marcar todos", on_click=todos(True), height=40, style=enlace),
+                                ft.TextButton("Desmarcar", on_click=todos(False), height=40, style=enlace)],
+                               spacing=0)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                lista,
+                al_100,
+                aviso,
+            ], width=izquierda, height=alto, spacing=8),
+            ft.Column([previa, resumen, navegar], width=ANCHO_PREVIA, height=alto, spacing=2,
+                      horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+        ], spacing=20, tight=True, vertical_alignment=ft.CrossAxisAlignment.START),
+        bgcolor=pv.WHITE,
+        actions=[btn_imprimir, btn_pdf,
+                 ft.TextButton("Cancelar", on_click=lambda e: vista._close_dialog(dlg), height=48, style=enlace)])
+    motivo = leer_papel()
+    if in_hoja.value is None:  # nunca se ha elegido: la que tenga la impresora, o carta
+        segun_impresora()
+        in_hoja.value = in_hoja.value or etq.PLANTILLA_DEFECTO
+    pintar_lista()
+    if motivo:
+        refrescar(motivo)
+    vista._display_dialog(dlg)

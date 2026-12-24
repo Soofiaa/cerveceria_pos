@@ -1,18 +1,13 @@
-"""Fase AU: etiquetas de precio y código de barras.
+"""Etiquetas de precio: qué productos la llevan, sus datos y las medidas de cada hoja o rollo.
 
-Este módulo es el núcleo compartido por la Caja 1 y la API:
+Núcleo compartido por la Caja 1 y la API:
 - valida qué productos pueden llevar etiqueta (activos, nunca el común),
-- arma los datos de cada etiqueta (precio como se cobra, depósito de
-  envase si lleva, código de barras si tiene),
-- asigna códigos internos MP000123 a productos sin código, en una sola
-  transacción: si algo falla no se asigna nada a medias,
-- codifica Code128 (subconjunto B) como anchos de barras para dibujarlo
-  como vectores en el PDF, sin dependencias nuevas.
+- arma los datos de cada etiqueta (precio como se cobra, depósito de envase si lleva),
+- asigna códigos internos MP000123: la pantalla de etiquetas ya no los pide ni los imprime; queda para
+  una caja adicional con versión anterior.
 
-El PDF en sí vive en flet_app/etiquetas_pdf.py (fpdf2 es dependencia de
-la app Flet, no del núcleo). En una caja cliente los datos y la
-asignación van por la API de la Caja 1 y el PDF se genera localmente
-con esos datos; nunca se toca una base local de la caja cliente.
+El dibujo está en flet_app/etiquetas_diseno.py. En una caja cliente los datos van por la API de la Caja 1;
+nunca se toca una base local de la caja cliente.
 """
 
 from core import config as core_config
@@ -25,31 +20,31 @@ from core.venta_peso import PESO
 
 PRODUCTO_COMUN = "Producto común"
 
-# Plantillas fijas: nada de editor. A4 adhesivo 3x7 y dos rollos térmicos.
+# Medidas en mm. Carta = «Letter» de Windows (8,5 × 11 pulgadas). Oficio = «Folio» (8,5 × 13 pulgadas), que es el
+# oficio chileno; varias impresoras llaman «Oficio» al Legal (8,5 × 14): ahi solo sobra papel abajo.
+# El margen es lo que una impresora comun no alcanza a imprimir (Canon G3000: 6,4 mm a los lados en carta).
+_CARTA, _OFICIO, _A4 = (215.9, 279.4), (215.9, 330.2), (210.0, 297.0)
+
+
+def _hoja(corto, medida, filas, margen):
+    return {"tipo": "hoja", "corto": corto,
+            "nombre": f"{corto} · {round(medida[0])} × {round(medida[1])} mm",
+            "pagina_ancho": medida[0], "pagina_alto": medida[1], "columnas": 3, "filas": filas, "margen": margen}
+
+
+def _rollo(ancho, alto):
+    return {"tipo": "rollo", "corto": "Rollo", "nombre": f"Rollo {ancho} × {alto} mm", "pagina_ancho": float(ancho),
+            "pagina_alto": float(alto), "columnas": 1, "filas": 1, "margen": (0.8, 0.8)}
+
+
 PLANTILLAS = {
-    "a4_3x7": {
-        "nombre": "Hoja A4 · 21 etiquetas (3 × 7)",
-        "pagina_ancho": 210.0,
-        "pagina_alto": 297.0,
-        "columnas": 3,
-        "filas": 7,
-    },
-    "rollo_50x30": {
-        "nombre": "Rollo 50 × 30 mm",
-        "pagina_ancho": 50.0,
-        "pagina_alto": 30.0,
-        "columnas": 1,
-        "filas": 1,
-    },
-    "rollo_58x40": {
-        "nombre": "Rollo 58 × 40 mm",
-        "pagina_ancho": 58.0,
-        "pagina_alto": 40.0,
-        "columnas": 1,
-        "filas": 1,
-    },
+    "carta": _hoja("Carta", _CARTA, 6, (6.5, 6.0)),
+    "oficio": _hoja("Oficio", _OFICIO, 7, (6.5, 6.0)),
+    "a4": _hoja("A4", _A4, 7, (5.0, 5.5)),
+    "rollo_50x30": _rollo(50, 30),
+    "rollo_58x40": _rollo(58, 40),
 }
-PLANTILLA_DEFECTO = "a4_3x7"
+PLANTILLA_DEFECTO = "carta"
 
 MAX_COPIAS_POR_PRODUCTO = 100
 MAX_ETIQUETAS_TOTAL = 1000
@@ -209,54 +204,3 @@ def expandir_etiquetas(etiquetas, copias_por_id):
             f"Demasiadas etiquetas de una vez (máximo {MAX_ETIQUETAS_TOTAL})."
         )
     return out
-
-
-# ---------- Code128 subconjunto B ----------
-# Anchos (barra, espacio, barra, espacio, barra, espacio) de cada valor
-# 0..105; el 106 es el stop (7 anchos). Tabla estándar de Code128.
-_PATRONES = (
-    "212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 "
-    "221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 "
-    "221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 "
-    "212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 "
-    "231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 "
-    "231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 "
-    "314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 "
-    "112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 "
-    "111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 "
-    "214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 "
-    "114131 311141 411131 211412 211214 211232 2331112"
-).split()
-
-_INICIO_B = 104
-_STOP = 106
-
-
-def code128_valores(codigo):
-    """Valores Code128 B de un código: [inicio, datos..., checksum, stop].
-
-    Solo ASCII imprimible (32..126), que cubre códigos de fábrica e
-    internos. Otro carácter es error claro, no una barra inventada.
-    """
-    texto = str(codigo or "")
-    if not texto:
-        raise ValueError("El código de barras está vacío.")
-    valores = []
-    for ch in texto:
-        if not 32 <= ord(ch) <= 126:
-            raise ValueError(
-                f"El código «{texto}» tiene caracteres que no se pueden "
-                "imprimir como código de barras."
-            )
-        valores.append(ord(ch) - 32)
-    checksum = (_INICIO_B + sum((i + 1) * v for i, v in enumerate(valores))) % 103
-    return [_INICIO_B] + valores + [checksum, _STOP]
-
-
-def code128_anchos(codigo):
-    """Anchos alternados barra/espacio (en módulos) de todo el símbolo,
-    sin zonas de silencio: quien dibuja deja el margen a cada lado."""
-    anchos = []
-    for valor in code128_valores(codigo):
-        anchos.extend(int(d) for d in _PATRONES[valor])
-    return anchos
