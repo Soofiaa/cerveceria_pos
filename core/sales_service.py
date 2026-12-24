@@ -94,13 +94,13 @@ def _stock_warnings_for_ticket(cur, ticket_id: int) -> List[Dict[str, Any]]:
     'Producto común' queda excluido porque no tiene control de stock.
     """
     cur.execute("""
-        SELECT p.id, p.name, p.stock, i.qty, i.sale_mode
+        SELECT p.id, p.name, p.stock, i.qty, i.sale_mode, COALESCE(p.lleva_inventario, 1)
         FROM open_ticket_items i
         JOIN products p ON p.id = i.product_id
         WHERE i.ticket_id=? AND p.name != 'Producto común'
     """, (ticket_id,))
     avisos = []
-    for product_id, name, stock, qty, sale_mode in cur.fetchall():
+    for product_id, name, stock, qty, sale_mode, lleva in cur.fetchall():
         # Fase AT: el pack no tiene stock propio; el aviso sale de sus componentes.
         if ps.es_pack(product_id, cur):
             ok, faltantes = ps.validar_disponibilidad_venta(product_id, int(qty), cur)
@@ -109,7 +109,7 @@ def _stock_warnings_for_ticket(cur, ticket_id: int) -> List[Dict[str, Any]]:
                                "stock_resultante": 0, "sale_mode": sale_mode,
                                "faltantes": faltantes})
             continue
-        if int(stock) - int(qty) < 0:
+        if lleva and int(stock) - int(qty) < 0:
             avisos.append({"product_name": name, "stock_actual": stock, "qty": int(qty),
                            "stock_resultante": int(stock) - int(qty), "sale_mode": sale_mode})
     return avisos
@@ -230,7 +230,9 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
     for _iid, product_id, qty, _p, _g, _n, sale_mode, _q in lineas:
         if product_id == common_product_id or not inventario:
             continue
-        name, stock = cur.execute("SELECT name, stock FROM products WHERE id=?", (product_id,)).fetchone()
+        name, stock, lleva = cur.execute(
+            "SELECT name, stock, COALESCE(lleva_inventario, 1) FROM products WHERE id=?",
+            (product_id,)).fetchone()
         if ps.es_pack(product_id, cur):
             ok, faltantes = ps.validar_disponibilidad_venta(product_id, int(qty), cur)
             if not ok:
@@ -238,7 +240,7 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
                                  "stock_resultante": 0, "sale_mode": sale_mode,
                                  "faltantes": faltantes})
             continue
-        if stock - int(qty) < 0:
+        if lleva and stock - int(qty) < 0:
             warnings.append({"product_name": name, "stock_actual": stock, "qty": int(qty),
                              "stock_resultante": stock - int(qty), "sale_mode": sale_mode})
 

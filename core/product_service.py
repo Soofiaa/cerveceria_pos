@@ -29,6 +29,7 @@ def create_product(
     category_id: Optional[int] = None,
     sale_mode: str = "unidad",
     es_pack: bool = False,
+    lleva_inventario: bool = True,
 ) -> int:
     """Crea un producto. Fase AE: con sale_mode='peso', sale_price y
     purchase_price son por kilo y stock/min_stock van en gramos enteros.
@@ -50,14 +51,18 @@ def create_product(
         try:
             cur.execute("""
                 INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id,
-                                      sale_mode, es_pack)
-                VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
-            """, (name.strip(), int(sale_price), int(purchase_price), _norm_barcode(barcode), int(min_stock),
-                  category_id, sale_mode, 1 if es_pack else 0))
+                                      sale_mode, es_pack, lleva_inventario)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (name.strip(), int(sale_price), int(purchase_price), _norm_barcode(barcode),
+                  # Sin inventario el stock inicial queda guardado sin kardex:
+                  # al encenderlo parte de ahí.
+                  int(stock) if not lleva_inventario else 0,
+                  int(min_stock), category_id, sale_mode, 1 if es_pack else 0,
+                  1 if lleva_inventario else 0))
         except sqlite3.IntegrityError:
             raise ValueError(MSG_BARCODE_DUPLICADO)
         pid = cur.lastrowid
-        if int(stock):
+        if int(stock) and lleva_inventario:
             mover_stock(cur, pid, int(stock), "ajuste", session.user_id(), motivo=MOTIVO_ALTA)
         con.commit()
         return pid
@@ -70,7 +75,7 @@ def update_product(product_id: int, **fields) -> int:
         return 0
 
     allowed = {"name", "sale_price", "purchase_price", "barcode", "stock", "min_stock", "category_id", "sale_mode",
-               "envase_tipo_id", "envase_cantidad", "es_pack"}
+               "envase_tipo_id", "envase_cantidad", "es_pack", "lleva_inventario"}
     if not core_config.inventario_enabled():
         allowed -= {"stock", "min_stock"}  # Fase AN: se ignoran y quedan los valores guardados
     sets, values = [], []
@@ -86,6 +91,8 @@ def update_product(product_id: int, **fields) -> int:
             v = _norm_barcode(v)
         if k == "sale_mode":
             v = norm_sale_mode(v)
+        if k == "lleva_inventario":
+            v = 1 if v else 0
         sets.append(f"{k}=?")
         values.append(v)
 
@@ -102,11 +109,18 @@ def update_product(product_id: int, **fields) -> int:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        row = cur.execute("SELECT stock, es_pack FROM products WHERE id=?", (product_id,)).fetchone()
+        row = cur.execute("SELECT stock, es_pack, COALESCE(lleva_inventario, 1) "
+                          "FROM products WHERE id=?", (product_id,)).fetchone()
         if row is None:
             return 0
         if row[1] or fields.get("es_pack"):
             nuevo_stock = None  # Fase AT: el pack no tiene stock propio
+        lleva = fields.get("lleva_inventario", row[2])
+        if nuevo_stock is not None and not lleva:
+            # Sin inventario el stock editado queda guardado sin kardex.
+            sets.append("stock=?")
+            values.insert(len(values) - 1, nuevo_stock)
+            nuevo_stock = None
         try:
             if sets:
                 cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id=?", values)
@@ -125,7 +139,7 @@ def get_product(product_id: int) -> Optional[Dict[str, Any]]:
         cur.execute("""
             SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
                    p.sale_mode, p.foto, p.envase_tipo_id, COALESCE(p.envase_cantidad, 1),
-                   COALESCE(t.deposito, 0), t.nombre, p.es_pack
+                   COALESCE(t.deposito, 0), t.nombre, p.es_pack, COALESCE(p.lleva_inventario, 1)
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
@@ -152,10 +166,44 @@ def get_product(product_id: int) -> Optional[Dict[str, Any]]:
             "envase_deposito": r[14],
             "envase_nombre": r[15],
             "es_pack": bool(r[16]) if len(r) > 16 else False,
+            "lleva_inventario": bool(r[17]) if len(r) > 17 else True,
         }
 
 
-def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str, Any]]:
+def _where_productos(q, incluir_inactivos, category_id, solo_stock_bajo, excluir_comun):
+    where, params = [], []
+    if not incluir_inactivos:
+        where.append("p.is_active=1")
+    if excluir_comun:
+        where.append("p.name != 'Producto común'")
+    if category_id == "":
+        where.append("p.category_id IS NULL")
+    elif category_id is not None:
+        where.append("p.category_id=?")
+        params.append(int(category_id))
+    if solo_stock_bajo:
+        where.append("p.min_stock > 0 AND p.stock <= p.min_stock AND p.es_pack=0 "
+                     "AND COALESCE(p.lleva_inventario, 1)=1 AND p.name != 'Producto común'")
+    q = (q or "").strip()
+    if q:
+        where.append("(p.name LIKE '%'||?||'%' OR IFNULL(p.barcode,'') LIKE '%'||?||'%')")
+        params.extend([q, q])
+    return ("WHERE " + " AND ".join(where)) if where else "", params
+
+
+def count_products(q: str = "", incluir_inactivos: bool = False, category_id=None,
+                   solo_stock_bajo: bool = False, excluir_comun: bool = False) -> int:
+    """Cuántos productos calzan, sin traerlos (paginación e insignia)."""
+    session.exigir_no_developer()
+    where_sql, params = _where_productos(q, incluir_inactivos, category_id,
+                                         solo_stock_bajo, excluir_comun)
+    with get_conn() as con:
+        return con.execute(f"SELECT COUNT(*) FROM products p {where_sql}", params).fetchone()[0]
+
+
+def list_products(q: str = "", incluir_inactivos: bool = False, limit=None, offset: int = 0,
+                  category_id=None, solo_stock_bajo: bool = False,
+                  excluir_comun: bool = False) -> List[Dict[str, Any]]:
     session.exigir_no_developer()
     """
     Lista productos, ordenados por nombre.
@@ -163,30 +211,25 @@ def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str
     incluir_inactivos=True para verlos todos (por ejemplo en reportes
     históricos, donde un producto dado de baja igual debe poder consultarse).
     """
-    q = (q or "").strip()
+    where_sql, params = _where_productos(q, incluir_inactivos, category_id,
+                                         solo_stock_bajo, excluir_comun)
+    limite_sql = ""
+    if limit is not None:
+        limite_sql = " LIMIT ? OFFSET ?"
+        params = params + [int(limit), int(offset)]
     with get_conn() as con:
         cur = con.cursor()
 
-        where_clauses = []
-        params: list = []
-
-        if not incluir_inactivos:
-            where_clauses.append("p.is_active=1")
-
-        if q:
-            where_clauses.append("(p.name LIKE '%'||?||'%' OR IFNULL(p.barcode,'') LIKE '%'||?||'%')")
-            params.extend([q, q])
-
-        where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-
         cur.execute(f"""
             SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
-                   p.sale_mode, p.foto, p.envase_tipo_id, COALESCE(p.envase_cantidad, 1), t.nombre, p.es_pack
+                   p.sale_mode, p.foto, p.envase_tipo_id, COALESCE(p.envase_cantidad, 1), t.nombre, p.es_pack,
+                   COALESCE(p.lleva_inventario, 1)
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
             {where_sql}
             ORDER BY p.name
+            {limite_sql}
         """, params)
         rows = cur.fetchall()
         return [
@@ -207,6 +250,7 @@ def list_products(q: str = "", incluir_inactivos: bool = False) -> List[Dict[str
                 "envase_cantidad": r[13],
                 "envase_nombre": r[14],
                 "es_pack": bool(r[15]) if len(r) > 15 else False,
+                "lleva_inventario": bool(r[16]) if len(r) > 16 else True,
             }
             for r in rows
         ]
@@ -246,7 +290,7 @@ def adjust_stock(product_id: int, delta: int) -> None:
         con.commit()
 
 
-def list_low_stock_products() -> List[Dict[str, Any]]:
+def list_low_stock_products(limit=None) -> List[Dict[str, Any]]:
     session.exigir_no_developer()
     """
     Productos activos cuyo stock actual está en o por debajo de su alerta
@@ -258,9 +302,12 @@ def list_low_stock_products() -> List[Dict[str, Any]]:
         cur.execute("""
             SELECT id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active, sale_mode
             FROM products
-            WHERE stock <= min_stock AND name != 'Producto común' AND is_active=1 AND es_pack=0
+            WHERE min_stock > 0 AND stock <= min_stock AND name != 'Producto común' AND is_active=1 AND es_pack=0
+              AND COALESCE(lleva_inventario, 1)=1
             ORDER BY name
-        """)
+            {limite}
+        """.format(limite="LIMIT ?" if limit is not None else ""),
+            (int(limit),) if limit is not None else ())
         rows = cur.fetchall()
         return [
             {
@@ -278,6 +325,25 @@ def list_low_stock_products() -> List[Dict[str, Any]]:
         ]
 
 
+def resumen_stock_bajo() -> Dict[str, Any]:
+    """Insignia y aviso sin traer todos los bajos: conteo, si hay agotados
+    y hasta 5 nombres, en una pasada SQL acotada."""
+    session.exigir_no_developer()
+    with get_conn() as con:
+        n, critico = con.execute("""
+            SELECT COUNT(*), COALESCE(SUM(stock <= 0), 0) FROM products
+            WHERE min_stock > 0 AND stock <= min_stock AND name != 'Producto común' AND is_active=1
+              AND es_pack=0 AND COALESCE(lleva_inventario, 1)=1
+        """).fetchone()
+        nombres = [r[0] for r in con.execute("""
+            SELECT name FROM products
+            WHERE min_stock > 0 AND stock <= min_stock AND name != 'Producto común' AND is_active=1
+              AND es_pack=0 AND COALESCE(lleva_inventario, 1)=1
+            ORDER BY name LIMIT 5
+        """).fetchall()]
+    return {"n": int(n), "critico": bool(critico), "nombres": nombres}
+
+
 def shopping_list() -> List[Dict[str, Any]]:
     session.exigir_no_developer()
     """
@@ -291,7 +357,8 @@ def shopping_list() -> List[Dict[str, Any]]:
         cur.execute("""
             SELECT name, stock, min_stock, id, sale_mode
             FROM products
-            WHERE stock <= min_stock AND name != 'Producto común' AND is_active=1 AND es_pack=0
+            WHERE min_stock > 0 AND stock <= min_stock AND name != 'Producto común' AND is_active=1 AND es_pack=0
+              AND COALESCE(lleva_inventario, 1)=1
         """)
         rows = cur.fetchall()
 
@@ -335,6 +402,7 @@ def inventory_snapshot() -> Dict[str, Any]:
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             WHERE p.is_active=1 AND p.name != 'Producto común'
+              AND COALESCE(p.lleva_inventario, 1)=1 AND p.es_pack=0
         """).fetchall()
     inventario = [
         {"id": r[0], "name": r[1], "stock": r[2], "min_stock": r[3],
@@ -536,11 +604,12 @@ def quitar_receta_pack(pack_id: int, user_id=None) -> None:
 def receta_de_pack(pack_id: int, con=None) -> List[Dict[str, Any]]:
     """Receta del pack: [{componente_id, nombre, precio, costo, qty, sale_mode, stock}]."""
     rows = _con_o_nueva(con, lambda c: c.execute("""
-        SELECT pc.componente_id, p.name, p.sale_price, p.purchase_price, pc.cantidad, p.sale_mode, p.stock
+        SELECT pc.componente_id, p.name, p.sale_price, p.purchase_price, pc.cantidad, p.sale_mode, p.stock,
+               COALESCE(p.lleva_inventario, 1)
         FROM pack_componentes pc JOIN products p ON p.id = pc.componente_id
         WHERE pc.pack_id=? ORDER BY pc.id""", (int(pack_id),)).fetchall())
     return [{"componente_id": r[0], "nombre": r[1], "precio": r[2], "costo": r[3], "qty": r[4],
-             "sale_mode": r[5], "stock": r[6]} for r in rows]
+             "sale_mode": r[5], "stock": r[6], "lleva_inventario": bool(r[7])} for r in rows]
 
 
 def costo_componente(c: Dict[str, Any], qty: int) -> int:
@@ -559,10 +628,13 @@ def disponibilidad_pack(pack_id: int, con=None) -> Tuple[int, List[Dict[str, Any
     receta = receta_de_pack(pack_id, con)
     if not receta:
         return 0, []
-    alcanza = {c["componente_id"]: max(int(c["stock"]), 0) // int(c["qty"]) for c in receta}
+    con_inv = [c for c in receta if c.get("lleva_inventario", True)]
+    if not con_inv:
+        return 999999, []  # ningún componente limita: se arma siempre
+    alcanza = {c["componente_id"]: max(int(c["stock"]), 0) // int(c["qty"]) for c in con_inv}
     minimo = min(alcanza.values())
     limitan = [{"nombre": c["nombre"], "stock": c["stock"], "qty": c["qty"], "sale_mode": c["sale_mode"]}
-               for c in receta if alcanza[c["componente_id"]] == minimo]
+               for c in con_inv if alcanza[c["componente_id"]] == minimo]
     return minimo, limitan
 
 
@@ -570,6 +642,8 @@ def validar_disponibilidad_venta(pack_id: int, qty_packs: int, con=None) -> Tupl
     """¿Alcanzan los componentes para qty_packs? Devuelve (ok, faltantes con su nombre)."""
     faltantes = []
     for c in receta_de_pack(pack_id, con):
+        if not c.get("lleva_inventario", True):
+            continue  # sin inventario no bloquea la venta del pack
         necesario = int(c["qty"]) * int(qty_packs)
         if int(c["stock"]) < necesario:
             faltantes.append({"nombre": c["nombre"], "stock": c["stock"], "necesario": necesario,

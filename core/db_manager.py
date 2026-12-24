@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS products (
   barcode TEXT,
   stock INTEGER NOT NULL DEFAULT 0,
   min_stock INTEGER NOT NULL DEFAULT 0,
-  is_active INTEGER NOT NULL DEFAULT 1
+  is_active INTEGER NOT NULL DEFAULT 1,
+  lleva_inventario INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS open_tickets (
@@ -192,7 +193,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 11  # 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente; 11: reembolsos de anulacion en movimientos_caja
+SCHEMA_VERSION = 12  # 12: inventario por producto; 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente; 11: reembolsos de anulacion en movimientos_caja
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -764,6 +765,19 @@ def migrate_turnos_caja_id_ar():
         con.commit()
 
 
+def migrate_inventario_por_producto():
+    """Inventario por producto: interruptor «Llevar inventario» en la ficha.
+    Existentes quedan encendidos (DEFAULT 1). Índices para buscar en
+    catálogos grandes sin recorrer toda la tabla. Idempotente."""
+    with get_conn() as con:
+        if not _column_exists(con, "products", "lleva_inventario"):
+            con.execute("ALTER TABLE products ADD COLUMN lleva_inventario INTEGER NOT NULL DEFAULT 1")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_products_name ON products(name COLLATE NOCASE)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_products_category ON products(category_id)")
+        con.commit()
+
+
 def migrate_propina():
     """Propina opcional: sales.propina aparte del total de productos. Idempotente."""
     with get_conn() as con:
@@ -1208,6 +1222,7 @@ def migrar():
     migrate_clientes_notas_ticket()
     migrate_users_rol_developer()
     migrate_developer_oculto()
+    migrate_inventario_por_producto()
 
     ensure_common_product_exists()
     with get_conn() as con:

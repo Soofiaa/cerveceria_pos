@@ -127,5 +127,5 @@ def test_caja_adicional_insignia_desde_caja1(cliente, tmp_path, monkeypatch):  #
     asyncio.run(_nav_productos(page).on_click(None))
     textos = [c.value for c in _recorrer(page.controls)
               if isinstance(getattr(c, "value", None), str)]
-    assert "Mostrando 2 producto(s)." in textos  # Pan + Producto comun, desde la Caja 1
+    assert "Mostrando 2 de 2 producto(s)." in textos  # Pan + Producto comun, desde la Caja 1
     assert any("1 producto con stock bajo: Pan" in t for t in textos)

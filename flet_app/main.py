@@ -197,7 +197,7 @@ def find_product(query):
     exact = backend.find_product_by_exact_code_or_name(q)
     if exact is not None and not is_common_product(exact):
         return "one", exact
-    cand = [p for p in backend.list_products(q) if not is_common_product(p)]
+    cand = backend.list_products(q, limit=2, excluir_comun=True)
     if len(cand) == 1:
         return "one", cand[0]
     if len(cand) > 1:
@@ -216,8 +216,9 @@ def search_grid_products(query, limit=GRID_LIMIT):
     q = (query or "").strip()
     if not q:
         return [], 0
-    matches = [p for p in backend.list_products(q) if not is_common_product(p)]
-    return matches[:limit], len(matches)
+    matches = backend.list_products(q, limit=limit, excluir_comun=True)
+    total = backend.count_products(q, excluir_comun=True)
+    return matches, total
 
 
 NETO_NEGATIVO_MSG = ("La devolución de envases supera la compra: solo se paga en efectivo al cliente. "
@@ -232,13 +233,14 @@ def items_total(items):
 def low_stock_remaining(product, items):
     """Stock que quedaria tras vender lo que hay en el ticket, si queda en
     o bajo el minimo (como Qt _maybe_alert_low_stock). Si no, None."""
-    if is_common_product(product) or product.get("es_pack"):
-        return None  # Fase AT: el pack no tiene stock propio; avisa el cobro por componente
+    if (is_common_product(product) or product.get("es_pack")
+            or not product.get("lleva_inventario", True)):
+        return None  # pack sin stock propio / sin inventario: no avisa
     stock = int(product.get("stock") or 0)
     min_stock = int(product.get("min_stock") or 0)
     in_ticket = sum(int(i["qty"]) for i in items if i["product_id"] == product["id"])
     remaining = stock - in_ticket
-    return remaining if remaining <= min_stock else None
+    return remaining if min_stock > 0 and remaining <= min_stock else None
 
 
 def low_stock_messages(products, items):
@@ -1710,8 +1712,9 @@ def main(page: ft.Page, restore=None):
 
         def card(p):
             stock = int(p.get("stock") or 0)
-            con_stock = inventario and not p.get("es_pack")  # Fase AT: el pack no tiene stock propio
-            low = con_stock and stock <= int(p.get("min_stock") or 0)
+            con_stock = (inventario and not p.get("es_pack")
+                         and p.get("lleva_inventario", True))
+            low = con_stock and int(p.get("min_stock") or 0) > 0 and stock <= int(p.get("min_stock") or 0)
             code = (p.get("barcode") or "").strip()
             modo = p.get("sale_mode") or UNIDAD
             partes = (([f"Cód. {code}"] if code else []) + ([f"Stock {fmt_qty(stock, modo)}"] if con_stock else [])
@@ -1784,6 +1787,7 @@ def main(page: ft.Page, restore=None):
         )
 
     def on_search_change(e):
+        # Consulta acotada en SQL (limit): inmediata, sin cargar el catálogo.
         refresh_grid()
         page.update()
 
@@ -3229,9 +3233,8 @@ def main(page: ft.Page, restore=None):
         n, critico = 0, False
         if not core_session.es_developer() and inventario_on():
             try:
-                bajos = backend.list_low_stock_products()
-                n = len(bajos)
-                critico = any(int(p.get("stock") or 0) <= 0 for p in bajos)
+                resumen = backend.resumen_stock_bajo()
+                n, critico = resumen["n"], resumen["critico"]
             except Exception:
                 n, critico = 0, False
         if (n, critico) != (stock_bajo_state["n"], stock_bajo_state["critico"]):

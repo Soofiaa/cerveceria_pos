@@ -107,12 +107,39 @@ class ApiClient:
         self._session_token = ""
 
     # ---------- productos ----------
-    def list_products(self, q="", incluir_inactivos=False):
-        return self._request("GET", "/api/products",
-                             params={"q": q or "", "incluir_inactivos": "1" if incluir_inactivos else ""})
+    def _params_productos(self, q, incluir_inactivos, category_id,
+                          solo_stock_bajo, excluir_comun):
+        return {"q": q or "",
+                "incluir_inactivos": "1" if incluir_inactivos else "",
+                "category_id": "" if category_id == "" else (
+                    category_id if category_id is not None else None),
+                "solo_stock_bajo": "1" if solo_stock_bajo else "",
+                "excluir_comun": "1" if excluir_comun else ""}
 
-    def list_low_stock_products(self):
-        return self._request("GET", "/api/products/low-stock")
+    def list_products(self, q="", incluir_inactivos=False, limit=None, offset=0,
+                      category_id=None, solo_stock_bajo=False, excluir_comun=False):
+        params = self._params_productos(q, incluir_inactivos, category_id,
+                                        solo_stock_bajo, excluir_comun)
+        if limit is not None:
+            params.update(limit=int(limit), offset=int(offset))
+        return self._request("GET", "/api/products", params=params)
+
+    def count_products(self, q="", incluir_inactivos=False, category_id=None,
+                       solo_stock_bajo=False, excluir_comun=False):
+        params = self._params_productos(q, incluir_inactivos, category_id,
+                                        solo_stock_bajo, excluir_comun)
+        return self._request("GET", "/api/products/count", params=params)["n"]
+
+    def list_low_stock_products(self, limit=None):
+        params = {"limit": int(limit)} if limit is not None else {}
+        return self._request("GET", "/api/products/low-stock", params=params)
+
+    def list_categories(self):
+        return self._request("GET", "/api/categories")
+
+    def resumen_stock_bajo(self):
+        return self._request("GET", "/api/products/low-stock",
+                             params={"resumen": "1"})
 
     def export_products_csv(self, path):
         """«Guardar lista…» en caja adicional: el CSV lo arma la Caja 1 y
@@ -127,7 +154,7 @@ class ApiClient:
         rows = pbs.leer_filas_importacion(path)
         return self._request("POST", "/api/products/import/preview", json={"rows": rows})
 
-    def importar_productos_aplicar(self, path):
+    def importar_productos_aplicar(self, path, progreso=None):
         from core import product_backup_service as pbs
         rows = pbs.leer_filas_importacion(path)
         return self._request("POST", "/api/products/import/apply", json={"rows": rows})

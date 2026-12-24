@@ -189,3 +189,83 @@ def test_formato_excel_supermercado(temp_db, tmp_path):
     # Reimportar actualiza por código, no duplica.
     plan2 = pbs.analizar_importacion(pbs.leer_filas_importacion(path))
     assert (plan2["nuevos"], plan2["actualizados"], plan2["errores"]) == (0, 3, [])
+
+
+# ---------- Avance de importación (v0.2.5) ----------
+
+def test_progreso_reporta_avance_hasta_el_total(temp_db, tmp_path):
+    filas = "".join(f"Prod {i};1000;;{1000 + i};;;;\n" for i in range(120))
+    path = _csv(tmp_path, CAB + filas)
+    avances = []
+    res = pbs.aplicar_importacion(
+        pbs.leer_filas_importacion(path),
+        progreso=lambda hechos, total: avances.append((hechos, total)))
+    assert res["created"] == 120
+    assert avances[0] == (0, 120)
+    assert avances[-1] == (120, 120)
+    assert [h for h, _ in avances] == sorted(h for h, _ in avances)
+    assert len(avances) > 2  # por lotes, no solo al final
+
+
+def test_error_a_mitad_deshace_toda_la_importacion(temp_db, tmp_path):
+    filas = "".join(f"Prod {i};1000;;{2000 + i};;;;\n" for i in range(120))
+    path = _csv(tmp_path, CAB + filas)
+
+    def progreso_que_falla(hechos, total):
+        if hechos >= 50:
+            raise RuntimeError("falla simulada a mitad de la importación")
+
+    with pytest.raises(RuntimeError):
+        pbs.aplicar_importacion(pbs.leer_filas_importacion(path),
+                                progreso=progreso_que_falla)
+    importados = [p for p in ps.list_products("")
+                  if p["name"].startswith("Prod ")]
+    assert importados == []  # rollback: nada quedó aplicado
+
+
+def test_dialogo_avance_modal_y_resumen_final(temp_db):
+    import asyncio
+    import types
+
+    from flet_app.productos_view import ProductosView
+
+    class FakePage:
+        def __init__(self):
+            self.overlay = []
+            self.controls = []
+            self.window = types.SimpleNamespace(
+                width=1280, height=720, min_width=1000, min_height=650)
+
+        def add(self, *controls):
+            self.controls.extend(controls)
+
+        def update(self):
+            pass
+
+    page = FakePage()
+    view = ProductosView(page)
+    vistos = []
+
+    def aplicar_falso(path, progreso=None):
+        for hechos in (0, 50, 100):
+            progreso(hechos, 100)
+            vistos.append(hechos)
+        return {"created": 90, "updated": 10, "skipped": 2,
+                "errores": [], "avisos": []}
+
+    view.backend.importar_productos_aplicar = aplicar_falso
+    plan = {"nuevos": 90, "actualizados": 10, "errores": [], "avisos": [],
+            "items": [{"fila": 2, "name": "X", "product_id": None, "sale": 100}]}
+    view._confirmar_importacion("productos.csv", plan)
+    dlg = page.overlay[-1]
+    confirmar = dlg.actions[0]
+    assert asyncio.iscoroutinefunction(confirmar.on_click)
+    asyncio.run(confirmar.on_click(None))
+    progreso_dlg = page.overlay[-1]
+    assert progreso_dlg.modal is True  # no se cierra mientras importa
+    assert vistos == [0, 50, 100]
+    textos = [c.value for c in progreso_dlg.content.controls
+              if hasattr(c, "value") and isinstance(c.value, str)]
+    assert any("90 productos nuevos" in t and "10 actualizados" in t
+               for t in textos)
+    assert [a.content for a in progreso_dlg.actions] == ["Cerrar"]

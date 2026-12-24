@@ -17,6 +17,7 @@ Reglas:
   desactivar.
 """
 
+import asyncio
 import base64
 import os
 from datetime import datetime
@@ -128,6 +129,8 @@ class ProductosView(ft.Column):
         self.on_products_changed = on_products_changed
         self.backend = backend or LocalBackend()
         self.read_only = False  # Fase U: lo fija main() segun la licencia
+        self._limite = 100  # tandas: no renderizar miles de filas de una vez
+        self._busqueda_seq = 0
 
         self.search = ft.TextField(
             hint_text="Buscar por nombre o código",
@@ -145,6 +148,7 @@ class ProductosView(ft.Column):
                 ),
             },
             on_submit=lambda e: self.load_data(),
+            on_change=self._buscar_con_espera,
             expand=True,
         )
         self.filter_category = ft.Dropdown(
@@ -155,13 +159,13 @@ class ProductosView(ft.Column):
                 ft.DropdownOption(key="", text="Sin categoría"),
             ],
             value="all",
-            on_select=lambda e: self.load_data(),
+            on_select=lambda e: self._recargar_desde_cero(),
         )
         # Switch no tiene label_style en Flet 1.1.2: la etiqueta va aparte
         # para que se lea (antes quedaba texto claro sobre fondo claro).
         self.chk_inactivos = ft.Switch(
             value=False,
-            on_change=lambda e: self.load_data(),
+            on_change=lambda e: self._recargar_desde_cero(),
         )
         self.solo_stock_bajo = False
         self.stock_bajo_text = ft.Text("", color=WARN_TEXT, size=13, weight=ft.FontWeight.W_600)
@@ -173,6 +177,9 @@ class ProductosView(ft.Column):
                             self.stock_bajo_text, self.btn_solo_bajos], spacing=8, wrap=True),
             bgcolor=WARN_BG, padding=10, border_radius=10, visible=False)
         self.count_lbl = ft.Text("", color=MUTED, size=12)
+        self.btn_mostrar_mas = ft.TextButton(
+            "Mostrar más", on_click=lambda e: self._mostrar_mas(),
+            style=ft.ButtonStyle(color=PRIMARY), visible=False)
         self.empty_lbl = ft.Text(
             "No hay productos. Agrega uno con el botón de abajo.",
             color=MUTED,
@@ -273,7 +280,8 @@ class ProductosView(ft.Column):
                 ]
             ),
             self.stock_bajo_bar,
-            self.count_lbl,
+            ft.Row([self.count_lbl, self.btn_mostrar_mas], spacing=8),
+
             self.empty_lbl,
             # Scroll horizontal (Acciones nunca queda cortada) y vertical; la
             # tabla queda arriba, no centrada con un hueco encima.
@@ -367,21 +375,13 @@ class ProductosView(ft.Column):
     # ---------- Lista ----------
     def _toggle_solo_bajos(self):
         self.solo_stock_bajo = not self.solo_stock_bajo
-        self.load_data()
+        self._recargar_desde_cero()
 
     def _refresh_category_filters(self):
-        if getattr(self.backend, "is_remote", False):
-            # Caja adicional: las categorias salen de los productos de la Caja 1.
-            try:
-                vistos = {}
-                for p in self.backend.list_products(""):
-                    if p.get("category_id") is not None:
-                        vistos[p["category_id"]] = p.get("category_name") or ""
-                cats = [{"id": k, "name": v} for k, v in sorted(vistos.items(), key=lambda x: x[1])]
-            except (SinConexion, ApiError):
-                cats = []
-        else:
-            cats = cs.list_categories()
+        try:
+            cats = self.backend.list_categories()
+        except (SinConexion, ApiError):
+            cats = []
         opts = [
             ft.DropdownOption(key="all", text="Todas"),
             ft.DropdownOption(key="", text="Sin categoría"),
@@ -394,46 +394,63 @@ class ProductosView(ft.Column):
             self.filter_category.value = "all"
         self._page.update()
 
+    async def _buscar_con_espera(self, e=None):
+        """Debounce: buscar cuando la persona deja de escribir (250 ms)."""
+        self._busqueda_seq += 1
+        seq = self._busqueda_seq
+        await asyncio.sleep(0.25)
+        if seq == self._busqueda_seq:
+            self._recargar_desde_cero()
+
+    def _recargar_desde_cero(self):
+        self._limite = 100
+        self.load_data()
+
+    def _mostrar_mas(self):
+        self._limite += 100
+        self.load_data()
+
     def load_data(self, e=None):
         self._sync_btn_etiquetas()
         self._refresh_category_filters()
         q = (self.search.value or "").strip()
-        try:
-            prods = self.backend.list_products(q, incluir_inactivos=self.chk_inactivos.value)
-        except (SinConexion, ApiError):
-            prods = []
-
         cat_filter = self.filter_category.value
-        if cat_filter not in (None, "all"):
-            if cat_filter == "":
-                prods = [p for p in prods if p["category_id"] is None]
-            else:
-                cat_id_int = int(cat_filter)
-                prods = [p for p in prods if p["category_id"] == cat_id_int]
-
+        category_id = None if cat_filter in (None, "all") else (
+            "" if cat_filter == "" else int(cat_filter))
         # Fase AN: sin inventario no hay columnas de stock ni "Stock bajo"; el costo sigue.
         inventario = backend_inventario_enabled(self.backend)
-        # Aviso suave de stock bajo (sin popup): nombres hasta 5 y filtro.
-        bajos = []
+        # Aviso suave de stock bajo (sin popup): resumen acotado, sin traer
+        # miles de productos bajos a la UI.
+        resumen = {"n": 0, "critico": False, "nombres": []}
         if inventario:
             try:
-                bajos = self.backend.list_low_stock_products()
+                resumen = self.backend.resumen_stock_bajo()
             except Exception:
-                bajos = []
-        if bajos:
-            nombres = ", ".join(p["name"] for p in bajos[:5])
-            if len(bajos) > 5:
-                nombres += f" y {len(bajos) - 5} más"
-            plural = "producto" if len(bajos) == 1 else "productos"
-            self.stock_bajo_text.value = f"{len(bajos)} {plural} con stock bajo: {nombres}"
+                pass
+        if resumen["n"]:
+            nombres = ", ".join(resumen["nombres"])
+            if resumen["n"] > len(resumen["nombres"]):
+                nombres += f" y {resumen['n'] - len(resumen['nombres'])} más"
+            plural = "producto" if resumen["n"] == 1 else "productos"
+            self.stock_bajo_text.value = f"{resumen['n']} {plural} con stock bajo: {nombres}"
         else:
             self.stock_bajo_text.value = ""
             self.solo_stock_bajo = False
-        self.stock_bajo_bar.visible = bool(bajos)
+        self.stock_bajo_bar.visible = bool(resumen["n"])
         self.btn_solo_bajos.content = "Quitar filtro" if self.solo_stock_bajo else "Ver solo estos"
-        if self.solo_stock_bajo:
-            ids_bajos = {p["id"] for p in bajos}
-            prods = [p for p in prods if p["id"] in ids_bajos]
+        # Tanda acotada: la consulta y el render van con límite en SQL.
+        try:
+            prods = self.backend.list_products(
+                q, incluir_inactivos=self.chk_inactivos.value,
+                limit=self._limite, category_id=category_id,
+                solo_stock_bajo=bool(self.solo_stock_bajo and inventario))
+            total = self.backend.count_products(
+                q, incluir_inactivos=self.chk_inactivos.value,
+                category_id=category_id,
+                solo_stock_bajo=bool(self.solo_stock_bajo and inventario))
+        except (SinConexion, ApiError):
+            prods, total = [], 0
+        self._total_productos = total
         sin_stock = (lambda xs: xs) if inventario else (lambda xs: xs[:4] + xs[6:])
         # Fase AS: columna Envase solo con envases visibles y (tipos activos o
         # algun producto con uno). Escondidos, una asignacion vieja no la hace
@@ -448,14 +465,15 @@ class ProductosView(ft.Column):
             pid = p["id"]
             stock = int(p["stock"] or 0)
             min_stock = int(p["min_stock"] or 0)
-            low = (inventario and p["is_active"] and stock <= min_stock
+            lleva = p.get("lleva_inventario", True)
+            low = (inventario and lleva and p["is_active"] and min_stock > 0 and stock <= min_stock
                    and not p.get("es_pack") and not is_common_product(p))  # Fase AT: sin stock propio
             estado = ("Inactivo" if not p["is_active"]
                       else "Activo · Agotado" if low and stock <= 0
                       else "Activo · Stock bajo" if low else "Activo")
             modo = p.get("sale_mode") or UNIDAD
             stock_text = ft.Text(
-                fmt_qty(stock, modo),
+                fmt_qty(stock, modo) if lleva else "—",
                 color=ERROR if low else TEXT,
                 weight=ft.FontWeight.BOLD if low else None,
             )
@@ -496,7 +514,7 @@ class ProductosView(ft.Column):
                         ft.DataCell(ft.Text(fmt_precio(p["sale_price"], modo), color=TEXT)),
                         ft.DataCell(ft.Text(fmt_precio(p["purchase_price"], modo), color=TEXT)),
                         ft.DataCell(stock_text),
-                        ft.DataCell(ft.Text(fmt_qty(min_stock, modo), color=TEXT)),
+                        ft.DataCell(ft.Text(fmt_qty(min_stock, modo) if lleva else "—", color=TEXT)),
                         ft.DataCell(ft.Text(estado, color=ERROR if low else TEXT)),
                         ft.DataCell(ft.Row(acciones, spacing=0)),
                         ft.DataCell(self._celda_foto(p)),
@@ -505,7 +523,8 @@ class ProductosView(ft.Column):
                 )
             )
         self.table.rows = rows
-        self.count_lbl.value = f"Mostrando {len(prods)} producto(s)."
+        self.count_lbl.value = f"Mostrando {len(prods)} de {total} producto(s)."
+        self.btn_mostrar_mas.visible = len(prods) < total
         self.empty_lbl.visible = not prods
         self._page.update()
 
@@ -690,6 +709,14 @@ class ProductosView(ft.Column):
         # Fase AT: el pack se marca aca y sus componentes se editan en la lista de abajo
         # (al final del dialogo para no mover los indices de los campos anteriores).
         es_comun = bool(data and is_common_product(data))
+        # Inventario por producto: encendido por defecto; apagado esconde
+        # stock/mínimo y el producto no descuenta ni avisa stock bajo.
+        in_lleva = ft.Switch(
+            value=bool((data or {}).get("lleva_inventario", True)),
+            disabled=es_comun)
+        lleva_box = ft.Row(
+            [in_lleva, ft.Text("Llevar inventario", color=TEXT, size=13.5)],
+            spacing=4, visible=core_config.inventario_enabled() and not es_comun)
         in_pack = ft.Switch(value=bool((data or {}).get("es_pack")), disabled=es_comun)
         pack_box = ft.Row([in_pack, ft.Text("Es pack (se arma con otros productos)", color=TEXT, size=13.5)],
                           spacing=4, visible=not es_comun)
@@ -702,7 +729,7 @@ class ProductosView(ft.Column):
 
         def recargar_opciones(excluir_id=None):
             opts = [ft.DropdownOption(key="", text="Seleccionar producto")]
-            for p in ps.list_products(""):
+            for p in ps.list_products("", limit=200):
                 if p["name"].strip().lower() == COMMON_PRODUCT_NAME.lower() or p.get("es_pack"):
                     continue
                 if p["id"] == (excluir_id or 0):
@@ -742,8 +769,11 @@ class ProductosView(ft.Column):
 
         def sync_pack(e=None):
             # Fase AT: el pack no tiene stock propio; el stock viene de sus componentes.
-            en_stock = core_config.inventario_enabled() and not in_pack.value
+            en_stock = (core_config.inventario_enabled() and not in_pack.value
+                        and in_lleva.value)
             in_stock.visible = in_min_stock.visible = en_stock
+            lleva_box.visible = (core_config.inventario_enabled()
+                                 and not es_comun and not in_pack.value)
             es_pack_val = bool(in_pack.value)
             pack_editor_box.visible = es_pack_val and not es_comun
             pack_add_btn.visible = es_pack_val and not es_comun
@@ -753,6 +783,7 @@ class ProductosView(ft.Column):
             self._page.update()
 
         in_pack.on_change = sync_pack
+        in_lleva.on_change = sync_pack
         sync_pack()
 
         dlg = ft.AlertDialog(
@@ -763,7 +794,7 @@ class ProductosView(ft.Column):
                 [in_name, in_mode, in_sale, in_purchase, in_barcode, in_stock, in_min_stock,
                  ft.Row([in_category, btn_new_cat], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                  error_lbl, envase_box,
-                 pack_box, pack_add_btn, pack_editor_box, pack_err],
+                 lleva_box, pack_box, pack_add_btn, pack_editor_box, pack_err],
                 tight=True,
                 width=380,
                 scroll=ft.ScrollMode.AUTO,
@@ -848,6 +879,7 @@ class ProductosView(ft.Column):
                         min_stock=min_stock,
                         category_id=category_id,
                         sale_mode=sale_mode,
+                        lleva_inventario=bool(in_lleva.value),
                     )
                     if MOSTRAR_ENVASES:  # escondidos: la asignacion vieja queda guardada, no se toca
                         self.backend.asignar_envase_a_producto(product_id, envase_tipo, envase_cant)
@@ -861,6 +893,7 @@ class ProductosView(ft.Column):
                         min_stock=min_stock,
                         category_id=category_id,
                         sale_mode=sale_mode,
+                        lleva_inventario=bool(in_lleva.value),
                     )
                     if envase_tipo and MOSTRAR_ENVASES:
                         self.backend.asignar_envase_a_producto(pid, envase_tipo, envase_cant)
@@ -1164,7 +1197,7 @@ class ProductosView(ft.Column):
 
         def pintar():
             filas = []
-            for p in visibles():
+            for p in visibles()[:100]:  # tanda acotada: buscar para acotar
                 pid = p["id"]
                 chk = ft.Checkbox(value=pid in elegidos, height=48)
                 in_copias = ft.TextField(
@@ -1348,11 +1381,25 @@ class ProductosView(ft.Column):
         if not files:
             return
         path = files[0].path
+        leyendo = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Importar productos", color=TEXT),
+            content=ft.Row(
+                [ft.ProgressRing(width=22, height=22, color=PRIMARY),
+                 ft.Text("Leyendo archivo…", color=TEXT, size=14)],
+                tight=True, spacing=12,
+            ),
+            bgcolor=WHITE,
+        )
+        self._display_dialog(leyendo)
         try:
-            plan = self.backend.importar_productos_preview(path)
+            plan = await asyncio.to_thread(
+                self.backend.importar_productos_preview, path)
         except Exception as exc:
+            self._close_dialog(leyendo)
             self._show_message(f"No se pudo leer el archivo:\n{exc}")
             return
+        self._close_dialog(leyendo)
         self._confirmar_importacion(path, plan)
 
     def _confirmar_importacion(self, path, plan):
@@ -1383,18 +1430,72 @@ class ProductosView(ft.Column):
             bgcolor=WHITE,
         )
 
-        def confirmar(ev):
-            self._close_dialog(dlg)
-            try:
-                res = self.backend.importar_productos_aplicar(path)
-            except Exception as exc:
-                self._show_message(f"No se pudo importar:\n{exc}")
+        async def confirmar(ev):
+            if getattr(self, "_importando", False):
                 return
+            self._importando = True
+            self._close_dialog(dlg)
+            total = len(plan["items"])
+            barra = ft.ProgressBar(value=0, width=420, color=PRIMARY,
+                                   bgcolor=SURFACE2)
+            avance = ft.Text(f"Importando productos… no cierres Mi POS\n0 de {total} (0%)",
+                             color=TEXT, size=14)
+            progreso_dlg = ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Importar productos", color=TEXT),
+                content=ft.Column([avance, barra], tight=True, spacing=12,
+                                  width=440),
+                bgcolor=WHITE,
+            )
+            self._display_dialog(progreso_dlg)
+            loop = asyncio.get_running_loop()
+
+            def pintar(hechos, total_items):
+                pct = int(hechos * 100 / total_items) if total_items else 100
+                barra.value = hechos / total_items if total_items else 1
+                avance.value = (f"Importando productos… no cierres Mi POS\n{hechos} de "
+                                f"{total_items} ({pct}%)")
+                self._page.update()
+
+            def progreso(hechos, total_items):
+                # Corre en el hilo que importa; la UI se pinta en el suyo.
+                loop.call_soon_threadsafe(pintar, hechos, total_items)
+
+            try:
+                res = await asyncio.to_thread(
+                    self.backend.importar_productos_aplicar, path,
+                    progreso=progreso)
+            except Exception as exc:
+                progreso_dlg.title = ft.Text("No se pudo importar", color=ERROR)
+                avance.value = (
+                    f"{exc}\n\nLa importación se deshizo completa: no quedó "
+                    "aplicado ningún cambio. El respaldo previo quedó "
+                    "guardado en Respaldos.")
+                barra.visible = False
+                progreso_dlg.actions = [
+                    ft.FilledButton(
+                        "Cerrar", height=48,
+                        on_click=lambda ev2: self._close_dialog(progreso_dlg),
+                        style=_state_style(PRIMARY, PRIMARY_TEXT)),
+                ]
+                self._page.update()
+                return
+            finally:
+                self._importando = False
+            barra.value = 1
+            progreso_dlg.title = ft.Text("Importación lista", color=TEXT)
+            avance.value = (
+                f"{res['created']} productos nuevos, {res['updated']} "
+                f"actualizados, {res['skipped']} filas con error.")
+            progreso_dlg.actions = [
+                ft.FilledButton(
+                    "Cerrar", height=48, autofocus=True,
+                    on_click=lambda ev2: self._close_dialog(progreso_dlg),
+                    style=_state_style(PRIMARY, PRIMARY_TEXT)),
+            ]
             self.load_data()
             self._notify_changed()
-            self._show_message(
-                f"Importación lista: {res['created']} nuevos, "
-                f"{res['updated']} actualizados, {res['skipped']} filas con error.")
+            self._page.update()
 
         dlg.actions = [
             ft.FilledButton("Confirmar importación", on_click=confirmar, height=48,

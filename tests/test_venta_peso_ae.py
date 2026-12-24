@@ -376,10 +376,10 @@ def test_csv_nuevo_exporta_modo_y_vuelve_a_importarse(temp_db, tmp_path):
     pbs.export_products_csv(str(path))
     with open(path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f, delimiter=";"))
-    assert rows[0][-1] == "ModoVenta"
+    assert rows[0][-2] == "ModoVenta" and rows[0][-1] == "LlevarInventario"
     por_nombre = {r[0]: r for r in rows[1:]}
-    assert por_nombre["Queso"][4] == "2500" and por_nombre["Queso"][-1] == "peso"
-    assert por_nombre["Rubia"][-1] == "unidad"
+    assert por_nombre["Queso"][4] == "2500" and por_nombre["Queso"][-2] == "peso"
+    assert por_nombre["Rubia"][-2] == "unidad"
 
     # Una base vacia que importa el respaldo queda igual (gramos exactos y modo).
     with db_manager.get_conn() as con:
