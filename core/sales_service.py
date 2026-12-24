@@ -78,13 +78,14 @@ def _autoriza_descuento(user: Dict[str, Any], pin) -> int:
     pin = str(pin or "").strip()
     if not pin:
         raise session.SinPermisoError("El descuento necesita el PIN de un administrador.")
-    from core import user_service
+    from core import limite_pin, user_service
     with get_conn() as con:
         admins = con.execute("SELECT id, pin_hash FROM users WHERE rol='admin' AND activo=1 ORDER BY id").fetchall()
-    for admin_id, pin_hash in admins:
-        if user_service.verify_pin(pin, pin_hash):
-            return admin_id
-    raise session.SinPermisoError("PIN de administrador incorrecto: no se cobró.")
+    # Una sola cuenta para toda la Caja 1 (pantalla y API, cualquier cajero): los cajeros entran sin
+    # PIN, asi que contar por persona se saltaria cambiando de usuario.
+    return limite_pin.descuento.comprobar(
+        lambda: next((aid for aid, pin_hash in admins if user_service.verify_pin(pin, pin_hash)), None),
+        "PIN de administrador incorrecto: no se cobró.")
 
 
 def _stock_warnings_for_ticket(cur, ticket_id: int) -> List[Dict[str, Any]]:

@@ -1,7 +1,9 @@
 # core/db_manager.py
+import functools
 import sqlite3
 import os
 import threading
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime
 
@@ -281,7 +283,17 @@ def _abrir(path, **opciones):
     con.execute("PRAGMA journal_mode=WAL;")
     con.execute("PRAGMA synchronous=NORMAL;")
     con.execute("PRAGMA foreign_keys=ON;")
+    con.create_function("sin_tildes", 1, sin_tildes, deterministic=True)
     return con
+
+
+@functools.lru_cache(maxsize=16384)
+def sin_tildes(texto):
+    """«PIÑA» y «piña» -> «pina», para buscar por nombre. NFD y no NFKD: «5²» no pasa a ser «52»."""
+    if texto is None:
+        return None
+    return "".join(c for c in unicodedata.normalize("NFD", str(texto)) if not unicodedata.combining(c)).lower()
+
 
 def _table_has_column(con, table, column) -> bool:
     cur = con.execute(f"PRAGMA table_info({table})")

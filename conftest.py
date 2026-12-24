@@ -105,6 +105,10 @@ def _api_manda_usuario_de_la_sesion(monkeypatch):
     with api_server._login_lock:
         api_server._login_fallos.clear()  # el limite de login no se hereda entre tests
 
+    from core import limite_pin
+    limite_pin.descuento.reiniciar()
+    limite_pin.reloj.reiniciar()
+
     original = FlaskClient.open
     sin_sesion = ("/api/health", "/api/config", "/api/users", "/api/login",
                   "/api/inventory", "/inventario")

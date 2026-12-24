@@ -709,7 +709,7 @@ def test_ui_admin_crea_pack_con_componentes(temp_db):
     assert add_btn.visible and not f[5].visible  # sin stock propio
     add_btn.on_click(None)
     add_btn.on_click(None)
-    (c1, q1, b1), (c2, q2, b2) = [fila.controls for fila in editor.controls]
+    (c1, q1, b1), (c2, q2, b2) = [fila.controls[1].controls for fila in editor.controls]
     assert b1.width == b1.height == 48
     keys = [o.key for o in c1.options]
     assert str(queso) in keys and str(pan) in keys
@@ -732,7 +732,7 @@ def test_ui_admin_crea_pack_con_componentes(temp_db):
     asyncio.run(view._open_dialog(p["id"]))
     editor = _dlg(page, ft).content.controls[-2]
     assert len(editor.controls) == 2
-    assert str(p["id"]) not in [o.key for o in editor.controls[0].controls[0].options]
+    assert str(p["id"]) not in [o.key for o in editor.controls[0].controls[1].controls[0].options]
 
 
 def test_ui_cajero_y_solo_lectura_ven_pero_no_editan(temp_db):

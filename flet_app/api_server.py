@@ -41,6 +41,7 @@ from core import etiquetas_service as etiquetas
 from core import fiado_service as fs
 from core import foto_service as fotos
 from core import licencia
+from core import limite_pin
 from core import operaciones_service as operaciones
 from core import product_backup_service as pbs
 from core import product_service as ps
@@ -276,6 +277,8 @@ def create_app():
              X-User-Id solo no basta para actuar como nadie (QA 0.2.2).
         """
         g.api_user = None
+        # Quien llama no es quien esta en la pantalla de la Caja 1 (p. ej. Developer abierto ahi).
+        session.sesion_remota(None)
         if request.path in ("/api/inventory", "/inventario") and not core_config.inventario_enabled():
             # Fase AN: misma respuesta con o sin clave; la clave guardada no se borra.
             return _err(MSG_INVENTARIO_TELEFONO_APAGADO, 403)
@@ -315,12 +318,17 @@ def create_app():
         if user is not None and user.get("rol") == "developer":
             return _err("El usuario Developer solo puede configurar la boleta electrónica en la Caja 1.", 403)
         g.api_user = user
+        session.sesion_remota(user)
         if request.path in _RUTAS_SIN_SESION:
             return None  # arranque/login: con clave de caja y cupo alcanza
         if user is None:
             _registrar_intento_fallido(request)
             return _err(MSG_SESION, 401)
         return None
+
+    @app.teardown_request
+    def _fin_sesion(_exc):
+        session.fin_sesion_remota()
 
     @app.errorhandler(404)
     def _not_found(_e):
@@ -345,6 +353,10 @@ def create_app():
     def _sin_permiso(exc):
         # Fase W: sin usuario valido o rol insuficiente (anular como cajero) -> 403.
         return _err(exc.mensaje, 403)
+
+    @app.errorhandler(limite_pin.PinBloqueado)
+    def _pin_bloqueado(exc):
+        return jsonify({"error": exc.mensaje}), 429, {"Retry-After": str(exc.espera_s)}
 
     @app.errorhandler(Exception)
     def _unexpected(exc):
@@ -831,7 +843,10 @@ def create_app():
         _limpiar_fallos_login(nombre)
         return jsonify({**user, "session_token": _emitir_token_sesion(user["id"], _caja_id())})
 
+    # Con identificador (subcuentas y dividir por monto) un reintento recupera la venta. El cobro
+    # completo no lo manda: su proteccion es que el ticket ya no existe.
     @app.post("/api/tickets/<int:ticket_id>/charge")
+    @una_vez()
     def charge(ticket_id):
         body = _json_body()
         method = body.get("pay_method")
@@ -886,10 +901,11 @@ def create_app():
                 pin_admin=pin_admin, seleccion=seleccion, propina=propina)
         except (ValueError,) as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
-        dte.tras_cobro(sale_id)  # emite la Caja 1, nunca la caja cliente
+        operaciones.tras_confirmar(dte.tras_cobro, sale_id)  # emite la Caja 1, nunca la caja cliente
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
 
     @app.post("/api/tickets/<int:ticket_id>/charge_por_monto")
+    @una_vez()
     def charge_por_monto(ticket_id):
         """Fase AM: una venta pagada por varios; misma validacion que en la Caja 1 (servicio)."""
         body = _json_body()
@@ -928,7 +944,7 @@ def create_app():
                 pin_admin=pin_admin, propina=propina)
         except ValueError as exc:  # faltan o sobran pesos, ticket cambio, sin items
             return _err(str(exc), 409)
-        dte.tras_cobro(sale_id)
+        operaciones.tras_confirmar(dte.tras_cobro, sale_id)
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
 
     @app.post("/api/sales/<int:sale_id>/annul")

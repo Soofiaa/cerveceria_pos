@@ -60,7 +60,10 @@ class PosibleRepeticion(ValueError):
 
 
 def huella(metodo, ruta, cuerpo):
-    """Resumen de lo pedido: el mismo id con otra huella es un conflicto."""
+    """Resumen de lo pedido: el mismo id con otra huella es un conflicto. El PIN de admin no entra:
+    con el resto de los datos a la vista, el resumen guardado permitiria adivinarlo."""
+    if isinstance(cuerpo, dict):
+        cuerpo = {k: v for k, v in cuerpo.items() if k != "pin_admin"}
     canon = json.dumps([metodo, ruta, cuerpo], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 

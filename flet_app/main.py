@@ -1178,10 +1178,10 @@ def main(page: ft.Page, restore=None):
         dlg.open = False
         page.update()
 
-    def show_message(text):
+    def show_message(text, width=None):
         dlg = ft.AlertDialog(
             title=ft.Text("Mi POS", color=TEXT),
-            content=ft.Text(text, color=TEXT),
+            content=ft.Text(text, color=TEXT, width=width),
             bgcolor=WHITE,
             actions=[
                 ft.TextButton(
@@ -1228,8 +1228,21 @@ def main(page: ft.Page, restore=None):
             return str(exc)  # el 403 de la Caja 1 ya trae el mensaje claro
         return lic_mode.get("aviso") or core_licencia.MENSAJE_SOLO_LECTURA
 
+    def refrescar_modo_remoto():
+        """La Caja 1 pudo salir de solo lectura (licencia nueva, fecha confirmada) con esta caja abierta."""
+        if not (backend.is_remote and read_only()):
+            return
+        try:
+            server_cfg = backend.config()
+        except (SinConexion, ApiError):
+            return
+        lic_mode.update(modo=server_cfg.get("licencia_modo") or "normal", aviso=server_cfg.get("licencia_aviso"))
+        paint_licencia_badge()
+        page.update()
+
     def blocked():
         """True (y avisa) si la app esta en solo lectura: el boton no escribe."""
+        refrescar_modo_remoto()
         if read_only():
             show_message(read_only_message())
             return True
@@ -2501,6 +2514,12 @@ def main(page: ft.Page, restore=None):
             # Los avisos de stock son del ticket entero; en una subcuenta llegan con la venta.
             warnings = backend.stock_warnings_for_ticket(tid) if seleccion is None else []
             state = {"charging": False}
+            # QA fase 3: una subcuenta deja el ticket abierto, asi que repetirla cobraria de nuevo; con
+            # identificador, reintentar recupera la venta. Al cobro completo lo protege el ticket ya cerrado.
+            op = Intencion() if seleccion is not None else None
+            op_cliente = Intencion()
+            envio = {}  # lo que se mando, para reintentar exactamente lo mismo
+            aviso_op = ft.Text("", color=ERROR, visible=False)
             # Fase AS: con neto negativo (devoluciones > compra) solo se permite efectivo.
             neto_negativo = total < 0
 
@@ -2615,7 +2634,7 @@ def main(page: ft.Page, restore=None):
                         border_radius=8,
                     )
                 )
-            content += [desc_resumen, metodo, recibido, fiado_box, mixto_efectivo, status_lbl, propina_campo]
+            content += [desc_resumen, metodo, recibido, fiado_box, mixto_efectivo, status_lbl, propina_campo, aviso_op]
 
             def update_charge_state():
                 descuento, desc_msg = descuento_actual()
@@ -2711,6 +2730,7 @@ def main(page: ft.Page, restore=None):
                         pass
 
             dlg = ft.AlertDialog(
+                modal=op is not None,  # un clic afuera no debe botar el identificador de la subcuenta
                 title=ft.Text("Cobrar" if seleccion is None else "Cobrar subcuenta", color=TEXT),
                 content=ft.Column(content, tight=True, width=412,
                                   scroll=ft.ScrollMode.AUTO),
@@ -2722,6 +2742,7 @@ def main(page: ft.Page, restore=None):
                 # nunca cobra dos veces ni muestra errores del ticket nuevo.
                 if state["charging"]:
                     return
+                reintento = op is not None and op.dudosa
                 method = metodo.value
                 received = parse_price(recibido.value)
                 descuento, _msg = descuento_actual()
@@ -2742,25 +2763,44 @@ def main(page: ft.Page, restore=None):
                     cliente_id = cliente_ticket
                     if method == "fiado":
                         nuevo = (fiado_nuevo.value or "").strip()
-                        if nuevo:
-                            cliente_id = backend.create_cliente_fiado(nuevo, fiado_tel.value)
+                        if reintento:
+                            pass  # ya se creo o eligio; el cobro se reenvia tal cual
+                        elif nuevo:
+                            cliente_id = op_cliente.ejecutar(backend.create_cliente_fiado, nuevo, fiado_tel.value)
                             fiado_nuevo.value = ""  # un reintento no lo crea dos veces
                             load_fiado_clientes()
                             fiado_cliente.value = str(cliente_id)
                         else:
                             cliente_id = int(fiado_cliente.value)
-                        if cliente_id != cliente_ticket:
+                        if not reintento and cliente_id != cliente_ticket:
                             backend.set_ticket_cliente(tid, cliente_id)
                     # expected_total es el total mostrado al abrir el dialogo;
                     # si el ticket cambio, cobrar_ticket lanza ValueError.
-                    desc_kw = descuento_kwargs(descuento, estado_desc)
-                    if seleccion is not None:
-                        desc_kw["seleccion"] = seleccion  # Fase AM: solo la subcuenta
-                    sale_id, sale_warnings = backend.cobrar(
-                        tid, method, expected_total=subtotal_productos, cliente_fiado_id=cliente_id,
-                        monto_efectivo=parse_price(mixto_efectivo.value) if method == "mixto" else None,
-                        propina=propina or None, **desc_kw)
-                except SinConexion:
+                    if not reintento:
+                        envio.clear()
+                        envio.update(
+                            expected_total=subtotal_productos, cliente_fiado_id=cliente_id,
+                            monto_efectivo=parse_price(mixto_efectivo.value) if method == "mixto" else None,
+                            propina=propina or None, **descuento_kwargs(descuento, estado_desc))
+                        if seleccion is not None:
+                            envio["seleccion"] = seleccion  # Fase AM: solo la subcuenta
+                    if op is None:
+                        sale_id, sale_warnings = backend.cobrar(tid, method, **envio)
+                    else:
+                        sale_id, sale_warnings = op.ejecutar(backend.cobrar, tid, method, **envio)
+                except SinConexion as exc:
+                    if op is not None:
+                        state["charging"] = False
+                        set_offline()
+                        update_charge_state()
+                        aviso_op.value = op.mensaje(exc, "la subcuenta quedó cobrada", "la subcuenta no se cobró")
+                        aviso_op.visible = True
+                        # Con el envio en duda no se cambia nada: reintentar pregunta por ese mismo cobro.
+                        dlg.content.disabled = op.dudosa
+                        confirmar_btn.content = "Reintentar" if op.dudosa else "Confirmar"
+                        confirmar_btn.disabled = False
+                        page.update()
+                        return
                     # No se sabe si la Caja 1 llego a cobrar: se cierra el cobro,
                     # se marca sin conexion y el ticket queda abierto. Al volver
                     # la conexion la cajera revisa antes de cobrar de nuevo.
@@ -2775,7 +2815,12 @@ def main(page: ft.Page, restore=None):
                 except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
                     state["charging"] = False
                     estado_desc["pin"] = ""  # el PIN no queda escrito tras un rechazo
+                    if op is not None and not op.dudosa:  # contesto: no se cobro, se puede corregir
+                        aviso_op.visible = dlg.content.disabled = False
+                        confirmar_btn.content = "Confirmar"
                     update_charge_state()
+                    if reintento and op.dudosa:
+                        confirmar_btn.disabled = False  # sigue sin saberse: se puede volver a preguntar
                     if isinstance(exc, PermissionError):  # Fase W: sin sesion no se vende
                         show_message(getattr(exc, "mensaje", None) or str(exc))
                     else:
@@ -2785,7 +2830,13 @@ def main(page: ft.Page, restore=None):
                     refresh_ui()
                     return
                 close_dialog(dlg)
-                if seleccion is not None and backend.get_ticket(tid) is not None:
+                if op is not None and not conn["online"]:
+                    set_online()
+                try:
+                    queda_resto = seleccion is not None and backend.get_ticket(tid) is not None
+                except SinConexion:  # la venta ya quedo: que se corte ahora no puede esconderla
+                    queda_resto = True
+                if queda_resto:
                     # El resto conserva su descuento: el porcentaje se recalcula
                     # solo; de un monto fijo queda solo lo no aplicado todavia.
                     estado = _desc_estado(tid)
@@ -2961,7 +3012,7 @@ def main(page: ft.Page, restore=None):
         refresh_envases(tid)
         env_neto = env_state["neto"]
         total = subtotal_productos + env_neto
-        dlg = ft.AlertDialog(title=ft.Text("Dividir cuenta", color=TEXT), bgcolor=WHITE)
+        dlg = ft.AlertDialog(modal=True, title=ft.Text("Dividir cuenta", color=TEXT), bgcolor=WHITE)
 
         # --- Por consumo ---
         cant_fields = []
@@ -3016,6 +3067,7 @@ def main(page: ft.Page, restore=None):
 
         # --- Por monto ---
         state = {"charging": False}
+        op, envio = Intencion(), {}
         estado_desc = _desc_estado(tid)
         desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
         neto_lbl = ft.Text(fmt_money(total), color=TEXT, size=24, weight=ft.FontWeight.BOLD, font_family=MONO)
@@ -3096,6 +3148,10 @@ def main(page: ft.Page, restore=None):
                 campo.value = fmt_money(parte)
             update_monto()
 
+        def bloquear_reparto(si):
+            pagadores_col.disabled = botones_reparto.disabled = tab_consumo.disabled = si
+            monto_btn.content = "Reintentar" if si else "Cobrar"
+
         async def cobrar_monto(e):
             if state["charging"] or monto_btn.disabled:
                 return
@@ -3103,24 +3159,32 @@ def main(page: ft.Page, restore=None):
             pagos, _m, _r = monto_preview(neto, [(m.value, c.value) for m, c, _f in pagadores])
             if pagos is None:
                 return
+            if not op.dudosa:  # con el envio en duda se reenvia exactamente lo mismo
+                envio.clear()
+                envio.update(pagos=pagos, expected_total=subtotal_productos,
+                             **descuento_kwargs(descuento, estado_desc))
             state["charging"] = True
             monto_btn.disabled = True
             page.update()
             try:
-                sale_id, sale_warnings = backend.cobrar_por_monto(
-                    tid, pagos, expected_total=subtotal_productos,
-                    **descuento_kwargs(descuento, estado_desc))
-            except SinConexion:
-                close_dialog(dlg)
+                sale_id, sale_warnings = op.ejecutar(backend.cobrar_por_monto, tid, **envio)
+            except SinConexion as exc:
+                state["charging"] = False
                 set_offline()
-                show_message("Se perdió la conexión con la Caja 1 mientras se cobraba. "
-                             "Revisa en la Caja 1 si la venta quedó registrada antes de cobrar de nuevo.")
+                bloquear_reparto(op.dudosa)
+                update_monto()
+                monto_lbl.value = op.mensaje(exc, "la venta quedó registrada", "la venta no se cobró")
+                monto_lbl.color = ERROR
+                monto_btn.disabled = False
                 page.update()
                 return
             except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
                 state["charging"] = False
                 estado_desc["pin"] = ""
+                bloquear_reparto(op.dudosa)
                 update_monto()
+                if op.dudosa:
+                    monto_btn.disabled = False
                 if isinstance(exc, PermissionError):
                     show_message(getattr(exc, "mensaje", None) or str(exc))
                 else:
@@ -3128,6 +3192,8 @@ def main(page: ft.Page, restore=None):
                 refresh_ui()
                 return
             close_dialog(dlg)
+            if not conn["online"]:
+                set_online()
             descuentos_ticket.pop(tid, None)
             after_charge(mesa)
             show_sale_done(sale_id, charge_summary(sale_id, "dividido", 0, sale_warnings), None)
@@ -3135,14 +3201,15 @@ def main(page: ft.Page, restore=None):
         agregar(refrescar=False)
         agregar(refrescar=False)
         monto_btn.on_click = cobrar_monto
+        botones_reparto = ft.Row([
+            ft.TextButton("Agregar pagador", icon=ft.Icons.PERSON_ADD, height=48, on_click=agregar,
+                          style=ft.ButtonStyle(color=PRIMARY)),
+            ft.TextButton("Partes iguales", icon=ft.Icons.DRAG_HANDLE, height=48, on_click=iguales,
+                          style=ft.ButtonStyle(color=PRIMARY))], wrap=True)
         tab_monto = ft.Column(
             [_caps("Total a repartir"), neto_lbl, desc_resumen,
              ft.Text("Cada pagador: efectivo, crédito, débito o transferencia.", color=MUTED),
-             pagadores_col,
-             ft.Row([ft.TextButton("Agregar pagador", icon=ft.Icons.PERSON_ADD, height=48, on_click=agregar,
-                                   style=ft.ButtonStyle(color=PRIMARY)),
-                     ft.TextButton("Partes iguales", icon=ft.Icons.DRAG_HANDLE, height=48, on_click=iguales,
-                                   style=ft.ButtonStyle(color=PRIMARY))], wrap=True),
+             pagadores_col, botones_reparto,
              monto_lbl, monto_btn],
             scroll=ft.ScrollMode.AUTO, spacing=10)
 
@@ -3522,8 +3589,12 @@ def main(page: ft.Page, restore=None):
     # o el solo lectura.
     lic_banner_text = ft.Text("", color=WARN_TEXT, weight=ft.FontWeight.W_700, size=13.5, expand=True)
     lic_banner_icon = ft.Icon(ft.Icons.LOCK_OUTLINE, color=WARN_TEXT, size=20)
+    lic_banner_btn = ft.FilledButton("Confirmar la fecha", height=40, visible=False,
+                                     style=_state_style(PRIMARY, PRIMARY_TEXT),
+                                     on_click=lambda e: open_confirmar_fecha())
+    lic_banner_hueco = ft.Container(width=220, visible=False)  # ahi flota «Ayuda»: taparia el boton
     lic_banner = ft.Container(
-        content=ft.Row([lic_banner_icon, lic_banner_text], spacing=8),
+        content=ft.Row([lic_banner_icon, lic_banner_text, lic_banner_btn, lic_banner_hueco], spacing=8),
         bgcolor=WARN_BG, padding=ft.Padding.symmetric(horizontal=16, vertical=8), visible=False,
     )
 
@@ -3532,6 +3603,7 @@ def main(page: ft.Page, restore=None):
         lic_text.value = aviso or ""
         lic_badge.visible = modo == "aviso" and bool(aviso)
         lic_banner.visible = modo in ("gracia", core_licencia.SOLO_LECTURA)
+        lic_banner_btn.visible = lic_banner_hueco.visible = bloqueada_por_reloj()
         if modo == core_licencia.SOLO_LECTURA:
             lic_banner_icon.name = ft.Icons.LOCK_OUTLINE
             lic_banner_icon.color = lic_banner_text.color = ERROR
@@ -3548,6 +3620,67 @@ def main(page: ft.Page, restore=None):
         clientes_view.set_read_only(read_only())
         mesas_view.set_read_only(read_only())
         compras_view.set_read_only(read_only())
+
+    def bloqueada_por_reloj():
+        return not backend.is_remote and core_licencia.bloqueada_por_reloj()
+
+    def open_confirmar_fecha():
+        """QA B3: la salida del solo lectura cuando la app ya vio una fecha posterior a la de hoy."""
+        if not core_session.es_admin():
+            show_message("Solo un administrador puede confirmar la fecha del equipo. "
+                         "Usa «Cambiar usuario» para que entre con su PIN y toque «Confirmar la fecha».", 440)
+            return
+        hoy = date.today()
+        pin = ft.TextField(label="PIN de administrador", password=True, can_reveal_password=True, width=360,
+                           autofocus=True, color=TEXT, bgcolor=WHITE, border=_outline(),
+                           label_style=ft.TextStyle(color=MUTED))
+        error = ft.Text("", color=ERROR)
+        fecha_lbl = ft.Text("", size=22, weight=ft.FontWeight.BOLD, color=PRIMARY)
+
+        def pintar_fecha():
+            fecha_lbl.value = f"Hoy es {hoy.strftime('%d-%m-%Y')}"
+
+        def confirmar(e=None):
+            nonlocal hoy
+            if hoy != date.today():  # la corrigieron con esta ventana abierta
+                hoy = date.today()
+                pintar_fecha()
+                error.value = "La fecha del equipo cambió. Revisa que esta sea la correcta y confirma de nuevo."
+                page.update()
+                return
+            try:
+                lic_mode.update(core_licencia.recuperar_reloj(pin.value, hoy))
+            except (PermissionError, ValueError) as exc:
+                pin.value = ""
+                error.value = getattr(exc, "mensaje", None) or str(exc)
+                page.update()
+                return
+            close_dialog(dlg)
+            paint_licencia_badge()
+            config_view.refrescar_licencia()
+            refresh_ui()
+            page.update()
+            if read_only():
+                show_message(f"La fecha quedó confirmada, pero la app sigue en solo lectura. {read_only_message()}")
+            elif not _preguntar_modo_si_falta():
+                _pedir_turno_si_falta()
+
+        pintar_fecha()
+        pin.on_submit = confirmar
+        dlg = ft.AlertDialog(
+            modal=True, bgcolor=WHITE, title=ft.Text("Confirmar la fecha del equipo", color=TEXT),
+            content=ft.Column([
+                ft.Text("Mi POS ya registró una fecha posterior a la de hoy, y por eso no deja vender. "
+                        "Pasa cuando el reloj del equipo está atrasado o estuvo adelantado.", color=TEXT),
+                fecha_lbl,
+                ft.Text("Si no es la fecha de hoy, corrígela en Windows antes de seguir. Si es la correcta, "
+                        "confírmala con tu PIN. Queda registrado quién la confirmó y cuándo.", color=TEXT),
+                pin, error], tight=True, width=440),
+            actions=[ft.FilledButton("La fecha es correcta", on_click=confirmar,
+                                     style=_state_style(PRIMARY, PRIMARY_TEXT)),
+                     ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg),
+                                   style=ft.ButtonStyle(color=PRIMARY))])
+        open_dialog(dlg)
 
     def on_licencia_change(resultado):
         """Se cargo una licencia en Configuracion. Si permite operar, la app
@@ -3690,6 +3823,7 @@ def main(page: ft.Page, restore=None):
             return
         if backend.is_remote and not conn["online"]:
             retry_connection()  # la conexion pudo corregirse desde el login
+        refrescar_modo_remoto()
         paint_session()
         if backend.is_remote:
             # Recien con sesion (token emitido en el login) se toca el negocio:
@@ -3701,6 +3835,10 @@ def main(page: ft.Page, restore=None):
         # Primer inicio: el admin elige el modo antes de abrir turno. No es
         # solo la instalación nueva: si se saltó o no había licencia, se
         # vuelve a preguntar en cada ingreso hasta que quede elegido.
+        if bloqueada_por_reloj():
+            # Sin esto no se puede ni abrir turno: el admin lo resuelve al entrar y el cajero ve que hacer.
+            open_confirmar_fecha() if core_session.es_admin() else show_message(read_only_message(), 440)
+            return
         if _preguntar_modo_si_falta():
             return
         _pedir_turno_si_falta()

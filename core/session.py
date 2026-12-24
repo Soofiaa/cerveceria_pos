@@ -6,12 +6,27 @@ proceso: cerrar la app deja la sesion sin iniciar.
 
 Los permisos se revisan aqui y en los servicios de core/, no solo en los
 botones: asi la API y la UI quedan cubiertas por la misma regla.
+
+La API de la Caja 1 atiende a otras personas en el mismo proceso: mientras dura una peticion, la
+sesion de ESE hilo es la de quien llama (sesion_remota), nunca la de quien esta en la pantalla.
 """
+
+import threading
 
 ROLES = ("admin", "cajero", "developer")
 
 # Usuario de la sesion, o None sin sesion iniciada.
 _actual = {"user": None}
+_hilo = threading.local()
+
+
+def sesion_remota(user):
+    """La peticion que atiende este hilo es de `user` (None: todavia sin identificar)."""
+    _hilo.remota = (dict(user) if user else None,)
+
+
+def fin_sesion_remota():
+    _hilo.remota = None
 
 
 class SinSesionError(PermissionError):
@@ -51,18 +66,19 @@ def cerrar():
 
 def actual():
     """Usuario de la sesion, o None."""
-    return _actual["user"]
+    remota = getattr(_hilo, "remota", None)
+    return remota[0] if remota is not None else _actual["user"]
 
 
 def user_id():
     """Id del usuario de la sesion, o None sin sesion (ventas antiguas quedan NULL)."""
-    u = _actual["user"]
+    u = actual()
     return u["id"] if u else None
 
 
 def rol():
     """Rol de la sesion, o None sin sesion."""
-    u = _actual["user"]
+    u = actual()
     return u["rol"] if u else None
 
 
@@ -82,19 +98,19 @@ def exigir_no_developer():
 
 def exigir_sesion():
     """Sesión operativa (admin/cajero). Developer no vende ni opera la caja."""
-    if _actual["user"] is None:
+    if actual() is None:
         raise SinSesionError()
     exigir_no_developer()
-    return _actual["user"]
+    return actual()
 
 
 def exigir_developer():
     """Solo la sesión Developer local, para boleta electrónica y su propio PIN."""
-    if _actual["user"] is None:
+    if actual() is None:
         raise SinSesionError()
     if not es_developer():
         raise SinPermisoError("Solo el usuario Developer puede configurar la boleta electrónica.")
-    return _actual["user"]
+    return actual()
 
 
 def exigir_admin():
@@ -102,7 +118,7 @@ def exigir_admin():
     exigir_sesion()
     if not es_admin():
         raise SinPermisoError()
-    return _actual["user"]
+    return actual()
 
 
 def exigir_sesion_de(uid=None):
