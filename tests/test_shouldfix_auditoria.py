@@ -172,7 +172,7 @@ def _buscar(page, texto):
     search = _search_card(page).controls[0].controls[0]
     search.value = texto
     search.on_change(None)
-    return _search_card(page).controls[2]                 # grid_empty
+    return _search_card(page).controls[4]                 # grid_empty
 
 
 class SesionCaida:
@@ -196,7 +196,7 @@ def test_cliente_sin_conexion_el_buscador_dice_sin_conexion(temp_db, tmp_path, m
 
     vacio = _buscar(page, "rubia")
     assert vacio.visible is True
-    assert vacio.value == "Sin conexión con la Caja 1."
+    assert vacio.value == "Sin conexión con la Caja 1. Toca Reintentar arriba."
 
 
 def test_local_sin_coincidencias_sigue_diciendo_sin_resultados(temp_db, tmp_path, monkeypatch):
@@ -208,4 +208,4 @@ def test_local_sin_coincidencias_sigue_diciendo_sin_resultados(temp_db, tmp_path
 
     vacio = _buscar(page, "xyz-no-existe")
     assert vacio.visible is True
-    assert vacio.value == 'Sin resultados para "xyz-no-existe".'
+    assert vacio.value.startswith('Sin resultados para "xyz-no-existe".')

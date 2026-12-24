@@ -128,7 +128,7 @@ def test_codigo_desconocido_avisa_y_ofrece_crear_con_el_codigo(temp_db, tmp_path
     assert _lineas() == []
     dlg = _dialogs(page)[-1]
     assert "No encontrado: 9990001" in dlg.content.value
-    assert search.value == "9990001"  # no se borra
+    assert search.value == ""  # campo limpio para el siguiente código
     crear = next(b for b in dlg.actions if "Crear producto" in b.content)
     asyncio.run(crear.on_click(None))
     form = _dialogs(page)[-1]
@@ -146,7 +146,7 @@ def test_codigo_desconocido_sin_admin_solo_avisa(temp_db, tmp_path, monkeypatch)
     session.iniciar({"id": 1, "nombre": "AdminTest", "rol": "cajero", "activo": 1})
     _escanear(page, "9990001")
     dlg = _dialogs(page)[-1]
-    assert dlg.content.value == "No encontrado: 9990001"
+    assert dlg.content.value.startswith("No encontrado: 9990001")
     assert not any("Crear" in b.content for b in dlg.actions)
 
 
@@ -160,7 +160,7 @@ def test_caja_cliente_resuelve_el_codigo_por_api(cliente):  # noqa: F811
     assert ("GET", "/api/products/exact") in cliente.calls
     assert _lineas() == [("Rubia", 2)]  # el ticket vive en la Caja 1
     _escanear(page, "0000")
-    assert _dialogs(page)[-1].content.value == "No encontrado: 0000"
+    assert _dialogs(page)[-1].content.value.startswith("No encontrado: 0000")
 
 
 # ---------- CSV ----------

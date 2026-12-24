@@ -408,6 +408,11 @@ def create_app():
         from core import category_service as cats
         return jsonify(cats.list_categories())
 
+    @app.get("/api/products/frecuentes")
+    def products_frecuentes():
+        return jsonify(ps.productos_frecuentes(
+            limit=request.args.get("limit", 12, type=int)))
+
     @app.get("/api/products/count")
     def products_count():
         return jsonify({"n": ps.count_products(**_filtros_productos())})
@@ -660,7 +665,13 @@ def create_app():
             return _err("qty (gramos) es obligatorio para un producto por peso.", 400)
         # El precio lo fija el servidor: una caja no puede vender a otro precio.
         try:
-            ts.add_item(ticket_id, product_id, qty, product["sale_price"])
+            monto_fijo = body.get("monto_fijo")
+            if monto_fijo is not None:
+                monto_fijo = _int(monto_fijo, "monto_fijo", 1)
+                if product.get("sale_mode") != "peso":
+                    return _err("monto_fijo solo aplica a productos por peso.", 400)
+            ts.add_item(ticket_id, product_id, qty, product["sale_price"],
+                        monto_fijo=monto_fijo)
         except ValueError as exc:  # el ticket se cobró o borró tras la revisión de arriba
             return _err(str(exc), 409)
         return jsonify({"items": ts.list_items(ticket_id), "product": ps.get_product(product_id),
@@ -704,7 +715,9 @@ def create_app():
         item = ts.get_item(item_id)
         if item is None:
             return _err("Linea no existe.", 404)
-        ts.update_item_qty(item_id, qty)
+        monto_fijo = _json_body().get("monto_fijo")
+        ts.update_item_qty(item_id, qty,
+                           monto_fijo=int(monto_fijo) if monto_fijo is not None else None)
         return jsonify({"items": ts.list_items(item["ticket_id"]), "ticket": ts.get_ticket(item["ticket_id"])})
 
     @app.post("/api/items/<int:item_id>/adjust")

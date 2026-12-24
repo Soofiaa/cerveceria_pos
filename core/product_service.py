@@ -256,6 +256,24 @@ def list_products(q: str = "", incluir_inactivos: bool = False, limit=None, offs
         ]
 
 
+def productos_frecuentes(limit=12):
+    """Recientes/frecuentes para la venta rápida: los más vendidos en ventas
+    reales (no anuladas), desempate por la venta más reciente. Sin historial
+    devuelve [] y la grilla no estorba."""
+    session.exigir_no_developer()
+    with get_conn() as con:
+        ids = [r[0] for r in con.execute("""
+            SELECT si.product_id
+            FROM sale_items si
+            JOIN sales s ON s.id = si.sale_id AND s.status != 'anulada'
+            JOIN products p ON p.id = si.product_id AND p.is_active = 1
+            WHERE LOWER(TRIM(p.name)) != 'producto común'
+            GROUP BY si.product_id
+            ORDER BY COUNT(*) DESC, MAX(s.id) DESC
+            LIMIT ?""", (int(limit),))]
+    return [get_product(i) for i in ids]
+
+
 def find_product_by_exact_code_or_name(q: str) -> Optional[Dict[str, Any]]:
     session.exigir_no_developer()
     """Busca coincidencia exacta por barcode o por nombre."""

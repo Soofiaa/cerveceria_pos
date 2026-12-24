@@ -77,6 +77,7 @@ class LocalBackend:
     find_product_by_exact_code_or_name = staticmethod(ps.find_product_by_exact_code_or_name)
     get_product = staticmethod(ps.get_product)
     shopping_list = staticmethod(ps.shopping_list)
+    productos_frecuentes = staticmethod(ps.productos_frecuentes)
 
     def export_products_csv(self, path):
         # Caja 1 local: lee su propia base. En caja adicional lo arma la

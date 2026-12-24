@@ -193,7 +193,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 12  # 12: inventario por producto; 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente; 11: reembolsos de anulacion en movimientos_caja
+SCHEMA_VERSION = 13  # 13: monto fijo por peso; 12: inventario por producto; 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente; 11: reembolsos de anulacion en movimientos_caja
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -778,6 +778,16 @@ def migrate_inventario_por_producto():
         con.commit()
 
 
+def migrate_monto_fijo_peso():
+    """Venta por monto («$1.000 de pan»): la línea guarda el monto exacto y
+    los gramos calculados descuentan stock. Idempotente."""
+    with get_conn() as con:
+        for tabla in ("open_ticket_items", "sale_items"):
+            if not _column_exists(con, tabla, "monto_fijo"):
+                con.execute(f"ALTER TABLE {tabla} ADD COLUMN monto_fijo INTEGER")
+        con.commit()
+
+
 def migrate_propina():
     """Propina opcional: sales.propina aparte del total de productos. Idempotente."""
     with get_conn() as con:
@@ -1223,6 +1233,7 @@ def migrar():
     migrate_users_rol_developer()
     migrate_developer_oculto()
     migrate_inventario_por_producto()
+    migrate_monto_fijo_peso()
 
     ensure_common_product_exists()
     with get_conn() as con:

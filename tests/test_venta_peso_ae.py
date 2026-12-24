@@ -72,9 +72,9 @@ def test_total_por_unidad_no_cambia():
 
 def test_sql_y_python_calculan_igual():
     con = sqlite3.connect(":memory:")
-    con.execute("CREATE TABLE l (qty INTEGER, unit_price INTEGER, sale_mode TEXT)")
+    con.execute("CREATE TABLE l (qty INTEGER, unit_price INTEGER, sale_mode TEXT, monto_fijo INTEGER)")
     filas = [(350, 9990, "peso"), (1, 500, "peso"), (1, 499, "peso"), (7, 1190, "unidad"), (12345, 7777, "peso")]
-    con.executemany("INSERT INTO l VALUES (?, ?, ?)", filas)
+    con.executemany("INSERT INTO l VALUES (?, ?, ?, NULL)", filas)
     sql = [r[0] for r in con.execute(f"SELECT {vp.sql_line_total()} FROM l")]
     assert sql == [vp.line_total(q, p, m) for q, p, m in filas]
     assert all(isinstance(v, int) for v in sql)
@@ -574,7 +574,7 @@ def test_pos_buscar_producto_por_peso_abre_dialogo_y_suma_en_la_linea(temp_db):
     search.value = "2000001"
     _run(search.on_submit)
     dlg = _dialogs(page)[-1]
-    peso_in, preview, error = dlg.content.controls
+    _chips, peso_in, preview, error = dlg.content.controls
     assert peso_in.label == "Peso (en gramos)" and ts.list_items(ts.list_open_tickets()[0]["id"]) == []
     # Ayuda siempre visible bajo el campo (helper), no solo el hint que se borra al escribir.
     assert peso_in.helper == "Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350."
@@ -595,8 +595,8 @@ def test_pos_buscar_producto_por_peso_abre_dialogo_y_suma_en_la_linea(temp_db):
     search.value = "2000001"
     _run(search.on_submit)
     dlg2 = _dialogs(page)[-1]
-    dlg2.content.controls[0].value = "0,150"
-    dlg2.content.controls[0].on_change(None)
+    dlg2.content.controls[1].value = "0,150"
+    dlg2.content.controls[1].on_change(None)
     _run(dlg2.actions[0].on_click)
 
     tid = ts.list_open_tickets()[0]["id"]
@@ -618,9 +618,9 @@ def test_pos_buscar_producto_por_peso_abre_dialogo_y_suma_en_la_linea(temp_db):
     # Tocar el peso abre el mismo dialogo para editarlo.
     _run(qty_box.on_click)
     edit = _dialogs(page)[-1]
-    assert edit.content.controls[0].value == "0,500"
-    edit.content.controls[0].value = "40"
-    edit.content.controls[0].on_change(None)
+    assert edit.content.controls[1].value == "0,500"
+    edit.content.controls[1].value = "40"
+    edit.content.controls[1].on_change(None)
     _run(edit.actions[0].on_click)
     assert ts.get_item(item["id"])["qty"] == 40
 
