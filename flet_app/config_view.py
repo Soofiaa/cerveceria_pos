@@ -128,13 +128,16 @@ class ConfigView(ft.Column):
             # Datos del negocio de la Caja 1 (vacios si no responde). El logo no
             # viaja por la API: se muestra vacio en vez de el logo local.
             cfg = dict(cfg, business_name=server_cfg.get("business_name", ""),
-                       rut=server_cfg.get("rut", ""), address=server_cfg.get("address", ""),
+                       rut=server_cfg.get("rut", ""), comprobante_rut=server_cfg.get("comprobante_rut", True),
+                       address=server_cfg.get("address", ""),
                        phone=server_cfg.get("phone", ""), logo_path="")
 
         self.in_name = self._field("Nombre del negocio", cfg.get("business_name", ""), disabled=self.is_remote)
-        self.in_rut = self._field("RUT", fmt_rut(cfg.get("rut")), disabled=self.is_remote)
+        self.in_rut = self._field("RUT (opcional)", fmt_rut(cfg.get("rut")), disabled=self.is_remote)
         self.in_rut.hint_text = "76.123.456-7"
         self.in_rut.on_blur = self._formatear_rut
+        self.sw_rut = ft.Switch(label="Mostrar el RUT en el comprobante",
+                                value=bool(cfg.get("comprobante_rut", True)), disabled=self.is_remote)
         self.in_address = self._field("Dirección", cfg.get("address", ""), disabled=self.is_remote)
         self.in_phone = self._field("Teléfono", cfg.get("phone", ""), disabled=self.is_remote)
         self.in_logo = self._field("Logo del negocio (opcional)", cfg.get("logo_path", ""), disabled=self.is_remote)
@@ -517,7 +520,7 @@ class ConfigView(ft.Column):
         self._secciones = {
             "Negocio": ft.Column([
                 _caps("Datos del negocio", colors), self.business_note, self.in_name,
-                ft.Row([self.in_rut, self.in_phone], spacing=12), self.in_address,
+                ft.Row([self.in_rut, self.in_phone], spacing=12), self.sw_rut, self.in_address,
                 ft.Row([self.in_logo, self.btn_logo], spacing=12),
                 self.modo_box, ft.Divider(),
                 _caps("Tema visual", colors), self.theme_row,
@@ -716,7 +719,7 @@ class ConfigView(ft.Column):
             )
 
     # ---------- Cambios sin guardar ----------
-    _GUARDABLES = ("in_name", "in_rut", "in_address", "in_phone", "in_logo",
+    _GUARDABLES = ("in_name", "in_rut", "sw_rut", "in_address", "in_phone", "in_logo",
                    "sw_tables", "in_tables", "dd_pagina", "sw_fiados",
                    "sw_inventario", "sw_propina",
                    "dd_caja_mode", "in_caja_name", "in_caja_number",
@@ -1500,6 +1503,7 @@ class ConfigView(ft.Column):
             cfg_data.update({
                 "business_name": (self.in_name.value or "").strip() or "Mi POS",
                 "rut": self._formatear_rut(),
+                "comprobante_rut": bool(self.sw_rut.value),
                 "address": (self.in_address.value or "").strip(),
                 "phone": (self.in_phone.value or "").strip(),
                 "logo_path": (self.in_logo.value or "").strip(),
@@ -1563,6 +1567,7 @@ class ConfigView(ft.Column):
         data["sw_fiados"] = self.sw_fiados.value
         data["sw_inventario"] = self.sw_inventario.value
         data["sw_propina"] = self.sw_propina.value
+        data["sw_rut"] = self.sw_rut.value
         return data
 
     def restore(self, data):
@@ -1581,6 +1586,7 @@ class ConfigView(ft.Column):
         self.sw_fiados.value = data.get("sw_fiados", self.sw_fiados.value)
         self.sw_inventario.value = data.get("sw_inventario", self.sw_inventario.value)
         self.sw_propina.value = data.get("sw_propina", self.sw_propina.value)
+        self.sw_rut.value = data.get("sw_rut", self.sw_rut.value)
         self._sync_dte_warning()
         self._sync_printer_visibility()
         self._sync_caja_visibility()

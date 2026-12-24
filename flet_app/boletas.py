@@ -198,7 +198,7 @@ def build_receipt(sale_id, received=None, cfg=None):
     data = {
         # str(): un telefono escrito como numero en config.json no debe romper el comprobante.
         "business_name": str(cfg.get("business_name") or "Mi POS").strip() or "Mi POS",
-        "rut": fmt_rut(cfg.get("rut")),
+        "rut": fmt_rut(cfg.get("rut")) if cfg.get("comprobante_rut", True) else "",  # opcional
         "address": str(cfg.get("address") or "").strip(),
         "phone": str(cfg.get("phone") or "").strip(),
         "sale_id": sale["id"],

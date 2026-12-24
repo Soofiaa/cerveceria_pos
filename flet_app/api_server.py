@@ -416,6 +416,7 @@ def create_app():
             "operaciones": True,
             "business_name": str(cfg.get("business_name") or "Mi POS"),
             "rut": str(cfg.get("rut") or ""),
+            "comprobante_rut": bool(cfg.get("comprobante_rut", True)),
             "address": str(cfg.get("address") or ""),
             "phone": str(cfg.get("phone") or ""),
             "ticket_prefix": cfg.get("ticket_prefix") if cfg.get("ticket_prefix") in ("Ticket", "Mesa") else "Ticket",
