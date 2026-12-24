@@ -259,7 +259,8 @@ def get_item(item_id: int) -> Optional[Dict[str, Any]]:
                 COALESCE(i.display_name, p.name) AS final_name,
                 i.qty,
                 i.unit_price,
-                i.sale_mode
+                i.sale_mode,
+                i.monto_fijo
             FROM open_ticket_items i
             JOIN products p ON p.id = i.product_id
             WHERE i.id=?
@@ -275,7 +276,8 @@ def get_item(item_id: int) -> Optional[Dict[str, Any]]:
             "qty": r[4],
             "unit_price": r[5],
             "sale_mode": r[6],
-            "line_total": _line_total(r[4], r[5], r[6]),
+            "monto_fijo": r[7],
+            "line_total": r[7] if r[7] is not None else _line_total(r[4], r[5], r[6]),
         }
 
 
@@ -290,7 +292,8 @@ def list_items(ticket_id: int) -> List[Dict[str, Any]]:
                 COALESCE(i.display_name, p.name) AS final_name,
                 i.qty,
                 i.unit_price,
-                i.sale_mode
+                i.sale_mode,
+                i.monto_fijo
             FROM open_ticket_items i
             JOIN products p ON p.id = i.product_id
             WHERE i.ticket_id=?
@@ -305,6 +308,7 @@ def list_items(ticket_id: int) -> List[Dict[str, Any]]:
             qty = r[3]
             unit = r[4]
             mode = r[5]
+            monto_fijo = r[6]
             result.append({
                 "id": item_id,
                 "ticket_id": ticket_id,
@@ -313,12 +317,13 @@ def list_items(ticket_id: int) -> List[Dict[str, Any]]:
                 "qty": qty,
                 "unit_price": unit,
                 "sale_mode": mode,
-                "line_total": _line_total(qty, unit, mode),
+                "monto_fijo": monto_fijo,
+                "line_total": monto_fijo if monto_fijo is not None else _line_total(qty, unit, mode),
             })
         return result
 
 
-def add_item(ticket_id: int, product_id: int, qty: int, unit_price: int) -> int:
+def add_item(ticket_id: int, product_id: int, qty: int, unit_price: int, monto_fijo=None) -> int:
     session.exigir_no_developer()
     """Si existe línea del mismo producto, mismo precio y mismo modo de venta, acumula
     cantidad; si no, crea línea nueva.
@@ -340,14 +345,18 @@ def add_item(ticket_id: int, product_id: int, qty: int, unit_price: int) -> int:
         cur.execute("SELECT sale_mode FROM products WHERE id=?", (product_id,))
         prow = cur.fetchone()
         sale_mode = prow[0] if prow else UNIDAD
-        # ¿Ya existe línea de ese producto, precio y modo?
-        cur.execute("""
-            SELECT id, qty
-              FROM open_ticket_items
-             WHERE ticket_id=? AND product_id=? AND unit_price=? AND sale_mode=?
-          ORDER BY id ASC LIMIT 1
-        """, (ticket_id, product_id, unit_price, sale_mode))
-        row = cur.fetchone()
+        # ¿Ya existe línea de ese producto, precio y modo? Una línea por
+        # monto («$1.000 de pan») no se acumula: queda con su monto exacto.
+        row = None
+        if monto_fijo is None:
+            cur.execute("""
+                SELECT id, qty
+                  FROM open_ticket_items
+                 WHERE ticket_id=? AND product_id=? AND unit_price=? AND sale_mode=?
+                   AND monto_fijo IS NULL
+              ORDER BY id ASC LIMIT 1
+            """, (ticket_id, product_id, unit_price, sale_mode))
+            row = cur.fetchone()
         if row:
             line_id, old_qty = row
             new_qty = int(old_qty) + qty
@@ -360,9 +369,10 @@ def add_item(ticket_id: int, product_id: int, qty: int, unit_price: int) -> int:
         else:
             try:
                 cur.execute("""
-                    INSERT INTO open_ticket_items (ticket_id, product_id, qty, unit_price, sale_mode)
-                    VALUES (?, ?, ?, ?, ?)
-                """, (ticket_id, product_id, qty, unit_price, sale_mode))
+                    INSERT INTO open_ticket_items (ticket_id, product_id, qty, unit_price, sale_mode, monto_fijo)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (ticket_id, product_id, qty, unit_price, sale_mode,
+                      int(monto_fijo) if monto_fijo is not None else None))
             except sqlite3.IntegrityError:
                 # La FK falla si el ticket se cobró o borró entre la revisión de la ruta y este INSERT.
                 raise ValueError("Ticket no existe.")
@@ -461,14 +471,14 @@ def adjust_item_qty(item_id: int, delta: int) -> Optional[int]:
             cur.execute("DELETE FROM open_ticket_items WHERE id=?", (item_id,))
             final_qty = 0
         else:
-            cur.execute("UPDATE open_ticket_items SET qty=? WHERE id=?", (new_qty, item_id))
+            cur.execute("UPDATE open_ticket_items SET qty=?, monto_fijo=NULL WHERE id=?", (new_qty, item_id))
             final_qty = new_qty
             
         _recalc_ticket_totals(con, ticket_id)
         con.commit()
         return final_qty
 
-def update_item_qty(item_id: int, new_qty: int) -> None:
+def update_item_qty(item_id: int, new_qty: int, monto_fijo=None) -> None:
     session.exigir_no_developer()
     """Actualiza la cantidad de una línea (gramos si es por peso). Si new_qty <= 0, elimina la línea."""
     exigir_escritura()
@@ -484,7 +494,7 @@ def update_item_qty(item_id: int, new_qty: int) -> None:
         if new_qty <= 0:
             cur.execute("DELETE FROM open_ticket_items WHERE id=?", (item_id,))
         else:
-            cur.execute("UPDATE open_ticket_items SET qty=? WHERE id=?", (new_qty, item_id))
+            cur.execute("UPDATE open_ticket_items SET qty=?, monto_fijo=? WHERE id=?", (new_qty, int(monto_fijo) if monto_fijo is not None else None, item_id))
 
         _recalc_ticket_totals(con, ticket_id)
         con.commit()

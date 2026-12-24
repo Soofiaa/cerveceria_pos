@@ -134,6 +134,10 @@ class ApiClient:
         params = {"limit": int(limit)} if limit is not None else {}
         return self._request("GET", "/api/products/low-stock", params=params)
 
+    def productos_frecuentes(self, limit=12):
+        return self._request("GET", "/api/products/frecuentes",
+                             params={"limit": int(limit)})
+
     def list_categories(self):
         return self._request("GET", "/api/categories")
 
@@ -243,9 +247,13 @@ class ApiClient:
             "POST", f"/api/tickets/{int(ticket_id)}/items", json={"product_id": int(product_id), "qty": int(qty)}
         )
 
-    def add_item(self, ticket_id, product_id, qty, unit_price):
+    def add_item(self, ticket_id, product_id, qty, unit_price, monto_fijo=None):
         """Misma firma que core.ticket_service.add_item. unit_price se ignora: manda el servidor."""
-        return self.add_product(ticket_id, product_id, qty)["items"][-1]["id"]
+        body = {"product_id": int(product_id), "qty": int(qty)}
+        if monto_fijo is not None:
+            body["monto_fijo"] = int(monto_fijo)
+        items = self._request("POST", f"/api/tickets/{int(ticket_id)}/items", json=body)["items"]
+        return items[-1]["id"]
 
     def add_common_item(self, ticket_id, name, qty, unit_price, gain_per_unit=0):
         """Misma firma que core.ticket_service.add_common_item. Devuelve el id de la linea."""
@@ -267,9 +275,12 @@ class ApiClient:
                 return None
             raise
 
-    def update_item_qty(self, item_id, new_qty):
+    def update_item_qty(self, item_id, new_qty, monto_fijo=None):
+        body = {"qty": int(new_qty)}
+        if monto_fijo is not None:
+            body["monto_fijo"] = int(monto_fijo)
         try:
-            self._request("PUT", f"/api/items/{int(item_id)}", json={"qty": int(new_qty)})
+            self._request("PUT", f"/api/items/{int(item_id)}", json=body)
         except ApiError as exc:
             if exc.status != 404:
                 raise

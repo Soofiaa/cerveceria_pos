@@ -239,7 +239,7 @@ def _dialog_button(dlg, label):
 def test_boton_agregar_producto_abre_dialogo(temp_db):
     page = FakePage()
     view = ProductosView(page)
-    agregar = view.controls[1].controls[0]
+    agregar = view.controls[2].controls[0]
     assert agregar.content == "Agregar producto"
     _click(agregar)
     dialogs = _open_dialogs(page)
@@ -302,7 +302,7 @@ def test_boton_guardar_lista_es_async(temp_db):
     page = FakePage()
     view = ProductosView(page)
     # El orden de la barra es: Agregar producto, Categorías, Ver en el teléfono, Guardar lista...
-    row = view.controls[1]
+    row = view.controls[2]
     guardar = [c for c in row.controls if isinstance(c, ft.TextButton) and str(c.content) == "Guardar lista..."]
     assert len(guardar) == 1
     assert inspect.iscoroutinefunction(guardar[0].on_click)
@@ -339,7 +339,7 @@ def test_pos_grilla_solo_aparece_al_buscar(temp_db):
     main_col = content_area.controls[0]
     search_col = main_col.controls[0].content
     search_input = search_col.controls[0].controls[0]
-    grid_box = search_col.controls[3]
+    grid_box = search_col.controls[5]
     grid = grid_box.content
 
     # Al abrir, con el buscador vacio, no se muestra ningun producto.
@@ -356,8 +356,8 @@ def test_pos_grilla_solo_aparece_al_buscar(temp_db):
     search_input.value = "xyzzy"
     search_input.on_change(None)
     assert grid_box.visible is False
-    assert search_col.controls[2].visible is True
-    assert "xyzzy" in search_col.controls[2].value
+    assert search_col.controls[4].visible is True
+    assert "xyzzy" in search_col.controls[4].value
 
     # Tocar un resultado lo agrega, limpia el buscador y esconde la grilla.
     search_input.value = "negra"

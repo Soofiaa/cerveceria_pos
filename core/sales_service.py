@@ -189,14 +189,14 @@ def _abrir_ticket(cur, ticket_id, seleccion):
         raise ValueError("Ticket no existe.")
     rows = cur.execute("""
         SELECT i.id, i.product_id, i.qty, i.unit_price, i.gain_per_unit, i.display_name, i.sale_mode,
-               COALESCE(i.display_name, p.name)
+               COALESCE(i.display_name, p.name), i.monto_fijo
         FROM open_ticket_items i JOIN products p ON p.id = i.product_id
         WHERE i.ticket_id=? ORDER BY i.id
     """, (ticket_id,)).fetchall()
     if not rows:
         raise ValueError("El ticket no tiene ítems.")
     if seleccion is None:
-        return t[0], t[1], [r[:7] + (r[2],) for r in rows], t[2]
+        return t[0], t[1], [r[:7] + (r[2], r[8]) for r in rows], t[2]
     por_id = {r[0]: r for r in rows}
     lineas = []
     for iid, qty in seleccion.items():
@@ -205,7 +205,11 @@ def _abrir_ticket(cur, ticket_id, seleccion):
             raise ValueError("Esa línea ya no está en la cuenta (puede haberla cobrado otra caja).")
         if qty > int(r[2]):
             raise ValueError(f"De «{r[7]}» quedan {fmt_qty(r[2], r[6])} en la cuenta.")
-        lineas.append((r[0], r[1], qty) + tuple(r[3:7]) + (r[2],))
+        # Dividir parcial: el monto fijo se prorratea por gramos.
+        monto = None
+        if r[8] is not None:
+            monto = r[8] if qty == r[2] else round(r[8] * qty / r[2])
+        lineas.append((r[0], r[1], qty) + tuple(r[3:7]) + (r[2], monto))
     return t[0], t[1], lineas, t[2]
 
 
@@ -222,12 +226,12 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
     common_product_id = common_row[0] if common_row else None
     inventario = core_config.inventario_enabled()  # Fase AN: apagado, la venta no toca el stock
 
-    totales_linea = [_line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas]
+    totales_linea = [ln[8] if len(ln) > 8 and ln[8] is not None else _line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas]
     descuentos_linea = prorratear_descuento(totales_linea, descuento) if descuento else [0] * len(lineas)
 
     # Avisos antes de mover el stock (no bloquean la venta).
     warnings = []
-    for _iid, product_id, qty, _p, _g, _n, sale_mode, _q in lineas:
+    for _iid, product_id, qty, _p, _g, _n, sale_mode, _q, *_r in lineas:
         if product_id == common_product_id or not inventario:
             continue
         name, stock, lleva = cur.execute(
@@ -244,7 +248,7 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
             warnings.append({"product_name": name, "stock_actual": stock, "qty": int(qty),
                              "stock_resultante": stock - int(qty), "sale_mode": sale_mode})
 
-    for (iid, product_id, qty, unit_price, gain_per_unit, display_name, sale_mode, _q), line_total, desc_linea in zip(
+    for (iid, product_id, qty, unit_price, gain_per_unit, display_name, sale_mode, _q, *resto), line_total, desc_linea in zip(
             lineas, totales_linea, descuentos_linea):
         qty = int(qty)
         unit_price = int(unit_price)
@@ -266,10 +270,10 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
         cur.execute("""
             INSERT INTO sale_items (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name,
                                     gain_frozen, sale_mode, descuento_linea, envase_tipo_id, envase_cantidad,
-                                    envases_cobrados, envase_deposito)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+                                    envases_cobrados, envase_deposito, monto_fijo)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
         """, (sale_id, product_id, qty, unit_price, line_total, gain_per_unit, display_name, sale_mode,
-              desc_linea) + tuple(env))
+              desc_linea) + tuple(env) + (resto[0] if resto else None,))
         sale_item_id = cur.lastrowid
         if product_id != common_product_id and inventario:
             if ps.es_pack(product_id, cur):
@@ -328,7 +332,7 @@ def _envases_cobro(cur, ticket_id, lineas, parcial):
     if not core_config.envases_enabled():
         return {}, 0, 0, []
     por_item, deposito = {}, 0
-    for iid, product_id, qty, _p, _g, _n, sale_mode, en_ticket in lineas:
+    for iid, product_id, qty, _p, _g, _n, sale_mode, en_ticket, *_r in lineas:
         r = cur.execute("""
             SELECT p.envase_tipo_id, COALESCE(p.envase_cantidad, 0), t.deposito, COALESCE(i.envases_traidos, 0)
             FROM open_ticket_items i JOIN products p ON p.id = i.product_id
@@ -360,7 +364,7 @@ def _queda_resto(cur, ticket_id, lineas):
 def _validar_packs_con_receta(cur, lineas):
     """QA 0.2.2: un pack sin componentes no se vende (cobraría sin descontar
     stock). Se bloquea con aviso antes de registrar nada."""
-    for _iid, product_id, _qty, _p, _g, _n, _m, _q in lineas:
+    for _iid, product_id, _qty, _p, _g, _n, _m, _q, *_r in lineas:
         if ps.es_pack(product_id, cur) and not ps.receta_de_pack(product_id, cur):
             nombre = cur.execute("SELECT name FROM products WHERE id=?", (product_id,)).fetchone()[0]
             raise ValueError(f"«{nombre}» es un pack sin componentes: agrégalos en Productos "
@@ -387,7 +391,7 @@ def _registrar_movimientos_envase(cur, sale_id, venta, por_item, devs):
 def _cerrar_lineas(con, cur, ticket_id, lineas, parcial):
     """Saca del ticket lo cobrado. Sin resto el ticket se borra y la mesa queda libre."""
     if parcial:
-        for iid, _pid, qty, _p, _g, _n, _m, en_ticket in lineas:
+        for iid, _pid, qty, _p, _g, _n, _m, en_ticket, *_r in lineas:
             if qty >= int(en_ticket):
                 cur.execute("DELETE FROM open_ticket_items WHERE id=?", (iid,))
             else:
@@ -457,7 +461,7 @@ def cobrar_ticket(
         cur.execute("BEGIN IMMEDIATE")
         ticket_pay_method, table_name, lineas, cliente_ticket = _abrir_ticket(cur, ticket_id, seleccion)
         _validar_packs_con_receta(cur, lineas)
-        subtotal = sum(_line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas)
+        subtotal = sum(ln[8] if len(ln) > 8 and ln[8] is not None else _line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas)
 
         # expected_total es el subtotal (precio de lista) que vio la cajera.
         if expected_total is not None and subtotal != expected_total:
@@ -592,7 +596,7 @@ def cobrar_por_monto(
         cur.execute("BEGIN IMMEDIATE")
         _tpm, table_name, lineas, cliente_ticket = _abrir_ticket(cur, ticket_id, None)
         _validar_packs_con_receta(cur, lineas)
-        subtotal = sum(_line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas)
+        subtotal = sum(ln[8] if len(ln) > 8 and ln[8] is not None else _line_total(int(ln[2]), int(ln[3]), ln[6]) for ln in lineas)
         if expected_total is not None and subtotal != expected_total:
             raise ValueError("El ticket cambió, revisa el total.")
         descuento, motivo = 0, None

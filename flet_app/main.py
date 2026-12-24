@@ -205,20 +205,77 @@ def find_product(query):
     return "none", None
 
 
-def search_grid_products(query, limit=GRID_LIMIT):
-    """Productos que la grilla muestra para el texto del buscador.
+def search_grid_products(query, limit=GRID_LIMIT, category_id=None):
+    """Productos que la grilla muestra: búsqueda, categoría o frecuentes.
 
-    Con el buscador vacio no muestra nada: con muchos productos la grilla
-    llenaria la pantalla, asi que solo aparece al buscar. Devuelve
-    (productos_a_mostrar, total_de_coincidencias). "Producto comun" nunca
-    aparece.
+    Sin texto ni categoría muestra los frecuentes de ventas reales (venta
+    rápida a un toque); sin historial, nada. Devuelve (mostrar, total).
+    "Producto comun" nunca aparece. Todo acotado con limit en SQL.
     """
     q = (query or "").strip()
-    if not q:
-        return [], 0
-    matches = backend.list_products(q, limit=limit, excluir_comun=True)
-    total = backend.count_products(q, excluir_comun=True)
+    if not q and category_id is None:
+        frecuentes = backend.productos_frecuentes(limit=limit)
+        return frecuentes, len(frecuentes)
+    matches = backend.list_products(q, limit=limit, category_id=category_id,
+                                    excluir_comun=True)
+    total = backend.count_products(q, category_id=category_id, excluir_comun=True)
     return matches, total
+
+
+class LectorRafaga:
+    """Detecta la pistola lectora: ráfaga de caracteres + Enter.
+
+    Sofia: el código se veía medio segundo en el buscador. Cuando los
+    caracteres llegan en ráfaga (intervalo muy corto), se acumulan en un
+    buffer y el campo se limpia al tiro para que el código no se pinte;
+    al Enter se agrega directo al ticket. Escribir a mano (intervalos
+    normales) busca como siempre.
+    """
+
+    INTERVALO_RAFAGA = 0.035   # s entre caracteres de la pistola
+    MIN_RAFAGA = 4             # caracteres seguidos en ráfaga para ocultar
+
+    def __init__(self):
+        self.buffer = ""
+        self._ultimo_t = None
+        self._ultimo_valor = ""
+        self._seguidos = 0
+        self.ocultando = False
+
+    def feed(self, valor, t):
+        """Procesa un on_change. Devuelve "buscar" (tipeo manual) u
+        "ocultar" (ráfaga: limpiar el campo, el código va en el buffer)."""
+        valor = valor or ""
+        if self.ocultando:
+            # El campo se limpió: lo nuevo que llega es continuación del código.
+            if valor:
+                self.buffer += valor
+            self._ultimo_t = t
+            return "ocultar"
+        intervalo = None if self._ultimo_t is None else t - self._ultimo_t
+        crece = len(valor) > len(self._ultimo_valor)
+        if crece and intervalo is not None and intervalo <= self.INTERVALO_RAFAGA:
+            self._seguidos += 1
+        else:
+            self._seguidos = 0
+        self._ultimo_t = t
+        self._ultimo_valor = valor
+        if self._seguidos >= self.MIN_RAFAGA and len(valor) >= self.MIN_RAFAGA:
+            self.buffer = valor
+            self.ocultando = True
+            return "ocultar"
+        return "buscar"
+
+    def tomar_codigo(self, valor_campo):
+        """Al Enter: el código completo (buffer + lo que quede en el campo)."""
+        codigo = (self.buffer + (valor_campo or "")).strip() if self.ocultando \
+            else (valor_campo or "").strip()
+        self.buffer = ""
+        self.ocultando = False
+        self._seguidos = 0
+        self._ultimo_valor = ""
+        self._ultimo_t = None
+        return codigo
 
 
 NETO_NEGATIVO_MSG = ("La devolución de envases supera la compra: solo se paga en efectivo al cliente. "
@@ -240,6 +297,8 @@ def low_stock_remaining(product, items):
     min_stock = int(product.get("min_stock") or 0)
     in_ticket = sum(int(i["qty"]) for i in items if i["product_id"] == product["id"])
     remaining = stock - in_ticket
+    if remaining <= 0:
+        return remaining  # stock en cero: aviso suave, la venta no se bloquea
     return remaining if min_stock > 0 and remaining <= min_stock else None
 
 
@@ -282,6 +341,24 @@ def peso_preview(texto, precio_kilo):
     return gramos, f"{fmt_linea(gramos, precio_kilo, PESO)} = {fmt_money(total_peso(gramos, precio_kilo))}"
 
 
+def monto_peso_preview(texto, precio_kilo):
+    """«$1.000 de pan»: (gramos, monto, mensaje) o (None, None, motivo).
+
+    Gramos equivalentes al monto según precio por kilo; la línea guarda el
+    monto exacto pedido y el stock descuenta esos gramos.
+    """
+    monto = parse_money(texto)
+    if monto is None:
+        return None, None, "" if not (texto or "").strip() else "Escribe el monto, por ejemplo 1000."
+    if monto <= 0:
+        return None, None, "El monto debe ser mayor que cero."
+    if not precio_kilo:
+        return None, None, "Este producto no tiene precio por kilo."
+    gramos = max(1, round(monto * 1000 / precio_kilo))
+    return gramos, monto, (f"{fmt_money(monto)} ≈ {fmt_qty(gramos, PESO)} "
+                           f"a {fmt_precio(precio_kilo, PESO)}")
+
+
 def warning_detail(w):
     """Un aviso de stock del cobro. Fase AT: en un pack nombra el componente que falta."""
     if w.get("faltantes"):
@@ -296,6 +373,9 @@ def low_stock_message(product, remaining):
     """Aviso de stock bajo, en kg si el producto es por peso."""
     modo = product.get("sale_mode") or UNIDAD
     minimo = int(product.get("min_stock") or 0)
+    if remaining <= 0 and minimo <= 0:
+        return (f'Sin stock registrado: "{product["name"]}". '
+                "Se vende igual; revisa el inventario cuando puedas.")
     return (f'Stock bajo: "{product["name"]}" quedaría con {fmt_qty(remaining, modo)} '
             f'(mínimo {fmt_qty(minimo, modo)}). La venta sigue normal.')
 
@@ -655,6 +735,13 @@ def main(page: ft.Page, restore=None):
     grid = ft.GridView(
         expand=True, max_extent=190, child_aspect_ratio=2.1, spacing=9, run_spacing=9
     )
+    # Venta rápida: categorías como chips grandes (departamentos importados)
+    # y título de la grilla (Frecuentes / categoría elegida).
+    categoria_pos = {"id": None, "nombre": None}
+    lector = LectorRafaga()
+    chips_categorias = ft.Row([], spacing=8, scroll=ft.ScrollMode.AUTO)
+    grid_title = ft.Text("", color=TEXT, size=13, weight=ft.FontWeight.BOLD,
+                         visible=False)
     grid_info = ft.Text("", color=MUTED, size=12, visible=False)
     grid_empty = ft.Text("", color=MUTED, visible=False)
     # La grilla solo se ve mientras hay texto en el buscador.
@@ -1606,7 +1693,7 @@ def main(page: ft.Page, restore=None):
                                 icon_color=ERROR,
                                 icon_size=19,
                                 tooltip="Quitar línea",
-                                on_click=lambda e, item_id=item_id: ask_delete_item(item_id),
+                                on_click=lambda e, item_id=item_id: delete_item_directo(item_id),
                             )
                         ),
                     ]
@@ -1644,6 +1731,13 @@ def main(page: ft.Page, restore=None):
         refresh_ticket_list()
         refrescar_insignia_stock()
         page.update()
+
+    def delete_item_directo(item_id):
+        """Deshacer rápido: quitar la línea de un toque, sin diálogos."""
+        if blocked():
+            return
+        backend.remove_item(item_id)
+        refresh_ui()
 
     def ask_delete_item(item_id):
         if blocked():
@@ -1700,13 +1794,20 @@ def main(page: ft.Page, restore=None):
     def refresh_grid():
         # Solo muestra coincidencias del texto escrito; vacio = sin grilla.
         q = (search_input.value or "").strip()
+        error_busqueda = None
         try:
-            shown, total_matches = search_grid_products(q)
+            shown, total_matches = search_grid_products(
+                q, category_id=categoria_pos["id"])
         except (SinConexion, ApiError) as exc:
             if isinstance(exc, ApiError) and exc.status != 401:
                 raise
             set_offline(str(exc) if isinstance(exc, ApiError) else None)
             shown, total_matches = [], 0
+        except Exception:
+            # Nada de pantalla pegada muda: se dice qué pasó y qué hacer.
+            shown, total_matches = [], 0
+            error_busqueda = ("No se pudo buscar. Revisa la conexión con la "
+                              "Caja 1 y vuelve a escribir.")
 
         inventario = inventario_on()
 
@@ -1774,19 +1875,61 @@ def main(page: ft.Page, restore=None):
         grid.child_aspect_ratio = 1.1 if fotos_de else 2.1
         fila = 180 if fotos_de else 82
         grid_box.height = fila if len(shown) <= 3 else fila * 2 + 6
-        grid_empty.visible = bool(q) and total_matches == 0
+        grid_title.visible = bool(shown) and not q
+        grid_title.value = (categoria_pos["nombre"] or "Frecuentes") if not q else ""
+        grid_empty.visible = (bool(q) or categoria_pos["id"] is not None
+                              or error_busqueda) and total_matches == 0
         # Sin red la busqueda falla y no hay coincidencias: no decir "sin resultados".
-        if backend.is_remote and not conn["online"]:
-            grid_empty.value = "Sin conexión con la Caja 1."
+        if error_busqueda:
+            grid_empty.value = error_busqueda
+        elif backend.is_remote and not conn["online"]:
+            grid_empty.value = "Sin conexión con la Caja 1. Toca Reintentar arriba."
+        elif q:
+            grid_empty.value = f'Sin resultados para "{q}". Revisa el código o crea el producto en Productos.'
         else:
-            grid_empty.value = f'Sin resultados para "{q}".'
+            grid_empty.value = "Esta categoría no tiene productos."
         grid_info.visible = total_matches > GRID_LIMIT
         grid_info.value = (
             f"Mostrando {GRID_LIMIT} de {total_matches} coincidencias. "
             "Escribe más del nombre o el código para acotar."
         )
 
+    def paint_chips_categorias():
+        """Chips grandes de categorías con productos; se repintan al entrar
+        a la venta o al cambiar productos, no en cada tecla."""
+        try:
+            cats = [c for c in backend.list_categories()
+                    if c.get("product_count")]
+        except Exception:
+            cats = []
+        def chip(nombre, cid):
+            elegido = categoria_pos["id"] == cid
+            async def handler(e):
+                categoria_pos["id"] = cid
+                categoria_pos["nombre"] = nombre if cid is not None else None
+                paint_chips_categorias()
+                refresh_grid()
+                page.update()
+                await focus_search()
+            return ft.Container(
+                ft.Text(nombre, size=13.5, weight=ft.FontWeight.BOLD,
+                        color=PRIMARY_TEXT if elegido else TEXT),
+                bgcolor=PRIMARY if elegido else SURFACE2,
+                border=ft.Border.all(1, PRIMARY if elegido else BORDER),
+                border_radius=999, padding=ft.Padding.symmetric(horizontal=14, vertical=8),
+                on_click=handler, ink=True)
+        chips_categorias.controls = [chip("Todas", None)] + \
+            [chip(c["name"], c["id"]) for c in cats]
+        chips_categorias.visible = bool(cats)
+
     def on_search_change(e):
+        # Lector: la ráfaga se acumula sin pintar el código en el buscador.
+        import time as _time
+        if lector.feed(search_input.value, _time.monotonic()) == "ocultar":
+            if search_input.value:
+                search_input.value = ""
+                page.update()
+            return
         # Consulta acotada en SQL (limit): inmediata, sin cargar el catálogo.
         refresh_grid()
         page.update()
@@ -1802,10 +1945,11 @@ def main(page: ft.Page, restore=None):
             return
         add_quantity(product, 1)
 
-    def add_quantity(product, qty):
+    def add_quantity(product, qty, monto_fijo=None):
         """Agrega qty (unidades, o gramos si es por peso) y avisa si el stock queda bajo."""
         ensure_ticket()
-        backend.add_item(current_ticket_id, product["id"], qty, product["sale_price"])
+        backend.add_item(current_ticket_id, product["id"], qty, product["sale_price"],
+                         monto_fijo=monto_fijo)
         refresh_ui()
 
     # ---------- Venta por peso (Fase AE) ----------
@@ -1829,6 +1973,29 @@ def main(page: ft.Page, restore=None):
             border=_outline(),
             keyboard_type=ft.KeyboardType.NUMBER,
         )
+        modo = {"por_monto": False}
+        def _chip_modo(nombre, por_monto):
+            def handler(e):
+                modo["por_monto"] = por_monto
+                peso_in.label = "Monto ($)" if por_monto else "Peso (en gramos)"
+                peso_in.hint_text = "Ej. 1000 de pan" if por_monto else "Gramos (350) o kilos (0,350)"
+                peso_in.helper = ("Escribe cuánto quieres cobrar; se calculan los gramos."
+                                  if por_monto else
+                                  "Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350.")
+                peso_in.value = ""
+                for c, pm in ((chip_peso, False), (chip_monto, True)):
+                    elegido = modo["por_monto"] == pm
+                    c.bgcolor = PRIMARY if elegido else SURFACE2
+                    c.content.color = PRIMARY_TEXT if elegido else TEXT
+                update_preview()
+            return ft.Container(
+                ft.Text(nombre, size=13.5, weight=ft.FontWeight.BOLD,
+                        color=TEXT if por_monto else PRIMARY_TEXT),
+                bgcolor=SURFACE2 if por_monto else PRIMARY,
+                border_radius=999, padding=ft.Padding.symmetric(horizontal=14, vertical=8),
+                on_click=handler, ink=True)
+        chip_peso = _chip_modo("Por peso", False)
+        chip_monto = _chip_modo("Por monto", True)
         preview = ft.Text("", size=18, weight=ft.FontWeight.BOLD, color=PRIMARY)
         error = ft.Text("", color=ERROR)
         confirm_btn = ft.FilledButton("Agregar" if item is None else "Guardar",
@@ -1836,12 +2003,15 @@ def main(page: ft.Page, restore=None):
         dlg = ft.AlertDialog(
             modal=True,
             title=ft.Text(f"{nombre} · {fmt_precio(precio, PESO)}", color=TEXT),
-            content=ft.Column([peso_in, preview, error], tight=True, width=360),
+            content=ft.Column([ft.Row([chip_peso, chip_monto], spacing=8), peso_in, preview, error], tight=True, width=360),
             bgcolor=WHITE,
         )
 
         def update_preview(e=None):
-            gramos, msg = peso_preview(peso_in.value, precio)
+            if modo["por_monto"]:
+                gramos, _monto, msg = monto_peso_preview(peso_in.value, precio)
+            else:
+                gramos, msg = peso_preview(peso_in.value, precio)
             preview.value = msg if gramos else ""
             error.value = "" if gramos else msg
             confirm_btn.disabled = gramos is None
@@ -1849,16 +2019,20 @@ def main(page: ft.Page, restore=None):
 
         @guarded
         async def confirm(e=None):
-            gramos, msg = peso_preview(peso_in.value, precio)
+            if modo["por_monto"]:
+                gramos, monto, msg = monto_peso_preview(peso_in.value, precio)
+            else:
+                gramos, msg = peso_preview(peso_in.value, precio)
+                monto = None
             if gramos is None:
-                error.value = msg or "Escribe el peso."
+                error.value = msg or "Escribe el peso o el monto."
                 page.update()
                 return
             close_dialog(dlg)
             if item is None:
-                add_quantity(product, gramos)
+                add_quantity(product, gramos, monto_fijo=monto)
             else:
-                backend.update_item_qty(item["id"], gramos)
+                backend.update_item_qty(item["id"], gramos, monto_fijo=monto)
                 refresh_ui()
             await focus_search()
 
@@ -1886,22 +2060,25 @@ def main(page: ft.Page, restore=None):
     # ---------- Vista Productos (Fase 2) ----------
     # Al crear/editar/quitar un producto, la grilla del POS se actualiza.
     productos_view = ProductosView(
-        page, on_products_changed=lambda: (refresh_grid(), refrescar_insignia_stock()), backend=backend)
+        page, on_products_changed=lambda: (paint_chips_categorias(), refresh_grid(), refrescar_insignia_stock()), backend=backend)
 
     # ---------- Busqueda ----------
     @guarded
     async def add_item_by_search(e):
-        q = (search_input.value or "").strip()
+        q = lector.tomar_codigo(search_input.value)
         kind, result = find_product(q)
         if kind == "empty":
             await focus_search()
             return
         if kind == "none":
-            # No se borra el texto: la cajera ve que escribio y lo corrige.
+            # Código inexistente: aviso claro y campo limpio para el siguiente.
+            search_input.value = ""
+            refresh_grid()
             if " " in q or backend.is_remote or read_only() or not core_session.es_admin():
-                show_message(f"No encontrado: {q}")
+                show_message(f"No encontrado: {q}. Revisa el código o búscalo por nombre.")
             else:
                 offer_create_with_code(q)
+            await focus_search()
             return
         search_input.value = ""
         refresh_grid()
@@ -1977,6 +2154,14 @@ def main(page: ft.Page, restore=None):
         stock_bar.visible = False
         refresh_hoy()
         refresh_ui()
+        refresh_grid()  # frecuentes al día para la siguiente venta
+        # Buscador siempre listo: foco de vuelta tras cobrar.
+        run_task = getattr(page, "run_task", None)
+        if run_task is not None:
+            try:
+                run_task(focus_search)
+            except Exception:
+                pass
         # Fase AK: con pagina inicial Mesas, cobrar una mesa (no Mostrador) vuelve al salon.
         if mesa and mesa != core_config.MOSTRADOR and inicio_en_mesas():
             apply_view("mesas")
@@ -2987,6 +3172,8 @@ def main(page: ft.Page, restore=None):
         ft.Column(
             [
                 ft.Row([search_input]),
+                chips_categorias,
+                grid_title,
                 grid_info,
                 grid_empty,
                 grid_box,
@@ -3548,6 +3735,7 @@ def main(page: ft.Page, restore=None):
         else:
             content_area.controls = [main_col, right_col]
             tickets_box.visible = True
+            paint_chips_categorias()
             refresh_grid()
             refresh_hoy()
             refresh_ui()

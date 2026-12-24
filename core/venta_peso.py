@@ -65,8 +65,9 @@ def line_profit(qty: int, unit_price: int, gain_per_unit: int, sale_mode=UNIDAD)
 def sql_line_total(alias: str = "") -> str:
     """Expresion SQL equivalente a line_total() (division entera de SQLite)."""
     a = f"{alias}." if alias else ""
-    return (f"(CASE WHEN {a}sale_mode = 'peso' THEN ({a}qty * {a}unit_price + 500) / 1000 "
-            f"ELSE {a}qty * {a}unit_price END)")
+    return (f"COALESCE({a}monto_fijo, (CASE WHEN {a}sale_mode = 'peso' "
+            f"THEN ({a}qty * {a}unit_price + 500) / 1000 "
+            f"ELSE {a}qty * {a}unit_price END))")
 
 
 # ---------- Texto que escribe la persona ----------

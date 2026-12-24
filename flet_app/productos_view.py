@@ -163,6 +163,8 @@ class ProductosView(ft.Column):
         )
         # Switch no tiene label_style en Flet 1.1.2: la etiqueta va aparte
         # para que se lea (antes quedaba texto claro sobre fondo claro).
+        # Chips grandes de categorías (departamentos), sincronizados con el selector.
+        self.chips_categorias = ft.Row([], spacing=8, scroll=ft.ScrollMode.AUTO)
         self.chk_inactivos = ft.Switch(
             value=False,
             on_change=lambda e: self._recargar_desde_cero(),
@@ -264,6 +266,7 @@ class ProductosView(ft.Column):
                     ),
                 ]
             ),
+            self.chips_categorias,
             ft.Row(
                 [
                     self.btn_add,
@@ -393,7 +396,27 @@ class ProductosView(ft.Column):
         self.filter_category.options = opts
         if curr_val != "all" and curr_val != "" and not any(o.key == curr_val for o in opts):
             self.filter_category.value = "all"
+        self._paint_chips_categorias(cats)
         self._page.update()
+
+    def _paint_chips_categorias(self, cats):
+        def chip(nombre, key):
+            elegido = self.filter_category.value == key
+            def handler(e):
+                self.filter_category.value = key
+                self._recargar_desde_cero()
+            return ft.Container(
+                ft.Text(nombre, size=13.5, weight=ft.FontWeight.BOLD,
+                        color=PRIMARY_TEXT if elegido else TEXT),
+                bgcolor=PRIMARY if elegido else SURFACE2,
+                border=ft.Border.all(1, PRIMARY if elegido else BORDER),
+                border_radius=999,
+                padding=ft.Padding.symmetric(horizontal=14, vertical=8),
+                on_click=handler, ink=True)
+        con_productos = [c for c in cats if c.get("product_count")]
+        self.chips_categorias.controls = [chip("Todas", "all")] + \
+            [chip(c["name"], str(c["id"])) for c in con_productos]
+        self.chips_categorias.visible = bool(con_productos)
 
     async def _buscar_con_espera(self, e=None):
         """Debounce: buscar cuando la persona deja de escribir (250 ms)."""
