@@ -1292,6 +1292,8 @@ def main(page: ft.Page, restore=None):
         """Vuelve a consultar la Caja 1; si responde, la caja retoma su estado normal."""
         if backend.ping():
             set_online()
+            # Entrar al POS sin red vacia los chips: vuelven con el resto.
+            paint_chips_categorias(soltar_sin_chip=True)
             refresh_grid()
             refresh_ui()
         else:
@@ -1916,14 +1918,19 @@ def main(page: ft.Page, restore=None):
             "Escribe más del nombre o el código para acotar."
         )
 
-    def paint_chips_categorias():
+    def paint_chips_categorias(soltar_sin_chip=False):
         """Chips grandes de categorías con productos; se repintan al entrar
-        a la venta o al cambiar productos, no en cada tecla."""
+        a la venta o al cambiar productos, no en cada tecla.
+
+        `soltar_sin_chip` (al reconectar): si la categoría elegida ya no tiene
+        chip, vuelve a «Todas» para no dejar un filtro sin chip marcado."""
         try:
             cats = [c for c in backend.list_categories()
                     if c.get("product_count")]
         except Exception:
             cats = []
+        if soltar_sin_chip and categoria_pos["id"] not in [c["id"] for c in cats]:
+            categoria_pos.update(id=None, nombre=None)
         def chip(nombre, cid):
             elegido = categoria_pos["id"] == cid
             async def handler(e):
