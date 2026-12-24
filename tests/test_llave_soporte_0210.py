@@ -29,6 +29,7 @@ def _pem_privada(clave, contrasena=None):
 @pytest.fixture
 def clave(monkeypatch):
     k = Ed25519PrivateKey.generate()
+    monkeypatch.setattr(llave_soporte, "CLAVE_PUBLICA_PEM", "", raising=False)
     monkeypatch.setattr(licencia, "CLAVE_PUBLICA_PEM", k.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode())
     return k
@@ -117,7 +118,41 @@ def test_generador_rechaza_una_clave_que_no_es_la_de_mi_pos(clave, tmp_path, cap
     privada, salida = tmp_path / "otra.pem", tmp_path / "x.llave"
     privada.write_bytes(_pem_privada(Ed25519PrivateKey.generate()))
     assert generador.main(["--clave", str(privada), "--salida", str(salida)]) == 1
-    assert "no es la que usa Mi POS" in capsys.readouterr().out and not salida.exists()
+    dicho = capsys.readouterr().out
+    assert "no es la que usa Mi POS" in dicho and "BEGIN PUBLIC KEY" in dicho  # para poder registrarla
+    assert "PRIVATE" not in dicho and not salida.exists()
+
+
+def test_crear_clave_propia_la_guarda_cifrada_y_muestra_solo_la_publica(admin, tmp_path, monkeypatch, capsys):
+    """Sin depender de la clave de las licencias: Sofia crea la suya y Mi POS registra la publica."""
+    ruta, salida = tmp_path / "soporte.pem", tmp_path / "sofia.llave"
+    monkeypatch.setattr(generador.getpass, "getpass", lambda *_a: "larga y secreta")
+    assert generador.main(["--crear-clave", str(ruta)]) == 0
+    dicho = capsys.readouterr().out
+    assert "ENCRYPTED PRIVATE KEY" in ruta.read_text() and "PRIVATE" not in dicho and "secreta" not in dicho
+    publica = dicho[dicho.index("-----BEGIN PUBLIC KEY-----"):dicho.index("-----END PUBLIC KEY-----") + 25]
+    monkeypatch.setattr(llave_soporte, "CLAVE_PUBLICA_PEM", publica)
+    assert generador.main(["--clave", str(ruta), "--salida", str(salida)]) == 0
+    llave_soporte.abrir(str(salida))
+    assert session.es_developer()
+    antes = ruta.read_bytes()
+    assert generador.main(["--crear-clave", str(ruta)]) == 1 and ruta.read_bytes() == antes  # no pisa
+
+
+def test_crear_clave_pide_contrasena_de_verdad(tmp_path, monkeypatch, capsys):
+    ruta = tmp_path / "soporte.pem"
+    for respuestas in (["corta", "corta"], ["larga y secreta", "otra cosa larga"]):
+        monkeypatch.setattr(generador.getpass, "getpass", lambda *_a, r=iter(respuestas): next(r))
+        assert generador.main(["--crear-clave", str(ruta)]) == 1 and not ruta.exists()
+
+
+def test_con_clave_propia_la_de_licencias_ya_no_abre(admin, clave, tmp_path, monkeypatch):
+    ruta = _archivo(tmp_path, llave_soporte.crear(clave, HOY))
+    propia = Ed25519PrivateKey.generate().public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+    monkeypatch.setattr(llave_soporte, "CLAVE_PUBLICA_PEM", propia)
+    with pytest.raises(ValueError, match="alterado"):
+        llave_soporte.abrir(ruta)
 
 
 # ---------- Pantalla ----------

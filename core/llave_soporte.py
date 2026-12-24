@@ -1,7 +1,7 @@
 """0.2.10: archivo llave que abre el candado de Boleta electronica.
 
-Lo firma soporte con la misma clave privada de las licencias; la app solo lleva la publica, asi que
-nadie puede fabricar ni alargar una. Se lee del pendrive y no se copia al equipo. El vencimiento va en
+Lo firma soporte con su clave privada (scripts/generar_llave_soporte.py); la app solo lleva la publica,
+asi que nadie puede fabricar ni alargar una. Se lee del pendrive y no se copia al equipo. El vencimiento va en
 `valida_hasta` y no en `vence_en`: con ese nombre la llave tambien pasaria por licencia.
 """
 
@@ -10,9 +10,16 @@ from datetime import date
 
 from core import db_manager, licencia, session
 
+# Clave publica de soporte (PEM). Vacia: vale la de las licencias. Es publica, no un secreto.
+CLAVE_PUBLICA_PEM = ""
+
 TIPO = "llave_soporte"
 _MAX_BYTES = 10_000
 _NO_ES = "Ese archivo no es una llave de Mi POS."
+
+
+def clave_publica():
+    return CLAVE_PUBLICA_PEM or licencia.CLAVE_PUBLICA_PEM
 
 
 def crear(clave_privada, valida_hasta, hoy=None):
@@ -35,7 +42,7 @@ def verificar(ruta):
     payload = datos.get("payload") if isinstance(datos, dict) else None
     if not isinstance(payload, dict) or payload.get("tipo") != TIPO:
         raise ValueError(_NO_ES)
-    if not licencia.verificar_licencia(datos)["valida"]:
+    if not licencia.verificar_licencia(datos, clave_publica())["valida"]:
         raise ValueError("La llave no es válida: el archivo fue alterado o no lo emitió Mi POS.")
     try:
         hasta = date.fromisoformat(payload.get("valida_hasta"))
