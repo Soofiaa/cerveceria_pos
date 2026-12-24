@@ -6,9 +6,12 @@ billete + tarjeta), su nombre siempre visible, sin subtexto. La
 seleccionada se marca con borde grueso del tema, fondo suave y check.
 
 Las ilustraciones viven como PNG transparente en base64 de texto en
-assets/pagos/ (se regeneran con scripts/generar_pagos_ilustrados.py) y
-se cargan como data URI. Si un asset falta o esta corrupto, la tarjeta
-muestra un icono y sigue funcionando: nunca blanco silencioso.
+assets/pagos/ (se regeneran con scripts/generar_pagos_ilustrados.py), junto
+al mismo PNG binario. La tarjeta usa el archivo: el cliente lo guarda en su
+cache por ruta. Con data URI cada apertura de Cobrar decodificaba copias
+nuevas y la ventana sumaba cientos de MB en el dia. El data URI queda de
+respaldo si el archivo no carga; si un asset falta o esta corrupto, la
+tarjeta muestra un icono y sigue funcionando: nunca blanco silencioso.
 
 La interfaz imita a ft.RadioGroup (value + on_change) para que la logica
 de cobro no cambie.
@@ -31,6 +34,7 @@ METODOS_COBRO = [
 ]
 
 _cache = {}
+ANCHO_DECODIFICADO = 276  # 3x los 92 px en pantalla: nitido aun con Windows al 300 %
 
 
 def _dir_pagos():
@@ -120,8 +124,11 @@ class SelectorPagos(ft.Container):
         valor, etiqueta, ayuda, asset, icono = opcion
         src = ilustracion_src(asset)
         if src:
-            dibujo = ft.Image(src=src, width=92, height=61,
-                              fit=ft.BoxFit.CONTAIN)
+            medidas = dict(width=92, height=61, fit=ft.BoxFit.CONTAIN)
+            dibujo = ft.Image(src=f"pagos/{asset}.png",
+                              cache_width=ANCHO_DECODIFICADO,
+                              error_content=ft.Image(src=src, **medidas),
+                              **medidas)
         else:
             dibujo = ft.Container(
                 ft.Icon(icono, size=44, color=self.c["primary"]),

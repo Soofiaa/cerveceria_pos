@@ -1618,6 +1618,8 @@ def main(page: ft.Page, restore=None):
                 raise
         refresh_ui()
 
+    filas_ticket = {}  # {item_id: (firma, DataRow)} del ticket en pantalla
+
     def refresh_ui():
         try:
             ensure_ticket()
@@ -1634,9 +1636,16 @@ def main(page: ft.Page, restore=None):
             return
         if backend.is_remote:
             set_online()
-        rows = []
+        rows, filas = [], {}
         for item in items:
             item_id = item["id"]
+            # Agregar una linea no rehace las demas: con tickets largos era lo mas caro.
+            firma = tuple(item.items())
+            previa = filas_ticket.get(item_id)
+            if previa is not None and previa[0] == firma:
+                filas[item_id] = previa
+                rows.append(previa[1])
+                continue
             peso = es_por_peso(item)
             modo = PESO if peso else UNIDAD
             name_cell = ft.Text(item["product_name"], color=TEXT, weight=ft.FontWeight.W_600)
@@ -1653,7 +1662,7 @@ def main(page: ft.Page, restore=None):
                                        on_click=make_weight_edit_handler(item_id))
             else:
                 qty_box = ft.Container(qty_text, width=28, alignment=ft.Alignment.CENTER)
-            rows.append(
+            fila = (
                 ft.DataRow(
                     cells=[
                         ft.DataCell(name_cell),
@@ -1699,6 +1708,10 @@ def main(page: ft.Page, restore=None):
                     ]
                 )
             )
+            filas[item_id] = (firma, fila)
+            rows.append(fila)
+        filas_ticket.clear()
+        filas_ticket.update(filas)
         table.rows = rows
         table.visible = bool(items)
         ticket_empty.visible = not items
@@ -1724,7 +1737,7 @@ def main(page: ft.Page, restore=None):
             if item["product_id"] not in product_ids:
                 product_ids.append(item["product_id"])
         messages = low_stock_messages(
-            [backend.get_product(product_id) for product_id in product_ids], items
+            backend.get_products(product_ids), items
         ) if inventario_on() else []  # Fase AN: sin inventario no se avisa stock bajo
         stock_text.value = "\n".join(messages)
         stock_bar.visible = bool(messages)
@@ -1790,6 +1803,8 @@ def main(page: ft.Page, restore=None):
             await productos_view.open_foto_dialog(product, backend)  # al cambiar refresca la grilla
 
         return handler
+
+    grilla_pintada = {"firma": None}
 
     def refresh_grid():
         # Solo muestra coincidencias del texto escrito; vacio = sin grilla.
@@ -1869,7 +1884,11 @@ def main(page: ft.Page, restore=None):
                     data = backend.foto(p["foto"])
                     if data is not None:
                         fotos_de[p["id"]] = data
-        grid.controls = [card(p) for p in shown]
+        # Mismos productos y mismos datos: se dejan las tarjetas que ya estan en pantalla.
+        firma = ([tuple(p.items()) for p in shown], sorted(fotos_de), inventario, core_session.es_admin())
+        if firma != grilla_pintada["firma"]:
+            grilla_pintada["firma"] = firma
+            grid.controls = [card(p) for p in shown]
         grid_box.visible = bool(shown)
         # Con pocos resultados basta una fila; si no, dos filas con scroll. Con fotos, tarjetas altas.
         grid.child_aspect_ratio = 1.1 if fotos_de else 2.1
@@ -3393,9 +3412,15 @@ def main(page: ft.Page, restore=None):
     # datos, y los abonos de saldos pendientes siguen permitidos.
     clientes_visible_inicial = True
 
+    tabs_pintadas = {}
+
     def paint_tabs(active):
         for btn, name, label, icon in tabs:
             on = name == active
+            insignia = (stock_bajo_state["n"], stock_bajo_state["critico"]) if name == "productos" else None
+            if tabs_pintadas.get(name) == (on, insignia):
+                continue
+            tabs_pintadas[name] = (on, insignia)
             fg = PRIMARY_TEXT if on else MUTED
             controles = [
                 ft.Icon(icon, size=19, color=fg),
@@ -3739,7 +3764,8 @@ def main(page: ft.Page, restore=None):
             refresh_grid()
             refresh_hoy()
             refresh_ui()
-        page.update()
+        if name == "config":
+            page.update()  # las demas ya repintan al terminar de cargar
 
     async def show_view(name):
         # Salir de Configuración con cambios sin guardar pregunta antes:
@@ -3917,10 +3943,6 @@ def main(page: ft.Page, restore=None):
         refresh_grid()
         refresh_hoy()
         refresh_ui()
-    if not backend.is_remote and not _dev_inicio:
-        # Productos y Reportes leen la base local directo: en una caja cliente
-        # no se cargan (llegan por API en la Fase 5.2).
-        productos_view.load_data()
     if restore:
         last_receipt_btn.visible = bool(last_sale)
         if restore.get("desde") is not None:
