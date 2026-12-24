@@ -1,4 +1,4 @@
-"""0.2.7: tandas de 50 en Productos y aviso de categoría vacía solo cuando corresponde."""
+"""0.2.7: aviso de categoría vacía solo cuando corresponde. (Productos: test_productos_paginacion_0211.)"""
 
 import asyncio
 
@@ -6,77 +6,14 @@ import flet as ft
 import pytest
 
 from core import config as core_config
-from core import db_manager
 from core import product_service as ps
 from core.category_service import create_category
 from flet_app import main as pos_main
-from flet_app.productos_view import ProductosView
 
 from tests.test_modo_cliente import FakePage, _search_input, caja1, cliente  # noqa: F401
 from tests.test_rendimiento import _controles, _pestana, _vender
 
 VACIA = "Esta categoría no tiene productos."
-
-
-# ---------- Tandas de 50 ----------
-@pytest.fixture
-def vista(temp_db):
-    """120 «Leche» en Lácteos, 50 «Pan» en Panadería y 1 «Producto común»: 171 en total."""
-    lacteos, panaderia = create_category("Lácteos"), create_category("Panadería")
-    with db_manager.get_conn() as con:
-        con.executemany("INSERT INTO products(name, sale_price, category_id) VALUES (?, 1000, ?)",
-                        [(f"Leche {i:03}", lacteos) for i in range(120)]
-                        + [(f"Pan {i:03}", panaderia) for i in range(50)])
-        con.commit()
-    v = ProductosView(FakePage())
-    v.load_data()
-    return v
-
-
-def _estado(v):
-    return len(v.table.rows), v.count_lbl.value, v.btn_mostrar_mas.visible
-
-
-def _mas(v):
-    v.btn_mostrar_mas.on_click(None)
-    return _estado(v)
-
-
-def _chip(v, nombre):
-    next(c for c in v.chips_categorias.controls if c.content.value == nombre).on_click(None)
-    return _estado(v)
-
-
-def test_tanda_inicial_de_50_y_mostrar_mas_suma_de_a_50(vista):
-    assert _estado(vista) == (50, "Mostrando 50 de 171 producto(s).", True)
-    assert _mas(vista) == (100, "Mostrando 100 de 171 producto(s).", True)
-    assert _mas(vista) == (150, "Mostrando 150 de 171 producto(s).", True)
-    assert _mas(vista) == (171, "Mostrando 171 de 171 producto(s).", False)
-    nombres = [r.cells[0].content.value for r in vista.table.rows]
-    assert len(set(nombres)) == 171  # ninguna fila repetida ni saltada entre tandas
-
-
-def test_buscar_vuelve_a_la_primera_tanda(vista):
-    _mas(vista)
-    vista.search.value = "Leche"
-    asyncio.run(vista._buscar_con_espera())
-    assert _estado(vista) == (50, "Mostrando 50 de 120 producto(s).", True)
-    assert _mas(vista) == (100, "Mostrando 100 de 120 producto(s).", True)
-    assert _mas(vista) == (120, "Mostrando 120 de 120 producto(s).", False)
-    vista.search.value = "no existe"
-    asyncio.run(vista._buscar_con_espera())
-    assert _estado(vista) == (0, "Mostrando 0 de 0 producto(s).", False)
-
-
-def test_filtrar_por_categoria_vuelve_a_la_primera_tanda(vista):
-    _mas(vista)
-    assert _chip(vista, "Lácteos") == (50, "Mostrando 50 de 120 producto(s).", True)
-    assert _mas(vista) == (100, "Mostrando 100 de 120 producto(s).", True)
-    # Exactamente 50: caben en una tanda y no queda nada por mostrar.
-    assert _chip(vista, "Panadería") == (50, "Mostrando 50 de 50 producto(s).", False)
-    vista.search.value = "Pan 00"
-    vista._recargar_desde_cero()
-    assert _estado(vista) == (10, "Mostrando 10 de 10 producto(s).", False)
 
 
 # ---------- Aviso de la grilla del POS ----------

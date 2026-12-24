@@ -261,7 +261,7 @@ def list_products(q: str = "", incluir_inactivos: bool = False, limit=None, offs
             LEFT JOIN categories c ON p.category_id = c.id
             LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
             {where_sql}
-            ORDER BY p.name
+            ORDER BY p.name, p.id
             {limite_sql}
         """, params)
         rows = cur.fetchall()
