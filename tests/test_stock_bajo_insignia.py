@@ -101,7 +101,7 @@ def test_aviso_suave_y_filtro_solo_bajos(temp_db):
     names = [r.cells[0].content.value for r in view.table.rows]
     assert names == ["Agotado", "Bajo"]
     assert view.btn_solo_bajos.content == "Quitar filtro"
-    estados = {r.cells[0].content.value: r.cells[6].content.value for r in view.table.rows}
+    estados = {r.cells[0].content.value: r.cells[7].content.value for r in view.table.rows}
     assert "Agotado" in estados["Agotado"] and "Stock bajo" in estados["Bajo"]
     view.btn_solo_bajos.on_click(None)
     names = [r.cells[0].content.value for r in view.table.rows]

@@ -328,18 +328,22 @@ def aplicar_importacion(rows, respaldo=True, user_id=None, progreso=None):
     total = len(plan["items"])
     if progreso is not None:
         progreso(0, total)
+    from core.category_service import _normalizar as _norm_categoria
     with get_conn() as con:
         cur = con.cursor()
+        # Departamentos = categorías: se reutiliza la existente aunque venga
+        # con otra capitalización o sin acentos («Panaderia» = «Panadería»).
+        categorias = {_norm_categoria(n): cid for cid, n in
+                      cur.execute("SELECT id, name FROM categories")}
         for hechos, d in enumerate(plan["items"], start=1):
             category_id = None
             if d["category"]:
-                r = cur.execute("SELECT id FROM categories WHERE name=? COLLATE NOCASE",
-                                (d["category"],)).fetchone()
-                if r:
-                    category_id = r[0]
-                else:
+                clave = _norm_categoria(d["category"])
+                category_id = categorias.get(clave)
+                if category_id is None:
                     cur.execute("INSERT INTO categories (name) VALUES (?)", (d["category"],))
                     category_id = cur.lastrowid
+                    categorias[clave] = category_id
             if d["product_id"]:
                 sets, values = ["name = ?"], [d["name"]]
                 for columna, campo in (("sale_price", "sale"), ("purchase_price", "purchase"),

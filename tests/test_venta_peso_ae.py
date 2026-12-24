@@ -665,7 +665,7 @@ def test_formulario_producto_por_peso_guarda_gramos(temp_db):
     # La tabla muestra kg y precio por kilo.
     view.load_data()
     row = next(r for r in view.table.rows if r.cells[0].content.value == "Queso")
-    assert [row.cells[i].content.value for i in (2, 3, 4, 5)] == ["$9.990/kg", "$6.500/kg", "2,500 kg", "0,750 kg"]
+    assert [row.cells[i].content.value for i in (3, 4, 5, 6)] == ["$9.990/kg", "$6.500/kg", "2,500 kg", "0,750 kg"]
     # Editar: el stock se muestra en kilos sin ceros de sobra.
     asyncio.run(view._open_dialog(p["id"]))
     edit = _dialogs(page)[-1].content.controls

@@ -47,7 +47,7 @@ class MockBackend:
     def __init__(self, is_remote=False, items=None):
         self.is_remote = is_remote
         self.items = items or []
-    def shopping_list(self):
+    def shopping_list(self, limit=None):
         return self.items
     def report_summary(self, d1, d2): return {"total": 0, "tickets": 0, "avg_ticket": 0}
     def report_sales(self, d1, d2): return []
@@ -74,7 +74,8 @@ def test_shopping_list_logic(temp_db):
     assert "Bajo" in names
     assert "Al limite" in names
     assert "Normal" not in names
-    assert "Min 0" in names
+    # Regla 0.2.5: stock 0 con mínimo 0 no es stock bajo (3.519 importados).
+    assert "Min 0" not in names
     assert "Producto común" not in names
     assert "Inactivo" not in names
     
@@ -87,18 +88,13 @@ def test_shopping_list_logic(temp_db):
     assert item_agotado['agotado'] is True
     assert item_agotado['sugerido'] == 10
 
-    item_min0 = next(i for i in items if i['name'] == "Min 0")
-    assert item_min0['agotado'] is True
-    assert item_min0['sugerido'] is None
-
     item_bajo = next(i for i in items if i['name'] == "Bajo")
     assert item_bajo['agotado'] is False
     assert item_bajo['sugerido'] == 10
 
     assert items[0]['name'] == "Agotado"
-    assert items[1]['name'] == "Min 0"
-    assert items[2]['name'] == "Bajo"
-    assert items[3]['name'] == "Al limite"
+    assert items[1]['name'] == "Bajo"
+    assert items[2]['name'] == "Al limite"
 
 def test_shopping_list_stock_negativo(temp_db):
     p_id = ps.create_product("Negativo", sale_price=100, stock=5, min_stock=5)

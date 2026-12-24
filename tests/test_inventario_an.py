@@ -185,7 +185,7 @@ def test_apagado_productos_sin_stock_pero_con_costo(cfg):
     assert "Stock" not in titulos and "Stock mín." not in titulos and "Compra" in titulos
     assert all(len(r.cells) == len(view.table.columns) for r in view.table.rows)
     fila = next(r for r in view.table.rows if r.cells[0].content.value == "Rubia")
-    assert "Stock bajo" not in fila.cells[4].content.value
+    assert "Stock bajo" not in fila.cells[5].content.value
     assert view.btn_telefono.visible is False
     asyncio.run(view._open_dialog())
     campos = page.overlay[-1].content.controls

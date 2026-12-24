@@ -726,7 +726,7 @@ def test_ui_admin_crea_pack_con_componentes(temp_db):
     # La tabla muestra la receta y cuanto alcanza (ultima columna fija: Pack).
     view.load_data()
     row = next(r for r in view.table.rows if r.cells[0].content.value == "Picada")
-    textos = [t.value for t in row.cells[9].content.controls]
+    textos = [t.value for t in row.cells[10].content.controls]
     assert textos == ["Pack", "Queso × 1, Pan × 2", "Alcanza para 15"]
     # Al editar, el editor trae la receta y el pack no se ofrece como su propio componente.
     asyncio.run(view._open_dialog(p["id"]))
@@ -743,8 +743,8 @@ def test_ui_cajero_y_solo_lectura_ven_pero_no_editan(temp_db):
     view.set_read_only(True)  # asi la deja paint_session para el cajero
     view.load_data()
     row = next(r for r in view.table.rows if r.cells[0].content.value == "Picada")
-    assert [t.value for t in row.cells[9].content.controls][0] == "Pack"
-    editar = [c for c in row.cells[7].content.controls if c.content == "Editar"][0]
+    assert [t.value for t in row.cells[10].content.controls][0] == "Pack"
+    editar = [c for c in row.cells[8].content.controls if c.content == "Editar"][0]
     assert editar.disabled
     asyncio.run(view._open_dialog(ids["pack"]))
     assert not [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open
@@ -754,4 +754,4 @@ def test_ui_cajero_y_solo_lectura_ven_pero_no_editan(temp_db):
     view.set_read_only(True)
     view.load_data()
     row = next(r for r in view.table.rows if r.cells[0].content.value == "Picada")
-    assert "Alcanza para 12" in [t.value for t in row.cells[9].content.controls]
+    assert "Alcanza para 12" in [t.value for t in row.cells[10].content.controls]

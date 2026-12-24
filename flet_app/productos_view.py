@@ -187,6 +187,7 @@ class ProductosView(ft.Column):
         )
         self._columnas = [
                 ft.DataColumn(ft.Text("Nombre", color=TEXT, weight=ft.FontWeight.BOLD)),
+                ft.DataColumn(ft.Text("Categoría", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Código", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Venta", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Compra", color=TEXT, weight=ft.FontWeight.BOLD)),
@@ -451,7 +452,7 @@ class ProductosView(ft.Column):
         except (SinConexion, ApiError):
             prods, total = [], 0
         self._total_productos = total
-        sin_stock = (lambda xs: xs) if inventario else (lambda xs: xs[:4] + xs[6:])
+        sin_stock = (lambda xs: xs) if inventario else (lambda xs: xs[:5] + xs[7:])
         # Fase AS: columna Envase solo con envases visibles y (tipos activos o
         # algun producto con uno). Escondidos, una asignacion vieja no la hace
         # reaparecer (QA 0.2.2: el `or` quedaba fuera del MOSTRAR_ENVASES).
@@ -510,6 +511,7 @@ class ProductosView(ft.Column):
                 ft.DataRow(
                     cells=sin_stock([
                         ft.DataCell(ft.Text(p["name"], color=TEXT)),
+                        ft.DataCell(ft.Text(p.get("category_name") or "Sin categoría", color=TEXT)),
                         ft.DataCell(ft.Text(p["barcode"] or "", color=TEXT)),
                         ft.DataCell(ft.Text(fmt_precio(p["sale_price"], modo), color=TEXT)),
                         ft.DataCell(ft.Text(fmt_precio(p["purchase_price"], modo), color=TEXT)),

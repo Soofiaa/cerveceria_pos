@@ -269,3 +269,26 @@ def test_dialogo_avance_modal_y_resumen_final(temp_db):
     assert any("90 productos nuevos" in t and "10 actualizados" in t
                for t in textos)
     assert [a.content for a in progreso_dlg.actions] == ["Cerrar"]
+
+
+def test_departamentos_quedan_como_categorias_sin_duplicar_acentos(temp_db):
+    """Sofia: «que los departamentos pasen a ser las categorías» y se vean
+    en Productos. Reimportar con otra capitalización o sin acentos no
+    duplica la categoría."""
+    from core import product_backup_service as imp
+    from core.category_service import list_categories
+    from core.product_service import list_products
+    filas = [
+        ["Código", "Producto", "P. Venta", "Departamento"],
+        ["111", "Marraqueta", 1500, "Panadería"],
+        ["222", "Hallulla", 1400, "PANADERIA"],
+        ["333", "Coca", 1200, "Bebidas"],
+    ]
+    imp.aplicar_importacion(filas)
+    cats = {c["name"]: c["product_count"] for c in list_categories()}
+    assert cats == {"Panadería": 2, "Bebidas": 1}
+    prods = {p["name"]: p["category_name"] for p in list_products("")}
+    assert prods["Marraqueta"] == "Panadería" and prods["Hallulla"] == "Panadería"
+    # Reimportar con el departamento sin acento: misma categoría, sin duplicar.
+    imp.aplicar_importacion([filas[0], ["111", "Marraqueta", 1500, "panaderia"]])
+    assert {c["name"] for c in list_categories()} == {"Panadería", "Bebidas"}

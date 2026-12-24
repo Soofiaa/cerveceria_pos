@@ -208,7 +208,7 @@ def test_solo_lectura_bloquea_editar_el_codigo(temp_db):
     view = ProductosView(page)
     view.set_read_only(True)
     view.load_data()
-    editar = [c for c in view.table.rows[-1].cells[7].content.controls if c.content == "Editar"][0]
+    editar = [c for c in view.table.rows[-1].cells[8].content.controls if c.content == "Editar"][0]
     assert editar.disabled is True
     asyncio.run(view._open_dialog(pid))
     assert not any(d.title.value == "Editar producto" for d in page.overlay if isinstance(d, ft.AlertDialog))
