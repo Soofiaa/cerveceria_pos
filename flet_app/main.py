@@ -211,20 +211,15 @@ def find_product(query):
     return "none", None
 
 
-def search_grid_products(query, limit=GRID_LIMIT, category_id=None):
-    """Productos que la grilla muestra: búsqueda, categoría o frecuentes.
-
-    Sin texto ni categoría muestra los frecuentes de ventas reales (venta
-    rápida a un toque); sin historial, nada. Devuelve (mostrar, total).
+def search_grid_products(query, limit=GRID_LIMIT):
+    """Productos que calzan con lo escrito: (los que se muestran, cuantos son). Sin texto, ninguno.
     "Producto comun" nunca aparece. Todo acotado con limit en SQL.
     """
     q = (query or "").strip()
-    if not q and category_id is None:
-        frecuentes = backend.productos_frecuentes(limit=limit)
-        return frecuentes, len(frecuentes)
-    matches = backend.list_products(q, limit=limit, category_id=category_id,
-                                    excluir_comun=True)
-    total = backend.count_products(q, category_id=category_id, excluir_comun=True)
+    if not q:
+        return [], 0
+    matches = backend.list_products(q, limit=limit, excluir_comun=True)
+    total = backend.count_products(q, excluir_comun=True)
     return matches, total
 
 
@@ -732,7 +727,7 @@ def main(page: ft.Page, restore=None, listo=None):
         threading.Thread(target=core_dte.procesar_cola, daemon=True).start()
 
     current_view = {"name": "pos"}
-    carga_inicial = {"pendiente": True}  # ticket, categorias y frecuentes: recien con sesion
+    carga_inicial = {"pendiente": True}  # ticket y su total: recien con sesion
     stock_bajo_state = {"n": 0, "critico": False}  # insignia en Productos, sin popup
 
     current_ticket_id = restore.get("ticket_id")
@@ -762,13 +757,7 @@ def main(page: ft.Page, restore=None, listo=None):
     grid = ft.GridView(
         expand=True, max_extent=190, child_aspect_ratio=2.1, spacing=9, run_spacing=9
     )
-    # Venta rápida: categorías como chips grandes (departamentos importados)
-    # y título de la grilla (Frecuentes / categoría elegida).
-    categoria_pos = {"id": None, "nombre": None}
     lector = LectorRafaga()
-    chips_categorias = ft.Row([], spacing=8, scroll=ft.ScrollMode.AUTO)
-    grid_title = ft.Text("", color=TEXT, size=13, weight=ft.FontWeight.BOLD,
-                         visible=False)
     grid_info = ft.Text("", color=MUTED, size=12, visible=False)
     grid_empty = ft.Text("", color=MUTED, visible=False)
     # La grilla solo se ve mientras hay texto en el buscador.
@@ -1428,7 +1417,6 @@ def main(page: ft.Page, restore=None, listo=None):
         if volvio:
             set_online()
             if current_view["name"] == "pos":
-                paint_chips_categorias(soltar_sin_chip=True)
                 refresh_grid()
                 sync_modo()
                 refresh_ui()
@@ -1451,8 +1439,6 @@ def main(page: ft.Page, restore=None, listo=None):
         """Vuelve a consultar la Caja 1; si responde, la caja retoma su estado normal."""
         if backend.ping():
             set_online()
-            # Entrar al POS sin red vacia los chips: vuelven con el resto.
-            paint_chips_categorias(soltar_sin_chip=True)
             refresh_grid()
             refresh_ui()
         else:
@@ -2028,8 +2014,7 @@ def main(page: ft.Page, restore=None, listo=None):
         q = (search_input.value or "").strip()
         error_busqueda = None
         try:
-            shown, total_matches = search_grid_products(
-                q, category_id=categoria_pos["id"])
+            shown, total_matches = search_grid_products(q)
         except (SinConexion, ApiError) as exc:
             if isinstance(exc, ApiError) and exc.status != 401:
                 raise
@@ -2112,13 +2097,10 @@ def main(page: ft.Page, restore=None, listo=None):
         grid.child_aspect_ratio = 1.1 if fotos_de else 2.1
         fila = 180 if fotos_de else 82
         grid_box.height = fila if len(shown) <= 3 else fila * 2 + 6
-        grid_title.visible = bool(shown) and not q
-        grid_title.value = (categoria_pos["nombre"] or "Frecuentes") if not q else ""
-        # Siempre bool: con None Flet no manda el valor y la ventana dibuja el aviso,
-        # que por eso salia bajo Frecuentes. Frecuentes vacio (sin ventas) no avisa.
+        # Siempre bool: con None Flet no manda el valor y la ventana dibuja el aviso.
         sin_conexion = backend.is_remote and not conn["online"]
         grid_empty.visible = total_matches == 0 and bool(
-            q or categoria_pos["id"] is not None or error_busqueda or sin_conexion)
+            q or error_busqueda or sin_conexion)
         # Sin red la busqueda falla y no hay coincidencias: no decir "sin resultados".
         if error_busqueda:
             grid_empty.value = error_busqueda
@@ -2126,46 +2108,11 @@ def main(page: ft.Page, restore=None, listo=None):
             grid_empty.value = "Sin conexión con la Caja 1. Toca Reintentar arriba."
         elif q:
             grid_empty.value = f'Sin resultados para "{q}". Revisa el código o crea el producto en Productos.'
-        else:
-            grid_empty.value = "Esta categoría no tiene productos."
         grid_info.visible = total_matches > GRID_LIMIT
         grid_info.value = (
             f"Mostrando {GRID_LIMIT} de {total_matches} coincidencias. "
             "Escribe más del nombre o el código para acotar."
         )
-
-    def paint_chips_categorias(soltar_sin_chip=False):
-        """Chips grandes de categorías con productos; se repintan al entrar
-        a la venta o al cambiar productos, no en cada tecla.
-
-        `soltar_sin_chip` (al reconectar): si la categoría elegida ya no tiene
-        chip, vuelve a «Todas» para no dejar un filtro sin chip marcado."""
-        try:
-            cats = [c for c in backend.list_categories()
-                    if c.get("product_count")]
-        except Exception:
-            cats = []
-        if soltar_sin_chip and categoria_pos["id"] not in [c["id"] for c in cats]:
-            categoria_pos.update(id=None, nombre=None)
-        def chip(nombre, cid):
-            elegido = categoria_pos["id"] == cid
-            async def handler(e):
-                categoria_pos["id"] = cid
-                categoria_pos["nombre"] = nombre if cid is not None else None
-                paint_chips_categorias()
-                refresh_grid()
-                page.update()
-                await focus_search()
-            return ft.Container(
-                ft.Text(nombre, size=13.5, weight=ft.FontWeight.BOLD,
-                        color=PRIMARY_TEXT if elegido else TEXT),
-                bgcolor=PRIMARY if elegido else SURFACE2,
-                border=ft.Border.all(1, PRIMARY if elegido else BORDER),
-                border_radius=999, padding=ft.Padding.symmetric(horizontal=14, vertical=8),
-                on_click=handler, ink=True)
-        chips_categorias.controls = [chip("Todas", None)] + \
-            [chip(c["name"], c["id"]) for c in cats]
-        chips_categorias.visible = bool(cats)
 
     def on_search_change(e):
         # Lector: la ráfaga se acumula sin pintar el código en el buscador.
@@ -2394,7 +2341,6 @@ def main(page: ft.Page, restore=None, listo=None):
         stock_bar.visible = False
         refresh_hoy()
         refresh_ui()
-        refresh_grid()  # frecuentes al día para la siguiente venta
         # Buscador siempre listo: foco de vuelta tras cobrar.
         run_task = getattr(page, "run_task", None)
         if run_task is not None:
@@ -3677,8 +3623,6 @@ def main(page: ft.Page, restore=None, listo=None):
         ft.Column(
             [
                 ft.Row([search_input]),
-                chips_categorias,
-                grid_title,
                 grid_info,
                 grid_empty,
                 grid_box,
@@ -4161,7 +4105,7 @@ def main(page: ft.Page, restore=None, listo=None):
         if nombre == "productos":
             # Al crear/editar/quitar un producto, la grilla del POS se actualiza.
             v = ProductosView(page, on_products_changed=lambda: (
-                paint_chips_categorias(), refresh_grid(), refrescar_insignia_stock()), backend=backend)
+                refresh_grid(), refrescar_insignia_stock()), backend=backend)
             contenido = ft.Column(
                 [_titulo_vista("Productos"),
                  ft.Text("Crea, edita y desactiva productos. El stock bajo se marca en rojo.",
@@ -4411,7 +4355,6 @@ def main(page: ft.Page, restore=None, listo=None):
             carga_inicial["pendiente"] = False
             fiados_on(refrescar=True)
             sync_modo()
-            paint_chips_categorias()
             refresh_grid()
             refresh_hoy()
             refresh_ui()
@@ -4580,7 +4523,6 @@ def main(page: ft.Page, restore=None, listo=None):
     search_input.value = restore.get("search", "")
     if not _dev_inicio and not _sin_sesion:
         carga_inicial["pendiente"] = False
-        paint_chips_categorias()  # si no, faltaban hasta volver a entrar al POS
         refresh_grid()
         refresh_hoy()
         refresh_ui()

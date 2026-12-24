@@ -1,4 +1,4 @@
-"""Caja adicional: al recuperar la conexión con «Reintentar», los chips vuelven sin re-entrar al POS."""
+"""POS sin categorías ni frecuentes (0.2.12) y caja adicional: «Reintentar» no necesita re-entrar."""
 
 import asyncio
 
@@ -6,14 +6,28 @@ import flet as ft
 import pytest
 
 from core import category_service as cats
+from core import config as core_config
 from core import product_service as ps
 from flet_app import main as pos_main
+from flet_app.backend import LocalBackend
 
-from tests.test_chips_al_abrir import TODOS, _abrir, _chips, _fila, _tarjetas, _tocar, catalogo  # noqa: F401
-from tests.test_modo_cliente import _badge, _conn_bar, caja1, cliente  # noqa: F401
+from tests.test_modo_cliente import FakePage, _badge, _conn_bar, _search_input, caja1, cliente  # noqa: F401
 from tests.test_rendimiento import _controles, _pestana, _vender
 
 AVISO = "Sin conexión con la Caja 1. Toca Reintentar arriba."
+
+
+@pytest.fixture
+def catalogo():
+    for nombre, prod in (("Snacks", "Papas"), ("Bebidas", "Coca")):
+        ps.create_product(prod, 1000, stock=5, category_id=cats.create_category(nombre))
+    _vender(ps.find_product_by_exact_code_or_name("Coca")["id"], 1000)
+
+
+def _abrir():
+    page = FakePage()
+    pos_main.main(page)
+    return page
 
 
 def _pos(page):
@@ -26,10 +40,15 @@ def _reintentar(page):
         asyncio.run(r)
 
 
-def _marcados(page):
-    """Chips pintados como elegidos (el fondo del elegido es el color primario)."""
-    return [c.content.value for c in _fila(page).controls
-            if _fila(page).visible and c.bgcolor == pos_main.PRIMARY]
+def _tarjetas(page):
+    grilla = next(c for c in _controles(page.controls) if isinstance(c, ft.GridView))
+    return [t.content.controls[0].value for t in grilla.controls]
+
+
+def _buscar(page, texto):
+    campo = _search_input(page)
+    campo.value = texto
+    campo.on_change(None)
 
 
 def _textos(page):
@@ -46,82 +65,27 @@ def _textos(page):
     return vistos
 
 
-def _cortar_y_entrar(page, cliente):  # noqa: F811
+def test_el_pos_no_muestra_categorias_ni_frecuentes(temp_db, tmp_path, monkeypatch, catalogo):
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    lecturas = []
+    monkeypatch.setattr(LocalBackend, "list_categories", staticmethod(lambda: lecturas.append(1) or []))
+    page = _abrir()
+    assert not {"Todas", "Bebidas", "Snacks"} & set(_textos(page)) and lecturas == []
+    assert "Frecuentes" not in _textos(page) and _tarjetas(page) == []
+    assert page.updates == 2  # 0.2.10: el arranque no suma repintados
+
+
+def test_reintentar_deja_buscar_sin_reentrar(cliente, catalogo):  # noqa: F811
+    page = _abrir()
     cliente.alive = False
     _pos(page)
-    assert _chips(page) == [] and AVISO in _textos(page)
-
-
-def test_reintentar_devuelve_los_chips_sin_reentrar(cliente, catalogo):  # noqa: F811
-    _vender(ps.find_product_by_exact_code_or_name("Coca")["id"], 1000)
-    page = _abrir()
-    _cortar_y_entrar(page, cliente)
-    cliente.alive = True
-    _reintentar(page)
-    assert _chips(page) == TODOS and _marcados(page) == ["Todas"]
-    assert _tarjetas(page) == ["Coca"] and "Frecuentes" in _textos(page)
-    assert AVISO not in _textos(page)
-    assert _conn_bar(page).visible is False and _badge(page).visible is False
-
-
-def test_reintento_fallido_mantiene_el_aviso_y_repetir_no_duplica(cliente, catalogo):  # noqa: F811
-    page = _abrir()
-    _cortar_y_entrar(page, cliente)
+    _buscar(page, "Coca")
+    assert AVISO in _textos(page) and _conn_bar(page).visible is True
     antes, overlay = sorted(_textos(page)), len(page.overlay)
-    for _ in range(3):
+    for _ in range(3):  # reintentar sin exito no cambia ni acumula nada
         _reintentar(page)
-        assert _chips(page) == [] and sorted(_textos(page)) == antes
-        assert _conn_bar(page).visible is True and len(page.overlay) == overlay
-    cliente.alive = True
-    for _ in range(3):
-        _reintentar(page)
-        assert _chips(page) == TODOS
-
-
-def test_corte_sin_reentrar_conserva_los_chips(cliente, catalogo):  # noqa: F811
-    """Los chips ya pintados no se tocan si el reintento falla."""
-    page = _abrir()
-    cliente.alive = False
-    _reintentar(page)
-    assert _chips(page) == TODOS and _conn_bar(page).visible is True
-
-
-def test_categoria_elegida_se_conserva_marcada_y_filtrando(cliente, catalogo):  # noqa: F811
-    page = _abrir()
-    _tocar(page, "Bebidas")
-    _cortar_y_entrar(page, cliente)
+        assert sorted(_textos(page)) == antes and len(page.overlay) == overlay
     cliente.alive = True
     _reintentar(page)
-    assert _marcados(page) == ["Bebidas"] and _tarjetas(page) == ["Coca"]
-    assert "Bebidas" in _textos(page) and "Frecuentes" not in _textos(page)
-
-
-@pytest.mark.parametrize("cambio", ["borrada", "sin productos"])
-def test_si_la_categoria_elegida_ya_no_tiene_chip_vuelve_a_todas(cliente, catalogo, cambio):  # noqa: F811
-    """Durante el corte la Caja 1 la borró o la vació: nunca un filtro sin chip marcado."""
-    coca = ps.find_product_by_exact_code_or_name("Coca")["id"]
-    _vender(ps.find_product_by_exact_code_or_name("Papas")["id"], 1000)
-    page = _abrir()
-    _tocar(page, "Bebidas")
-    _cortar_y_entrar(page, cliente)
-    if cambio == "borrada":
-        cats.delete_category(next(c["id"] for c in cats.list_categories() if c["name"] == "Bebidas"))
-    else:
-        ps.update_product(coca, category_id=None)
-    cliente.alive = True
-    _reintentar(page)
-    assert _chips(page) == ["Todas", "Snacks"] and _marcados(page) == ["Todas"]
-    assert _tarjetas(page) == ["Papas"] and "Frecuentes" in _textos(page)
-
-
-def test_sin_categorias_reconectar_no_muestra_nada_nuevo(cliente):  # noqa: F811
-    ps.create_product("Pan", 1000)
-    page = _abrir()
-
-    def textos():
-        return sorted(t for t in _textos(page) if not t.startswith("Hoy: "))  # el resumen del día no es de este arreglo
-    antes = textos()
-    _cortar_y_entrar(page, cliente)
-    cliente.alive = True
-    _reintentar(page)
-    assert _chips(page) == [] and textos() == antes
+    assert _tarjetas(page) == ["Coca"] and AVISO not in _textos(page)
+    assert _conn_bar(page).visible is False and _badge(page).visible is False

@@ -164,7 +164,7 @@ def test_antes_de_entrar_no_se_cargan_catalogo_ni_pantallas_que_no_se_ven(carpet
               and "Cobrar" in _texto([c])]
     assert detras and all(b.disabled for b in detras)  # detras del ingreso no se ve nada listo para cobrar
     _entrar(page, ana)
-    assert "Panadería" in _texto([_area(page)]) and armadas == []  # ya se puede vender
+    assert "Ticket actual" in _texto([_area(page)]) and armadas == []  # ya se puede vender
 
 
 def test_cada_pantalla_se_arma_una_vez_al_abrirla(carpeta, monkeypatch):
