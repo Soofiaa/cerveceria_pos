@@ -177,7 +177,9 @@ class ConfigView(ft.Column):
         )
 
         # Propina opcional: apagada por defecto; no es venta ni ganancia.
-        self.sw_propina = ft.Switch(label="Permitir propina", value=core_config.propina_enabled(cfg),
+        self.sw_propina = ft.Switch(label="Permitir propina",
+                                    # Lo guardado, no lo que rige: en Modo local no rige y Guardar lo borraria.
+                                    value=cfg.get("propina_enabled", False) is True,
                                     disabled=self.is_remote)
         self.propina_box = ft.Column(
             [_caps("Propina", colors)]

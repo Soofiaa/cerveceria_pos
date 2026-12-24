@@ -153,9 +153,10 @@ def envases_enabled(cfg=None):
 
 
 def propina_enabled(cfg=None):
-    """Propina opcional: solo un True explicito la prende."""
+    """Propina opcional: solo un True explicito la prende. En Modo local no rige aunque el
+    interruptor haya quedado encendido: el dato se conserva y vuelve a regir en Modo restorán."""
     cfg = load_config() if cfg is None else cfg
-    return cfg.get("propina_enabled", False) is True
+    return cfg.get("propina_enabled", False) is True and modo_de_config(cfg) != "local"
 
 
 def inventario_enabled(cfg=None):

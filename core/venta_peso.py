@@ -62,17 +62,19 @@ def total_parcial(qty: int, linea) -> int:
     return (2 * int(monto) * int(qty) + en_ticket) // (2 * en_ticket)
 
 
-def line_profit(qty: int, unit_price: int, gain_per_unit: int, sale_mode=UNIDAD) -> int:
+def line_profit(qty: int, unit_price: int, gain_per_unit: int, sale_mode=UNIDAD, cobrado=None) -> int:
     """Ganancia de una linea vendida.
 
     gain_per_unit queda congelado al cobrar: por unidad es precio - costo; por
     peso es el margen POR KILO (precio_kilo - costo_kilo). En peso el costo
     congelado por kilo es unit_price - gain_per_unit, y la ganancia es el total
     de la linea menos ese costo con la misma formula de redondeo.
+    cobrado: lo que se cobro por la linea; en el granel «por monto» no es gramos x precio.
     """
     if sale_mode == PESO:
         costo_kilo = int(unit_price) - int(gain_per_unit)
-        return total_peso(qty, unit_price) - total_peso(qty, costo_kilo)
+        total = total_peso(qty, unit_price) if cobrado is None else int(cobrado)
+        return total - total_peso(qty, costo_kilo)
     return int(qty) * int(gain_per_unit)
 
 

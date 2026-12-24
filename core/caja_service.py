@@ -65,7 +65,7 @@ MEDIOS_REEMBOLSO = ("efectivo", "tarjeta", "transferencia")
 
 
 def registrar_reembolso_anulacion(cur, turno_id, user_id, sale_id, monto, medio, motivo,
-                                  cliente_fiado_id=None):
+                                  cliente_fiado_id=None, propina=0):
     """Salida del turno actual por anular una venta cuya plata ya no sale de
     ese turno (turno cerrado, otra caja, o abonos de un fiado). Es la causa
     visible en el cierre: motivo con la venta, medio y monto. No se anula
@@ -73,8 +73,9 @@ def registrar_reembolso_anulacion(cur, turno_id, user_id, sale_id, monto, medio,
     if medio not in MEDIOS_REEMBOLSO or int(monto) <= 0:
         raise ValueError("Reembolso de anulación inválido.")
     cur.execute("INSERT INTO movimientos_caja (turno_id, user_id, creado_en, tipo, monto, motivo, "
-                "medio, sale_id, cliente_fiado_id) VALUES (?, ?, ?, 'salida', ?, ?, ?, ?, ?)",
-                (turno_id, user_id, now_local_str(), int(monto), motivo, medio, sale_id, cliente_fiado_id))
+                "medio, sale_id, cliente_fiado_id, propina) VALUES (?, ?, ?, 'salida', ?, ?, ?, ?, ?, ?)",
+                (turno_id, user_id, now_local_str(), int(monto), motivo, medio, sale_id, cliente_fiado_id,
+                 int(propina)))
     return cur.lastrowid
 
 

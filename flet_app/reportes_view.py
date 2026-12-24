@@ -26,6 +26,7 @@ from flet_app.backend import LocalBackend, inventario_enabled
 from flet_app.envases_view import MOSTRAR_ENVASES
 from flet_app.intencion import Intencion
 from flet_app.lista_compras_pdf import build_lista_compras_pdf
+from flet_app.turnos_view import lineas_medios
 from core.utils_format import fmt_fecha, fmt_fecha_hora, fmt_money as _fmt_money
 from core.venta_peso import fmt_qty, parse_peso
 
@@ -103,6 +104,7 @@ class ReportesView(ft.Column):
         self.txt_margin = ft.Text("0%", size=24, weight=ft.FontWeight.BOLD)
         self.msg = ft.Text("", color=colors["secondary"])
         self.txt_medios = ft.Text("", color=colors["text"])
+        self.txt_cuadre = ft.Text("", color=colors["secondary"])  # listado y total vendido, al peso
 
         self.sales_table = ft.DataTable(
             column_spacing=18, horizontal_margin=8, heading_row_height=36,
@@ -188,6 +190,7 @@ class ReportesView(ft.Column):
             self.msg,
             self.cards,
             self.txt_medios,
+            self.txt_cuadre,
             ft.Row(
                 [
                     ft.Column([ft.Text("Ventas del rango", weight=ft.FontWeight.BOLD),
@@ -284,6 +287,7 @@ class ReportesView(ft.Column):
             # vista: parecería el total de las fechas escritas.
             self.msg.value = str(exc)
             self.msg.color = self.colors["danger"]
+            self.txt_medios.value = self.txt_cuadre.value = ""
             self.txt_total.value = self.txt_avg.value = "$0"
             self.txt_count.value = "0"
             self.sales_table.rows = []
@@ -301,6 +305,7 @@ class ReportesView(ft.Column):
         except (SinConexion, ApiError):
             self.msg.value = "Sin conexión con la Caja 1: no se pueden cargar los reportes."
             self.msg.color = self.colors["danger"]
+            self.txt_medios.value = self.txt_cuadre.value = ""
             self.txt_total.value = self.txt_avg.value = "$0"
             self.txt_count.value = "0"
             self.sales_table.rows = []
@@ -319,13 +324,15 @@ class ReportesView(ft.Column):
         margin_val = (prof / tot * 100) if tot > 0 else 0.0
         self.txt_margin.value = f"{margin_val:.1f}%" if tot > 0 else "0%"
         # Fase AC: cada parte de una venta mixta cuenta en su medio.
-        self.txt_medios.value = (f"Efectivo: {_fmt_money(s.get('efectivo', 0))} · "
-                                 f"Tarjeta: {_fmt_money(s.get('tarjeta', 0))}")
+        self.txt_medios.value = " · ".join(
+            f"{t}: {_fmt_money(s.get(k, 0))}" for t, k in (("Efectivo", "efectivo"), ("Tarjeta", "tarjeta"),
+                                                           ("Transferencia", "transferencia"), ("Fiado", "fiado")))
         # Fase AH: informativo; el total vendido ya viene neto del descuento.
         if s.get("descuentos"):
             self.txt_medios.value += f" · Descuentos: {_fmt_money(s['descuentos'])}"
         if s.get("propinas"):
             self.txt_medios.value += f" · Propinas: {_fmt_money(s['propinas'])}"
+        self.txt_cuadre.value = self._cuadre(s) if sales or s.get("devoluciones") else ""
         self.msg.value = "" if sales else f"No hay ventas entre {fmt_fecha(d1)} y {fmt_fecha(d2)}."
         self.sales_table.rows = [self._build_sale_row(v) for v in sales]
         self.top_table.rows = [
@@ -404,6 +411,18 @@ class ReportesView(ft.Column):
 
         self._page.update()
 
+    @staticmethod
+    def _cuadre(s):
+        """Por que la suma del listado no es el total vendido: cada diferencia con su nombre."""
+        izq = f"listado de ventas {_fmt_money(s.get('listado', 0))}"
+        if s.get("devoluciones"):
+            izq += f" - devoluciones {_fmt_money(s['devoluciones'])}"
+        der = f"total vendido {_fmt_money(s['total'])}"
+        for clave, nombre in (("propinas", "propinas"), ("envases", "envases")):
+            if s.get(clave):
+                der += f" {'+' if s[clave] > 0 else '-'} {nombre} {_fmt_money(abs(s[clave]))}"
+        return f"Cuadre: {izq} = {der}"
+
     # ---------- Exportar CSV (mismo patron que Productos) ----------
     async def _export_csv(self, e=None):
         try:
@@ -436,16 +455,19 @@ class ReportesView(ft.Column):
         # Fase AF: la devolucion va en su propia fecha con total negativo; sumar la columna da el neto.
         # La anulada se lista para que se vea, pero en 0: no suma al neto.
         # Fase AH: Total es lo cobrado (neto); Descuento es informativo y no se suma.
-        filas = [(v["created_at"], "Venta anulada", v["id"], 0, 0) if v.get("status") == "anulada"
-                 else (v["created_at"], "Venta", v["id"], v["total"], v.get("descuento", 0)) for v in sales]
-        filas += [(d["created_at"], "Devolución", d["sale_id"], -d["monto_total"], 0) for d in devs]
+        # Propina va incluida en Total: Total - Propina es lo vendido.
+        filas = [(v["created_at"], "Venta anulada", v["id"], 0, 0, 0) if v.get("status") == "anulada"
+                 else (v["created_at"], "Venta", v["id"], v["total"], v.get("descuento", 0), v.get("propina", 0))
+                 for v in sales]
+        filas += [(d["created_at"], "Devolución", d["sale_id"], -d["monto_total"], 0, -d.get("propina", 0))
+                  for d in devs]
         filas.sort(key=lambda r: r[0], reverse=True)
         try:
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 w = csv.writer(f)
-                w.writerow(["Fecha/hora", "Tipo", "N° venta", "Total", "Descuento"])
-                for fecha, tipo, sale_id, total, descuento in filas:
-                    w.writerow([fmt_fecha_hora(fecha), tipo, sale_id, total, descuento])
+                w.writerow(["Fecha/hora", "Tipo", "N° venta", "Total", "Descuento", "Propina"])
+                for fecha, *resto in filas:
+                    w.writerow([fmt_fecha_hora(fecha), *resto])
         except Exception as exc:
             self._show_message(f"No se pudo guardar el reporte: {exc}")
             return
@@ -534,6 +556,8 @@ class ReportesView(ft.Column):
             ft.Text(f'Cerró: {d.get("cerrado_por") or "—"}', color=c),
             ft.Text(f'Tarjeta: {_fmt_money(d["tarjeta"])}' + (" (calculada)" if d["tarjeta_calculada"] else ""),
                     color=c),
+            *[ft.Text(linea, color=c)
+              for linea in lineas_medios(d, " (calculada)" if d.get("medios_calculados") else "")],
             ft.Text("Movimientos de caja", weight=ft.FontWeight.BOLD, color=c),
         ]
         lineas += [ft.Text(f'{m["tipo"]} · {_fmt_money(m["monto"])} · {m["motivo"]} · {m.get("usuario") or "—"}'
@@ -541,7 +565,8 @@ class ReportesView(ft.Column):
                            color=self.colors["secondary"] if m["estado"] == "anulado" else c)
                    for m in d["movimientos"]] or [ft.Text("Sin movimientos.", color=self.colors["secondary"])]
         lineas.append(ft.Text("Devoluciones", weight=ft.FontWeight.BOLD, color=c))
-        lineas += [ft.Text(f'Venta #{x["sale_id"]} · {_fmt_money(x["monto_total"])} · {x["medio"]}', color=c)
+        lineas += [ft.Text(f'Venta #{x["sale_id"]} · {_fmt_money(x["monto_total"])} · {x["medio"]}'
+                       + (f' · incluye propina {_fmt_money(x["propina"])}' if x.get("propina") else ""), color=c)
                    for x in d["devoluciones"]] or [ft.Text("Sin devoluciones.", color=self.colors["secondary"])]
         dlg = ft.AlertDialog(
             title=ft.Text(f"Turno #{turno_id}", color=c),
@@ -651,6 +676,7 @@ class ReportesView(ft.Column):
         for d in det["devoluciones"]:
             historial.append(ft.Text(
                 f'{fmt_fecha_hora(d["fecha"])} · {_fmt_money(d["monto_total"])} · {d["medio"]}'
+                + (f' · incluye propina {_fmt_money(d["propina"])}' if d.get("propina") else "")
                 + (f' · {d["motivo"]}' if d.get("motivo") else ""), color=self.colors["text"]))
             historial += [ft.Text(f'   {i["product_name"]}: {fmt_qty(i["qty"], i.get("sale_mode") or "unidad")} · '
                                   f'{_fmt_money(i["monto"])}' + ("" if i["vuelve_stock"] else " · no vuelve al stock"),
@@ -670,16 +696,19 @@ class ReportesView(ft.Column):
                 ft.Text(f'{ln["product_name"]} · quedan {fmt_qty(ln["devolvible"], modo)}', color=self.colors["text"]),
                 ft.Row([qty, stock], spacing=10),
             ], spacing=4))
-        medio = ft.RadioGroup(value="efectivo", content=ft.Row([
+        medio = ft.RadioGroup(value=det.get("medio_sugerido") or "efectivo", content=ft.Row([
             ft.Radio(value="efectivo", label="Efectivo"), ft.Radio(value="tarjeta", label="Tarjeta")]))
         motivo = ft.TextField(label="Motivo (opcional)", color=self.colors["text"])
         error = ft.Text("", color=self.colors["danger"])
         op = Intencion()  # esta devolucion, aunque se toque varias veces
         nota = ("Venta fiada: lo devuelto rebaja primero la deuda del cliente."
                 if det["venta"]["pay_method"] == "fiado" else "")
+        propina = det["venta"].get("propina") or 0
+        nota_propina = (f"La venta tuvo propina de {_fmt_money(propina)}: se devuelve en la misma proporción que los "
+                        "productos (si devuelves todo, vuelve completa).") if propina else ""
         if lineas:
             formulario = [*filas, ft.Text("Reembolso en:", color=self.colors["text"]), medio, motivo,
-                          *([ft.Text(nota, color=self.colors["secondary"])] if nota else [])]
+                          *[ft.Text(n, color=self.colors["secondary"]) for n in (nota, nota_propina) if n]]
         else:
             formulario = [ft.Text("Ya no queda nada por devolver en esta venta.", color=self.colors["secondary"])]
         dlg = ft.AlertDialog(
@@ -735,6 +764,8 @@ class ReportesView(ft.Column):
                 texto += f" Rebaja la deuda en {_fmt_money(dev['monto_deuda'])}."
             if dev.get("reembolso"):
                 texto += f" Entregar {_fmt_money(dev['reembolso'])} en {dev['medio']}."
+            if dev.get("propina"):
+                texto += f" Incluye {_fmt_money(dev['propina'])} de propina."
             self.load_data()
             self._show_message(texto)
 
