@@ -3943,6 +3943,7 @@ def main(page: ft.Page, restore=None):
         set_offline(str(exc))
     search_input.value = restore.get("search", "")
     if not _dev_inicio and not _sin_sesion_remota:
+        paint_chips_categorias()  # si no, faltaban hasta volver a entrar al POS
         refresh_grid()
         refresh_hoy()
         refresh_ui()
