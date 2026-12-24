@@ -1,9 +1,9 @@
 """Genera las ilustraciones de metodos de pago del dialogo Cobrar.
 
 Dibuja cada escena con Pillow (sin fotos ni logos de bancos) y las guarda
-como PNG transparente codificado en base64 de texto en assets/pagos/,
-porque la via de subida del repo solo acepta archivos UTF-8. La app las
-decodifica a data URI en flet_app/pagos_view.py.
+como PNG transparente en assets/pagos/, en dos formas con los mismos bytes:
+<nombre>.png, que es la que muestra la app, y <nombre>.png.b64 en texto, su
+respaldo como data URI (ver flet_app/pagos_view.py).
 
 Uso:  python scripts/generar_pagos_ilustrados.py [--hoja /ruta/hoja.png]
 """
@@ -267,6 +267,8 @@ def generar(destino):
         with open(os.path.join(destino, f"{nombre}.png.b64"), "w",
                   encoding="ascii") as f:
             f.write(texto)
+        with open(os.path.join(destino, f"{nombre}.png"), "wb") as f:
+            f.write(buf.getvalue())
         print(f"{nombre}: {len(buf.getvalue())} bytes PNG")
     return imagenes
 

@@ -132,42 +132,61 @@ def update_product(product_id: int, **fields) -> int:
         return 1
 
 
+_SQL_PRODUCTO = """
+    SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
+           p.sale_mode, p.foto, p.envase_tipo_id, COALESCE(p.envase_cantidad, 1),
+           COALESCE(t.deposito, 0), t.nombre, p.es_pack, COALESCE(p.lleva_inventario, 1)
+    FROM products p
+    LEFT JOIN categories c ON p.category_id = c.id
+    LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
+"""
+
+
+def _producto(r) -> Dict[str, Any]:
+    return {
+        "id": r[0],
+        "name": r[1],
+        "sale_price": r[2],
+        "purchase_price": r[3],
+        "barcode": r[4],
+        "stock": r[5],
+        "min_stock": r[6],
+        "is_active": r[7],
+        "category_id": r[8],
+        "category_name": r[9],
+        "sale_mode": r[10],
+        "foto": r[11],
+        "envase_tipo_id": r[12],
+        "envase_cantidad": r[13],
+        "envase_deposito": r[14],
+        "envase_nombre": r[15],
+        "es_pack": bool(r[16]),
+        "lleva_inventario": bool(r[17]),
+    }
+
+
+def _productos_por_id(con, ids) -> List[Dict[str, Any]]:
+    marcas = ",".join("?" * len(ids))
+    por_id = {r[0]: _producto(r)
+              for r in con.execute(f"{_SQL_PRODUCTO} WHERE p.id IN ({marcas})", ids)}
+    return [por_id[i] for i in ids if i in por_id]
+
+
 def get_product(product_id: int) -> Optional[Dict[str, Any]]:
     session.exigir_no_developer()
     with get_conn() as con:
-        cur = con.cursor()
-        cur.execute("""
-            SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
-                   p.sale_mode, p.foto, p.envase_tipo_id, COALESCE(p.envase_cantidad, 1),
-                   COALESCE(t.deposito, 0), t.nombre, p.es_pack, COALESCE(p.lleva_inventario, 1)
-            FROM products p
-            LEFT JOIN categories c ON p.category_id = c.id
-            LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
-            WHERE p.id=?
-        """, (product_id,))
-        r = cur.fetchone()
-        if not r:
-            return None
-        return {
-            "id": r[0],
-            "name": r[1],
-            "sale_price": r[2],
-            "purchase_price": r[3],
-            "barcode": r[4],
-            "stock": r[5],
-            "min_stock": r[6],
-            "is_active": r[7],
-            "category_id": r[8],
-            "category_name": r[9],
-            "sale_mode": r[10],
-            "foto": r[11],
-            "envase_tipo_id": r[12],
-            "envase_cantidad": r[13],
-            "envase_deposito": r[14],
-            "envase_nombre": r[15],
-            "es_pack": bool(r[16]) if len(r) > 16 else False,
-            "lleva_inventario": bool(r[17]) if len(r) > 17 else True,
-        }
+        r = con.execute(f"{_SQL_PRODUCTO} WHERE p.id=?", (product_id,)).fetchone()
+        return _producto(r) if r else None
+
+
+def get_products(ids) -> List[Dict[str, Any]]:
+    """Varios productos en una sola consulta, en el orden pedido; omite los que no existen."""
+    session.exigir_no_developer()
+    ids = list(ids)
+    if not ids:
+        return []
+    with get_conn() as con:
+        return _productos_por_id(con, ids)
 
 
 def _where_productos(q, incluir_inactivos, category_id, solo_stock_bajo, excluir_comun):
@@ -271,7 +290,7 @@ def productos_frecuentes(limit=12):
             GROUP BY si.product_id
             ORDER BY COUNT(*) DESC, MAX(s.id) DESC
             LIMIT ?""", (int(limit),))]
-    return [get_product(i) for i in ids]
+        return _productos_por_id(con, ids)
 
 
 def find_product_by_exact_code_or_name(q: str) -> Optional[Dict[str, Any]]:

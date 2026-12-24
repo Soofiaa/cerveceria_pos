@@ -11,8 +11,6 @@ El código de barras va en Code128 dibujado como rectángulos vectoriales
 import os
 import webbrowser
 
-from fpdf import FPDF
-
 from core.etiquetas_service import PLANTILLAS, code128_anchos, plantilla_valida
 
 
@@ -106,6 +104,8 @@ def generar_pdf_etiquetas(etiquetas, plantilla, path=None):
         raise ValueError("Elige al menos un producto para etiquetar.")
     clave = plantilla_valida(plantilla)
     tpl = PLANTILLAS[clave]
+    from fpdf import FPDF  # al usarlo: importarlo al abrir la app costaba ~150 ms
+
     pdf = FPDF(
         orientation="P",
         unit="mm",

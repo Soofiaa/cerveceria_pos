@@ -1,6 +1,4 @@
 import os
-from fpdf import FPDF
-from fpdf.enums import XPos, YPos
 
 from core.venta_peso import fmt_qty
 
@@ -10,6 +8,10 @@ def build_lista_compras_pdf(items, business_name, generado_el, path):
     Items: lista de dicts con name, stock, sugerido, agotado (y sale_mode, Fase AE:
     en productos por peso el stock viene en gramos y se imprime en kg).
     """
+    # Al usarlo: importarlo al abrir la app costaba ~150 ms.
+    from fpdf import FPDF
+    from fpdf.enums import XPos, YPos
+
     pdf = FPDF(orientation="P", unit="mm", format="A4")
     pdf.add_page()
     

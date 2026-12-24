@@ -76,6 +76,7 @@ class LocalBackend:
     list_categories = staticmethod(cats.list_categories)
     find_product_by_exact_code_or_name = staticmethod(ps.find_product_by_exact_code_or_name)
     get_product = staticmethod(ps.get_product)
+    get_products = staticmethod(ps.get_products)
     shopping_list = staticmethod(ps.shopping_list)
     productos_frecuentes = staticmethod(ps.productos_frecuentes)
 

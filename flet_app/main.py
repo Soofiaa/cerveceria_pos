@@ -1292,6 +1292,8 @@ def main(page: ft.Page, restore=None):
         """Vuelve a consultar la Caja 1; si responde, la caja retoma su estado normal."""
         if backend.ping():
             set_online()
+            # Entrar al POS sin red vacia los chips: vuelven con el resto.
+            paint_chips_categorias(soltar_sin_chip=True)
             refresh_grid()
             refresh_ui()
         else:
@@ -1618,6 +1620,8 @@ def main(page: ft.Page, restore=None):
                 raise
         refresh_ui()
 
+    filas_ticket = {}  # {item_id: (firma, DataRow)} del ticket en pantalla
+
     def refresh_ui():
         try:
             ensure_ticket()
@@ -1634,9 +1638,16 @@ def main(page: ft.Page, restore=None):
             return
         if backend.is_remote:
             set_online()
-        rows = []
+        rows, filas = [], {}
         for item in items:
             item_id = item["id"]
+            # Agregar una linea no rehace las demas: con tickets largos era lo mas caro.
+            firma = tuple(item.items())
+            previa = filas_ticket.get(item_id)
+            if previa is not None and previa[0] == firma:
+                filas[item_id] = previa
+                rows.append(previa[1])
+                continue
             peso = es_por_peso(item)
             modo = PESO if peso else UNIDAD
             name_cell = ft.Text(item["product_name"], color=TEXT, weight=ft.FontWeight.W_600)
@@ -1653,7 +1664,7 @@ def main(page: ft.Page, restore=None):
                                        on_click=make_weight_edit_handler(item_id))
             else:
                 qty_box = ft.Container(qty_text, width=28, alignment=ft.Alignment.CENTER)
-            rows.append(
+            fila = (
                 ft.DataRow(
                     cells=[
                         ft.DataCell(name_cell),
@@ -1699,6 +1710,10 @@ def main(page: ft.Page, restore=None):
                     ]
                 )
             )
+            filas[item_id] = (firma, fila)
+            rows.append(fila)
+        filas_ticket.clear()
+        filas_ticket.update(filas)
         table.rows = rows
         table.visible = bool(items)
         ticket_empty.visible = not items
@@ -1724,7 +1739,7 @@ def main(page: ft.Page, restore=None):
             if item["product_id"] not in product_ids:
                 product_ids.append(item["product_id"])
         messages = low_stock_messages(
-            [backend.get_product(product_id) for product_id in product_ids], items
+            backend.get_products(product_ids), items
         ) if inventario_on() else []  # Fase AN: sin inventario no se avisa stock bajo
         stock_text.value = "\n".join(messages)
         stock_bar.visible = bool(messages)
@@ -1790,6 +1805,8 @@ def main(page: ft.Page, restore=None):
             await productos_view.open_foto_dialog(product, backend)  # al cambiar refresca la grilla
 
         return handler
+
+    grilla_pintada = {"firma": None}
 
     def refresh_grid():
         # Solo muestra coincidencias del texto escrito; vacio = sin grilla.
@@ -1869,7 +1886,11 @@ def main(page: ft.Page, restore=None):
                     data = backend.foto(p["foto"])
                     if data is not None:
                         fotos_de[p["id"]] = data
-        grid.controls = [card(p) for p in shown]
+        # Mismos productos y mismos datos: se dejan las tarjetas que ya estan en pantalla.
+        firma = ([tuple(p.items()) for p in shown], sorted(fotos_de), inventario, core_session.es_admin())
+        if firma != grilla_pintada["firma"]:
+            grilla_pintada["firma"] = firma
+            grid.controls = [card(p) for p in shown]
         grid_box.visible = bool(shown)
         # Con pocos resultados basta una fila; si no, dos filas con scroll. Con fotos, tarjetas altas.
         grid.child_aspect_ratio = 1.1 if fotos_de else 2.1
@@ -1877,12 +1898,15 @@ def main(page: ft.Page, restore=None):
         grid_box.height = fila if len(shown) <= 3 else fila * 2 + 6
         grid_title.visible = bool(shown) and not q
         grid_title.value = (categoria_pos["nombre"] or "Frecuentes") if not q else ""
-        grid_empty.visible = (bool(q) or categoria_pos["id"] is not None
-                              or error_busqueda) and total_matches == 0
+        # Siempre bool: con None Flet no manda el valor y la ventana dibuja el aviso,
+        # que por eso salia bajo Frecuentes. Frecuentes vacio (sin ventas) no avisa.
+        sin_conexion = backend.is_remote and not conn["online"]
+        grid_empty.visible = total_matches == 0 and bool(
+            q or categoria_pos["id"] is not None or error_busqueda or sin_conexion)
         # Sin red la busqueda falla y no hay coincidencias: no decir "sin resultados".
         if error_busqueda:
             grid_empty.value = error_busqueda
-        elif backend.is_remote and not conn["online"]:
+        elif sin_conexion:
             grid_empty.value = "Sin conexión con la Caja 1. Toca Reintentar arriba."
         elif q:
             grid_empty.value = f'Sin resultados para "{q}". Revisa el código o crea el producto en Productos.'
@@ -1894,14 +1918,19 @@ def main(page: ft.Page, restore=None):
             "Escribe más del nombre o el código para acotar."
         )
 
-    def paint_chips_categorias():
+    def paint_chips_categorias(soltar_sin_chip=False):
         """Chips grandes de categorías con productos; se repintan al entrar
-        a la venta o al cambiar productos, no en cada tecla."""
+        a la venta o al cambiar productos, no en cada tecla.
+
+        `soltar_sin_chip` (al reconectar): si la categoría elegida ya no tiene
+        chip, vuelve a «Todas» para no dejar un filtro sin chip marcado."""
         try:
             cats = [c for c in backend.list_categories()
                     if c.get("product_count")]
         except Exception:
             cats = []
+        if soltar_sin_chip and categoria_pos["id"] not in [c["id"] for c in cats]:
+            categoria_pos.update(id=None, nombre=None)
         def chip(nombre, cid):
             elegido = categoria_pos["id"] == cid
             async def handler(e):
@@ -3393,9 +3422,15 @@ def main(page: ft.Page, restore=None):
     # datos, y los abonos de saldos pendientes siguen permitidos.
     clientes_visible_inicial = True
 
+    tabs_pintadas = {}
+
     def paint_tabs(active):
         for btn, name, label, icon in tabs:
             on = name == active
+            insignia = (stock_bajo_state["n"], stock_bajo_state["critico"]) if name == "productos" else None
+            if tabs_pintadas.get(name) == (on, insignia):
+                continue
+            tabs_pintadas[name] = (on, insignia)
             fg = PRIMARY_TEXT if on else MUTED
             controles = [
                 ft.Icon(icon, size=19, color=fg),
@@ -3739,7 +3774,8 @@ def main(page: ft.Page, restore=None):
             refresh_grid()
             refresh_hoy()
             refresh_ui()
-        page.update()
+        if name == "config":
+            page.update()  # las demas ya repintan al terminar de cargar
 
     async def show_view(name):
         # Salir de Configuración con cambios sin guardar pregunta antes:
@@ -3914,13 +3950,10 @@ def main(page: ft.Page, restore=None):
         set_offline(str(exc))
     search_input.value = restore.get("search", "")
     if not _dev_inicio and not _sin_sesion_remota:
+        paint_chips_categorias()  # si no, faltaban hasta volver a entrar al POS
         refresh_grid()
         refresh_hoy()
         refresh_ui()
-    if not backend.is_remote and not _dev_inicio:
-        # Productos y Reportes leen la base local directo: en una caja cliente
-        # no se cargan (llegan por API en la Fase 5.2).
-        productos_view.load_data()
     if restore:
         last_receipt_btn.visible = bool(last_sale)
         if restore.get("desde") is not None:

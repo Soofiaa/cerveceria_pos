@@ -174,6 +174,10 @@ class ApiClient:
                 return None
             raise
 
+    def get_products(self, ids):
+        # La API no tiene lectura por lote: se pide uno a uno, como siempre.
+        return [p for p in (self.get_product(i) for i in ids) if p is not None]
+
     # ---------- fotos (Fase AL): viajan en base64 dentro del JSON ----------
     def set_foto(self, product_id, data):
         body = {"data": base64.b64encode(data).decode("ascii")}

@@ -120,6 +120,9 @@ def _state_style(bg, fg, radius=10):
     )
 
 
+TANDA = 50  # filas que muestra Productos al entrar y que suma cada «Mostrar más»
+
+
 class ProductosView(ft.Column):
     """Vista Productos: tabla, busqueda, crear/editar, quitar, reactivar."""
 
@@ -129,8 +132,9 @@ class ProductosView(ft.Column):
         self.on_products_changed = on_products_changed
         self.backend = backend or LocalBackend()
         self.read_only = False  # Fase U: lo fija main() segun la licencia
-        self._limite = 100  # tandas: no renderizar miles de filas de una vez
+        self._limite = TANDA  # tandas: no renderizar miles de filas de una vez
         self._busqueda_seq = 0
+        self._filas = {}  # {id: (firma, DataRow)} de la ultima carga: lo que no cambia se reutiliza
 
         self.search = ft.TextField(
             hint_text="Buscar por nombre o código",
@@ -382,6 +386,11 @@ class ProductosView(ft.Column):
         self._recargar_desde_cero()
 
     def _refresh_category_filters(self):
+        self._cargar_categorias()
+        self._page.update()
+
+    def _cargar_categorias(self):
+        """Selector y chips al dia, sin repintar: load_data repinta una vez al final."""
         try:
             cats = self.backend.list_categories()
         except (SinConexion, ApiError):
@@ -397,7 +406,6 @@ class ProductosView(ft.Column):
         if curr_val != "all" and curr_val != "" and not any(o.key == curr_val for o in opts):
             self.filter_category.value = "all"
         self._paint_chips_categorias(cats)
-        self._page.update()
 
     def _paint_chips_categorias(self, cats):
         def chip(nombre, key):
@@ -427,16 +435,16 @@ class ProductosView(ft.Column):
             self._recargar_desde_cero()
 
     def _recargar_desde_cero(self):
-        self._limite = 100
+        self._limite = TANDA
         self.load_data()
 
     def _mostrar_mas(self):
-        self._limite += 100
+        self._limite += TANDA
         self.load_data()
 
     def load_data(self, e=None):
         self._sync_btn_etiquetas()
-        self._refresh_category_filters()
+        self._cargar_categorias()
         q = (self.search.value or "").strip()
         cat_filter = self.filter_category.value
         category_id = None if cat_filter in (None, "all") else (
@@ -484,9 +492,18 @@ class ProductosView(ft.Column):
         self.table.columns = sin_stock(list(self._columnas)) + (
             [ft.DataColumn(ft.Text("Envase", color=TEXT, weight=ft.FontWeight.BOLD))] if con_envase else [])
         self.sync_telefono(inventario)
-        rows = []
+        rows, filas = [], {}
         for p in prods:
             pid = p["id"]
+            # Lo que no cambio reutiliza sus controles. Packs y fotos no: su celda
+            # depende de los componentes o del archivo, no solo del producto.
+            firma = None if p.get("es_pack") or p.get("foto") else (
+                tuple(p.items()), inventario, con_envase, self.read_only)
+            previa = self._filas.get(pid)
+            if firma is not None and previa is not None and previa[0] == firma:
+                filas[pid] = previa
+                rows.append(previa[1])
+                continue
             stock = int(p["stock"] or 0)
             min_stock = int(p["min_stock"] or 0)
             lleva = p.get("lleva_inventario", True)
@@ -547,6 +564,9 @@ class ProductosView(ft.Column):
                     ]) + ([ft.DataCell(ft.Text(texto_envase(p), color=TEXT))] if con_envase else [])
                 )
             )
+            if firma is not None:
+                filas[pid] = (firma, rows[-1])
+        self._filas = filas
         self.table.rows = rows
         self.count_lbl.value = f"Mostrando {len(prods)} de {total} producto(s)."
         self.btn_mostrar_mas.visible = len(prods) < total
