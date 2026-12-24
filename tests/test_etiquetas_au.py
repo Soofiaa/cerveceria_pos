@@ -1,4 +1,4 @@
-"""Fase AU: etiquetas de precio y código de barras.
+"""Fase AU: etiquetas de precio.
 
 Base temporal y página falsa, como el resto de la suite. Nunca toca ~/MiPOS
 ni imprime en papel o rollo real.
@@ -139,24 +139,6 @@ def test_copias_validadas_y_expansion(temp_db):
         etq.expandir_etiquetas(datos * 11, {a: 100, b: 100})
 
 
-# ---------- Code128 ----------
-
-def test_code128_valores_y_checksum():
-    # "MP000123": inicio B=104, datos ASCII-32, checksum mod 103, stop=106.
-    valores = etq.code128_valores("MP000123")
-    assert valores[0] == 104 and valores[-1] == 106
-    assert valores[1:-2] == [ord(c) - 32 for c in "MP000123"]
-    esperado = (104 + sum((i + 1) * v for i, v in enumerate(valores[1:-2]))) % 103
-    assert valores[-2] == esperado
-    anchos = etq.code128_anchos("MP000123")
-    # Cada símbolo suma 11 módulos; el stop suma 13.
-    assert sum(anchos) == 11 * (len(valores) - 1) + 13
-    with pytest.raises(ValueError):
-        etq.code128_valores("código-ñ")
-    with pytest.raises(ValueError):
-        etq.code128_valores("")
-
-
 # ---------- PDF: plantillas ----------
 
 def _etiquetas(n, **kw):
@@ -167,10 +149,10 @@ def _etiquetas(n, **kw):
 
 
 def test_pdf_a4_21_por_hoja():
-    pdf = generar_pdf_etiquetas(_etiquetas(21), "a4_3x7")
+    pdf = generar_pdf_etiquetas(_etiquetas(21), "a4")
     assert _paginas(pdf) == 1
     assert _mediabox(pdf) == pytest.approx([0, 0, 595.28, 841.89], abs=1)
-    assert _paginas(generar_pdf_etiquetas(_etiquetas(22), "a4_3x7")) == 2
+    assert _paginas(generar_pdf_etiquetas(_etiquetas(22), "a4")) == 2
 
 
 def test_pdf_rollos_una_por_pagina():
@@ -194,18 +176,17 @@ def test_pdf_nombre_largo_no_se_sale():
         assert _paginas(pdf) == 1
 
 
-def test_pdf_codigo_no_imprimible_error_claro():
-    with pytest.raises(ValueError, match="no se pueden imprimir"):
-        generar_pdf_etiquetas(_etiquetas(1, barcode="ñ123"), "a4_3x7")
+def test_un_codigo_raro_ya_no_impide_la_etiqueta():
+    assert _paginas(generar_pdf_etiquetas(_etiquetas(1, barcode="ñ123"), "a4")) == 1
 
 
 def test_plantilla_recordada_en_config(temp_db, tmp_path, monkeypatch):
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
-    assert core_config.plantilla_etiquetas() == "a4_3x7"
+    assert core_config.plantilla_etiquetas() is None  # nunca elegida: la pantalla parte en carta
     core_config.guardar_plantilla_etiquetas("rollo_58x40")
     assert core_config.plantilla_etiquetas() == "rollo_58x40"
     core_config.guardar_plantilla_etiquetas("inventada")
-    assert core_config.plantilla_etiquetas() == "a4_3x7"
+    assert core_config.plantilla_etiquetas() == "carta"
 
 
 # ---------- Remote por API ----------
@@ -285,11 +266,11 @@ def _dlg_etiquetas(page, ft):
 
 
 def test_ui_seleccion_copias_y_generar(temp_db, tmp_path, monkeypatch):
-    import flet_app.productos_view as pv
+    import flet_app.etiquetas_view as ev
     monkeypatch.setattr(core_config, "USER_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
     abiertos = []
-    monkeypatch.setattr(pv, "_abrir_pdf_etiquetas", abiertos.append)
+    monkeypatch.setattr(ev, "abrir_pdf", abiertos.append)
     arroz = _producto("Arroz", 1100)
     fideos = _producto("Fideos", 900, barcode="7801234")
     ft, page, view = _ui()
@@ -301,32 +282,28 @@ def test_ui_seleccion_copias_y_generar(temp_db, tmp_path, monkeypatch):
     checks = [c for c in controles if isinstance(c, ft.Checkbox)]
     copias = [c for c in controles if isinstance(c, ft.TextField) and c.label == "Copias"]
     assert len(checks) == 2 and all(c.height == 48 for c in checks + copias)
-    # Marcar Arroz con 3 copias: el contador y el aviso sin código se actualizan.
+    # Marcar Arroz con 3 copias: el contador se actualiza.
     checks[0].value = True
     checks[0].on_change(None)
     copias[0].value = "3"
     copias[0].on_change(None)
     textos = [c.value for c in controles if isinstance(c, ft.Text)]
-    assert any("1 producto(s) elegido(s) · 3 etiqueta(s)" in t for t in textos)
-    assert any("sin código de barras" in t for t in textos)
-    # Asignar código interno desde el mismo diálogo y generar.
-    switch = [c for c in controles if isinstance(c, ft.Switch)][0]
-    switch.value = True
-    generar = [c for c in dlg.actions if c.content == "Generar PDF"][0]
+    assert any("1 producto elegido · 3 etiquetas" in t for t in textos)
+    generar = [c for c in dlg.actions if c.content == "Guardar PDF"][0]
     generar.on_click(None)
-    assert ps.get_product(arroz)["barcode"] == f"MP{arroz:06d}"
+    assert ps.get_product(arroz)["barcode"] is None
     assert len(abiertos) == 1 and abiertos[0].endswith(".pdf")
     with open(abiertos[0], "rb") as f:
-        assert _paginas(f.read()) == 1  # 3 etiquetas en una hoja A4
+        assert _paginas(f.read()) == 1  # 3 etiquetas en una hoja
     assert ps.get_product(fideos)["barcode"] == "7801234"
 
 
 def test_ui_copias_invalidas_no_genera(temp_db, tmp_path, monkeypatch):
-    import flet_app.productos_view as pv
+    import flet_app.etiquetas_view as ev
     monkeypatch.setattr(core_config, "USER_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
     abiertos = []
-    monkeypatch.setattr(pv, "_abrir_pdf_etiquetas", abiertos.append)
+    monkeypatch.setattr(ev, "abrir_pdf", abiertos.append)
     _producto("Arroz", 1100, barcode="7800001")
     ft, page, view = _ui()
     view._open_etiquetas_dialog()
@@ -336,7 +313,7 @@ def test_ui_copias_invalidas_no_genera(temp_db, tmp_path, monkeypatch):
     copias = [c for c in controles if isinstance(c, ft.TextField) and c.label == "Copias"][0]
     chk.value = True
     chk.on_change(None)
-    generar = [c for c in dlg.actions if c.content == "Generar PDF"][0]
+    generar = [c for c in dlg.actions if c.content == "Guardar PDF"][0]
     for malas in ("0", "101", "abc"):
         copias.value = malas
         copias.on_change(None)
@@ -376,7 +353,7 @@ def test_ui_buscar_categoria_y_marcar_todos(temp_db):
               if isinstance(c, ft.TextButton) and c.content == "Marcar todos"][0]
     marcar.on_click(None)
     textos = [c.value for c in _controles(dlg.content) if isinstance(c, ft.Text)]
-    assert any("2 producto(s) elegido(s) · 2 etiqueta(s)" in t for t in textos)
+    assert any("2 productos elegidos · 2 etiquetas" in t for t in textos)
 
 
 def test_ui_cajero_no_genera(temp_db):
