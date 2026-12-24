@@ -269,9 +269,6 @@ class RemoteBackend(VentaSinCaja1):
         super().__init__(*a, **kw)
         self._fotos_sin_archivo = set()
 
-    def start(self):
-        """No hay nada que preparar: ni bootstrap ni base local."""
-
     def foto(self, h):
         """Fase AL: bytes de la foto desde la cache local; si falta, se baja de la Caja 1 una sola vez.
         Sin red, sin foto en la Caja 1 o con datos que no calzan con el hash: None (tarjeta sin foto)."""

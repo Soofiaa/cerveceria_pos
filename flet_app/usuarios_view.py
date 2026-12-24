@@ -16,6 +16,7 @@ from core import session
 from core import user_service as us
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
+from flet_app.sin_caja1 import IngresoSinConexion, motivo_ingreso
 
 
 def _open(page, dlg):
@@ -82,14 +83,17 @@ def open_first_admin(page, on_done):
     _open(page, dlg)
 
 
-def _motivo_login(exc):
+def _motivo_login(exc, backend=None):
     """401 de la Caja 1 (clave mala o caja sin cupo, Fase AQ) y 429 (demasiados
     PIN fallidos): su mensaje; si no, sin conexion."""
     if isinstance(exc, ApiError) and exc.status == 429 and str(exc):
         return str(exc)
     if isinstance(exc, ApiError) and exc.status == 401 and str(exc):
         return f"{exc} No se puede iniciar sesión."
-    return "Sin conexión con la Caja 1: no se puede iniciar sesión."
+    if isinstance(exc, IngresoSinConexion):
+        return str(exc)
+    falta = backend.motivo_no_vende() if hasattr(backend, "motivo_no_vende") else None
+    return "Sin conexión con la Caja 1: no se puede iniciar sesión." + (f" {falta}" if falta else "")
 
 
 def open_login(page, backend, on_done, on_cancel=None):
@@ -100,7 +104,7 @@ def open_login(page, backend, on_done, on_cancel=None):
         users = backend.list_users()
     except (SinConexion, ApiError) as exc:
         users = []
-        error.value = _motivo_login(exc)
+        error.value = _motivo_login(exc, backend)
     # En caja adicional sin sesion de admin la API solo entrega nombres y
     # si piden PIN (sin id ni rol, QA 0.2.2); en la Caja 1 la lista local
     # trae el rol.
@@ -144,6 +148,7 @@ def open_login(page, backend, on_done, on_cancel=None):
         if elegido.value and not pin.visible:
             entrar()  # cajero: entra directo, sin PIN
         else:
+            error.value = motivo_ingreso(backend, elegido.value) or ""  # admin sin la Caja 1: se dice al elegirlo
             page.update()
 
     elegido.on_select = _al_elegir
@@ -160,7 +165,7 @@ def open_login(page, backend, on_done, on_cancel=None):
         try:
             user = backend.login(nombre, pin.value)
         except (SinConexion, ApiError) as exc:
-            error.value = _motivo_login(exc)
+            error.value = _motivo_login(exc, backend)
             page.update()
             return
         if not user:
@@ -174,6 +179,8 @@ def open_login(page, backend, on_done, on_cancel=None):
 
     def reintentar(e=None):
         _close(page, dlg)
+        if backend.is_remote:
+            backend.ping()  # si la Caja 1 ya volvio, se ingresa con ella
         open_login(page, backend, on_done, on_cancel)
 
     actions = [ft.TextButton("Reintentar", on_click=reintentar), ft.FilledButton("Entrar", on_click=entrar)]

@@ -81,6 +81,19 @@ def lineas_medios(d, nota=''):
     return out
 
 
+def cuantas_ventas(p):
+    return f"{p['n']} venta" if p["n"] == 1 else f"{p['n']} ventas"
+
+
+def linea_por_enviar(p):
+    """0.2.12: el turno se cerro antes de que llegaran todas sus ventas a la Caja 1."""
+    if not p:
+        return []
+    faltan = p["n"] - p.get("llegaron", 0)
+    estado = "ya llegaron todas" if faltan <= 0 else f"falta que llegue {faltan}" if faltan == 1 else f"falta que lleguen {faltan}"
+    return [f"Se cerró con {cuantas_ventas(p)} por enviar ({fmt_money(p['total'])}), ya contadas en el esperado: {estado}."]
+
+
 def _resumen_movimientos(movs):
     """Fase AG: movimientos de caja del turno en el resumen del cierre."""
     if not movs:
@@ -160,9 +173,10 @@ def movimientos_caja_dialog(page, backend, read_only=False):
     page.update()
 
 
-def close_turn_dialog(page, on_done, backend=None):
+def close_turn_dialog(page, on_done, backend=None, confirmado=False):
     """Cierre de turno con conteo ciego (no ve el esperado hasta despues).
-    Fase AR: en una caja cliente el turno y su cierre viven en la Caja 1 (API)."""
+    Fase AR: en una caja cliente el turno y su cierre viven en la Caja 1 (API).
+    0.2.12: con ventas por enviar avisa cuantas y por cuanto, y pide confirmar antes de contar."""
     backend = _backend(backend)
     try:
         turn = backend.turno_actual()
@@ -173,6 +187,28 @@ def close_turn_dialog(page, on_done, backend=None):
         dlg_err = ft.AlertDialog(title=ft.Text('Aviso'), content=ft.Text(aviso))
         page.overlay.append(dlg_err)
         dlg_err.open = True
+        page.update()
+        return
+
+    pend = backend.ventas_por_enviar_turno() if backend.is_remote else {'n': 0}
+    if pend['n'] and not confirmado:
+        def _salir(seguir):
+            aviso_dlg.open = False
+            page.update()
+            if seguir:
+                close_turn_dialog(page, on_done, backend, confirmado=True)
+
+        aviso_dlg = ft.AlertDialog(
+            modal=True, title=ft.Text('Hay ventas por enviar'),
+            content=ft.Text(
+                f'Este turno tiene {cuantas_ventas(pend)} por {fmt_money(pend["total"])} que todavía no '
+                f'llega{"" if pend["n"] == 1 else "n"} a la Caja 1.\n\n'
+                'Puedes cerrar igual: están guardadas en esta caja, se envían solas y quedan en este turno. '
+                'Al contar el efectivo, incluye todo lo que hay en el cajón, también el de esas ventas.', width=420),
+            actions=[ft.TextButton('Volver', on_click=lambda e: _salir(False)),
+                     ft.FilledButton('Cerrar igual', on_click=lambda e: _salir(True))])
+        page.overlay.append(aviso_dlg)
+        aviso_dlg.open = True
         page.update()
         return
 
@@ -193,19 +229,29 @@ def close_turn_dialog(page, on_done, backend=None):
             # Mostrar resultado con esperado, contado y diferencia
             dlg.open = False
             page.update()
-            
+            if res.get('sin_conexion'):
+                p = res['por_enviar']
+                lineas = [ft.Text(f'Efectivo contado: {fmt_money(res["efectivo_contado"])}', weight=ft.FontWeight.BOLD),
+                          ft.Text('El esperado y la diferencia se calculan solos cuando vuelva la Caja 1. El resultado '
+                                  'aparece en el aviso de arriba y en Reportes › Turnos.')]
+                if p['n']:
+                    lineas.insert(1, ft.Text(f'Quedó anotado que faltan por enviar {cuantas_ventas(p)} por {fmt_money(p["total"])}.'))
+            else:
+                lineas = None
+
             res_dlg = ft.AlertDialog(
                 modal=True,
-                title=ft.Text('Resumen de Cierre de Turno'),
-                content=ft.Column([
+                title=ft.Text('Turno cerrado en esta caja' if lineas else 'Resumen de Cierre de Turno'),
+                content=ft.Column(lineas or [
                     ft.Text(f'Efectivo esperado: {fmt_money(res["efectivo_esperado"])}'),
                     ft.Text(f'Efectivo contado: {fmt_money(res["efectivo_contado"])}'),
                     ft.Text(f'Tarjeta (aparte, no va en caja): {fmt_money(res["tarjeta"])}'),
                     *[ft.Text(linea) for linea in lineas_medios(res)],
                     ft.Text(f'Diferencia: {fmt_money(res["diferencia"])}', weight=ft.FontWeight.BOLD, 
                             color=ft.Colors.RED if res["diferencia"] != 0 else ft.Colors.GREEN),
+                    *[ft.Text(linea) for linea in linea_por_enviar(res.get('por_enviar'))],
                     *_resumen_movimientos(res.get("movimientos") or []),
-                ], tight=True, scroll=ft.ScrollMode.AUTO),
+                ], width=420 if lineas else None, tight=True, scroll=None if lineas else ft.ScrollMode.AUTO),
                 actions=[ft.FilledButton('Aceptar', on_click=lambda ev: (setattr(res_dlg, 'open', False), page.update(), on_done()))]
             )
             page.overlay.append(res_dlg)

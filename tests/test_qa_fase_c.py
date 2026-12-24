@@ -251,7 +251,7 @@ def test_main_caja_adicional_no_toca_negocio_antes_del_login(red, monkeypatch):
     page = FakePage()
     pos_main.main(page)
     # Solo arranque (config/nombres): ningun endpoint de negocio sin sesion.
-    assert llamadas and all(p in ("/api/config", "/api/users") for _m, p in llamadas), llamadas
+    assert llamadas and all(p in ("/api/health", "/api/config", "/api/users") for _m, p in llamadas), llamadas
     dlg = next(c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open)
     elegido, _manual, pin = dlg.content.controls[0], dlg.content.controls[1], dlg.content.controls[2]
     assert [o.text for o in elegido.options] == ["AdminTest", "Ana Admin", "Caje"] or \

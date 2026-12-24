@@ -21,7 +21,7 @@ def _carpeta(tmp_path, monkeypatch):
 def venta(**cambios):
     v = {
         "op_id": uuid.uuid4().hex, "fecha": "2026-12-24 18:05:09", "caja_id": "c" * 32, "caja_nombre": "Caja 2",
-        "user_id": 3, "user_nombre": "Seba", "turno_id": 7,
+        "user_id": 3, "user_nombre": "Seba", "turno_id": 7, "turno_op": None,
         "lineas": [
             {"product_id": 1, "name": "Bebida", "barcode": "7801", "qty": 2, "sale_mode": "unidad",
              "unit_price": 1190, "monto_fijo": None, "line_total": 2380, "item_id": None},
@@ -153,7 +153,7 @@ def test_muere_a_mitad_de_guardar_no_deja_media_venta():
     r = _proceso("""
         con = cola._conectar()
         con.execute("BEGIN IMMEDIATE")
-        con.execute("INSERT INTO ventas (op_id, origen, datos, total, turno_id, guardada_en) "
+        con.execute("INSERT INTO ventas (op_id, origen, datos, total, turno, guardada_en) "
                     "VALUES ('x', 'o', '{}', 1, 1, 'z')")
         os.kill(os.getpid(), 9)""")
     assert r.returncode == -9, r.stderr

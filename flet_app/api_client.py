@@ -533,8 +533,9 @@ class ApiClient:
     def abrir_turno(self, fondo):
         return self._request("POST", "/api/turno/abrir", json={"fondo": fondo})["id"]
 
-    def cerrar_turno(self, contado):
-        return self._request("POST", "/api/turno/cerrar", json={"contado": contado})
+    def cerrar_turno(self, contado, **datos):
+        """datos: turno_id y por_enviar (0.2.12), ver turno_service.cerrar_turno_propio."""
+        return self._request("POST", "/api/turno/cerrar", json={"contado": contado, **datos})
 
     # ---------- movimientos de caja (Fase AG: turno de quien opera en esta caja) ----------
     def list_movimientos_caja(self):

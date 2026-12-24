@@ -574,7 +574,8 @@ def test_pos_buscar_producto_por_peso_abre_dialogo_y_suma_en_la_linea(temp_db):
     search.value = "2000001"
     _run(search.on_submit)
     dlg = _dialogs(page)[-1]
-    _chips, peso_in, preview, error = dlg.content.controls
+    chips, peso_in, preview, error = dlg.content.controls
+    chips.controls[1].on_click(None)  # 0.2.12: parte por monto
     assert peso_in.label == "Peso (en gramos)" and ts.list_items(ts.list_open_tickets()[0]["id"]) == []
     # Ayuda siempre visible bajo el campo (helper), no solo el hint que se borra al escribir.
     assert peso_in.helper == "Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350."
@@ -595,6 +596,7 @@ def test_pos_buscar_producto_por_peso_abre_dialogo_y_suma_en_la_linea(temp_db):
     search.value = "2000001"
     _run(search.on_submit)
     dlg2 = _dialogs(page)[-1]
+    dlg2.content.controls[0].controls[1].on_click(None)
     dlg2.content.controls[1].value = "0,150"
     dlg2.content.controls[1].on_change(None)
     _run(dlg2.actions[0].on_click)

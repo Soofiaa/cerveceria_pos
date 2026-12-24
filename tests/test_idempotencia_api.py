@@ -302,7 +302,7 @@ def test_migracion_desde_el_esquema_13_conserva_los_datos(app):
     db_manager.migrar()  # idempotente
     despues = _foto()
     assert despues.pop("operaciones_api") == [] and despues == antes
-    assert _n("PRAGMA user_version") == db_manager.SCHEMA_VERSION == 16
+    assert _n("PRAGMA user_version") == db_manager.SCHEMA_VERSION == 17
     assert _post(app, ruta, cuerpo, "6" * 32).status_code == 201
     db_manager.migrar()
     assert _n("SELECT COUNT(*) FROM operaciones_api") == 1  # migrar no borra los registros

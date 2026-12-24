@@ -160,7 +160,7 @@ def test_fuera_de_alcance_no_se_cobra_y_lo_dice(b, red, prods, kw):
         _vender(b, prods["bebida"], medio="fiado")
     tid = b.create_ticket("x")
     for f in (lambda: b.add_common_item(tid, "Hielo", 1, 500), lambda: b.set_ticket_cliente(tid, 1),
-              lambda: b.registrar_abono(1, 100, "efectivo"), lambda: b.cerrar_turno(0), b.tables_state):
+              lambda: b.registrar_abono(1, 100, "efectivo"), b.list_movimientos_caja, b.tables_state):
         with pytest.raises((ValueError, SinConexion)):
             f()
     assert cola.resumen()["n"] == 0
@@ -178,14 +178,22 @@ def test_producto_con_envase_no_se_vende_sin_su_deposito(red, prods):
     assert cola.resumen()["n"] == 0
 
 
-@pytest.mark.parametrize("falta", ["copia", "turno"])
-def test_sin_copia_o_sin_turno_no_se_vende(red, prods, falta):
+def test_sin_copia_no_se_vende(red, prods):
     b = _backend(red)
-    b.turno_actual() if falta == "copia" else copia_auto.actualizar(b)
+    b.turno_actual()
     red.alive = False
     with pytest.raises(SinConexion):
         b.list_products("beb")
-    assert not b.sin_caja1 and ("copia" if falta == "copia" else "turno") in b.motivo_no_vende()
+    assert not b.sin_caja1 and "copia" in b.motivo_no_vende()
+
+
+def test_sin_turno_no_se_cobra(red, prods):
+    b = _backend(red)
+    copia_auto.actualizar(b)
+    _cortar(b, red)
+    with pytest.raises(ValueError, match="turno abierto"):
+        _vender(b, prods["bebida"])
+    assert cola.pendientes() == []
 
 
 def test_reloj_de_esta_caja_atrasado_no_vende_con_fecha_mala(b, red, prods, monkeypatch):
@@ -540,16 +548,6 @@ def test_eliminar_un_ticket_tocado_sin_conexion_lo_elimina_en_la_caja1_al_volver
     assert ts.get_ticket(tid) is None and b.get_ticket(tid) is None
 
 
-def test_no_se_cierra_el_turno_con_ventas_por_enviar(b, red, prods):
-    _cortar(b, red)
-    _vender(b, prods["bebida"])
-    _volver(b, red)
-    with pytest.raises(ValueError, match="por enviar"):
-        b.cerrar_turno(0)
-    envio_ventas.vuelta(b)
-    b.cerrar_turno(1000)
-
-
 def test_sesion_vencida_no_se_confunde_con_un_corte(b, red, prods, monkeypatch):
     """La Caja 1 contesta que no: clave cambiada o licencia sin cupo. Ahi no se vende por el costado."""
     from flet_app.api_client import ApiError
@@ -645,10 +643,12 @@ def test_pantalla_botones_apagados_con_explicacion(pantalla, red, prods):
     red.alive = False
     _escanear(page, "7801")
     raiz = page.controls[0]
-    for texto in ("Producto común", "Movimiento de caja", "Cerrar turno", "Elegir cliente", "+ Nuevo", "Cambiar usuario"):
+    for texto in ("Producto común", "Movimiento de caja", "Elegir cliente", "+ Nuevo"):
         c = _boton(raiz, texto)
         assert c.disabled and "Sin conexión con la Caja 1" in c.tooltip, texto
         assert c.opacity < 1, f"{texto}: apagado, pero se ve encendido"
+    for texto in ("Cerrar turno", "Cambiar usuario"):  # fase 3: se puede sin la Caja 1
+        assert not _boton(raiz, texto).disabled and _boton(raiz, texto).opacity == 1, texto
     assert "sin fiado" in _textos(_conn_bar(page)).lower()
     for texto in ("Productos", "Clientes", "Reportes", "Compras"):
         nav = next(c for c in _controles(raiz) if isinstance(c, ft.Container) and c.on_click and isinstance(c.content, ft.Row)

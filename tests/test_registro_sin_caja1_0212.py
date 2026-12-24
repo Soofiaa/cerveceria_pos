@@ -58,7 +58,7 @@ def venta(lineas, medio="efectivo", ticket=None, **cambios):
     red = redondeo_efectivo(sub) if medio == "efectivo" else 0
     t = _turno()
     v = {"op_id": uuid.uuid4().hex, "fecha": AYER, "caja_id": CAJA_ID_TESTS, "caja_nombre": "Caja 2",
-         "user_id": 1, "user_nombre": "AdminTest", "turno_id": t["id"], "turno_abierto_en": t["abierto_en"],
+         "user_id": 1, "user_nombre": "AdminTest", "turno_id": t["id"], "turno_op": None, "turno_abierto_en": t["abierto_en"],
          "lineas": lineas, "subtotal": sub, "redondeo": red, "total": sub + red, "pay_method": medio,
          "monto_efectivo": None, "monto_tarjeta": None, "desfase_s": 0, "ticket": ticket}
     v.update(cambios)
@@ -415,7 +415,7 @@ def test_migracion_desde_la_0_2_11_es_idempotente(api):
     antes = _q("SELECT id, total, created_at FROM sales")
     db_manager.bootstrap()
     db_manager.bootstrap()
-    assert _q("PRAGMA user_version") == [(16,)] and db_manager.SCHEMA_VERSION == 16
+    assert _q("PRAGMA user_version") == [(17,)] and db_manager.SCHEMA_VERSION == 17
     assert _q("SELECT id, total, created_at FROM sales") == antes and _q("SELECT op_id FROM sales") == [(None,)]
     with db_manager.get_conn() as con:
         con.execute("UPDATE sales SET op_id='a'")

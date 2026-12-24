@@ -9,18 +9,25 @@ Reglas de plata:
   con ese mismo identificador y la Caja 1 reconoce que es la misma;
 - un ticket cobrado aqui no se vuelve a ofrecer en esta caja, aunque en la Caja 1 siga abierto;
 - un cobro dudoso que no es venta basica (fiado, descuento, propina, dividido) no se puede repetir aqui: el
-  ticket queda apartado hasta que la Caja 1 diga que paso.
+  ticket queda apartado hasta que la Caja 1 diga que paso;
+- abrir y cerrar turno sin conexion van en la misma cola, en orden. Mientras falte enviar uno se sigue trabajando
+  aqui: la Caja 1 todavia ve el turno anterior y las ventas caerian en el equivocado.
+
+Sesion: quien ya estaba dentro sigue dentro mientras dure el corte. Un cajero entra sin PIN, como siempre. El admin
+no: su PIN solo lo revisa la Caja 1. Al volver, la sesion se renueva sola (_renovar_sesion).
 """
 
+import functools
 import threading
+import uuid
 from datetime import timedelta
 
-from core import cola_ventas, session
+from core import cola_ventas, licencia, session, ticket_a_medias
 from core import copia_caja1 as copia
 from core.sales_service import redondeo_efectivo, validar_mixto
 from core.utils_format import fmt_money
 from core.venta_peso import line_total
-from flet_app.api_client import ApiClient, ApiError, ReintentoInseguro, RespuestaPerdida, SinConexion
+from flet_app.api_client import ApiClient, ApiError, ReintentoInseguro, RespuestaPerdida, SinConexion, _intencion, con_intencion
 from flet_app.intencion import Intencion
 
 SIN = "Sin conexión con la Caja 1"
@@ -32,7 +39,43 @@ MSG_ENVASE = (f"{SIN} no se pueden vender productos con envase retornable: el de
               "Quítalos del ticket para cobrar el resto.")
 # Lo unico que se le pide a la Caja 1 mientras no responde: si volvio, y que reciba las ventas.
 _RUTA_VENTA = "/api/ventas/sin-conexion"
-_RUTAS_SIN_CAJA1 = ("/api/health", _RUTA_VENTA)
+_RUTA_TURNO = "/api/turno/sin-conexion"
+_RUTAS_SIN_CAJA1 = ("/api/health", "/api/login", _RUTA_VENTA, _RUTA_TURNO)
+_RUTAS_SIN_SESION = ("/api/health", "/api/config", "/api/users", "/api/login")
+MSG_ADMIN = (f"{SIN} el administrador no puede ingresar: su PIN se revisa solo en la Caja 1 y, por seguridad, no se "
+             "guarda en esta caja. ")
+MSG_ADMIN_CAJERO = MSG_ADMIN + ("Puede ingresar un cajero y seguir vendiendo. Cuando vuelva la conexión, el "
+                                "administrador ingresa como siempre.")
+MSG_ADMIN_SOLO = MSG_ADMIN + ("Este local no tiene cajeros. Cuando vuelva la conexión, crea uno en Usuarios de la "
+                              "Caja 1: así, en otro corte, alguien podrá ingresar y vender.")
+MSG_MOVIMIENTOS = (f"{SIN}: las entradas y salidas de efectivo las lleva la Caja 1. Anótalas y regístralas cuando vuelva.")
+MSG_SIN_TURNO = ("No se puede cobrar sin un turno abierto. Para abrir uno, toca «Cambiar usuario» e ingresa de nuevo.")
+
+
+class IngresoSinConexion(SinConexion):
+    """Esa persona no puede ingresar sin la Caja 1. El texto es para ella."""
+
+
+def motivo_ingreso(backend, nombre):
+    """Por que esa persona no puede ingresar ahora; None si puede."""
+    if not getattr(backend, "sin_caja1", False) or not backend._es_admin(nombre):
+        return None
+    try:
+        backend._ingresar_aqui(nombre)
+    except IngresoSinConexion as exc:
+        return str(exc)
+    return None
+
+
+def _anota(fn):
+    """Despues de tocar un ticket queda anotado que hay algo sin cobrar (core/ticket_a_medias.py)."""
+    @functools.wraps(fn)
+    def envuelta(self, *a, **k):
+        try:
+            return fn(self, *a, **k)
+        finally:
+            self._anotar()
+    return envuelta
 
 
 class _Ticket:
@@ -70,13 +113,19 @@ class VentaSinCaja1(ApiClient):
     def __init__(self, base_url, session=None, token="", caja_id="", caja_nombre=""):
         super().__init__(base_url, session, token, caja_id=caja_id, caja_nombre=caja_nombre)
         self.caja_id, self.caja_nombre = caja_id, caja_nombre
+        self._esta_caja = f"{self.origen}:{caja_id}"  # de quien es el turno anotado en la cola
         self.sin_caja1 = False
         self.envio = {"enviando": False, "error": None}
         self.al_cambiar = lambda volvio: None   # la pantalla se repinta
         self.al_vender = lambda: None           # despierta el envio
         self.en_venta = lambda: True            # las otras vistas no se llenan con la copia
-        self._turno = None
         self._candado = threading.RLock()
+        self._hubo_corte = False                # desde la ultima vez que la Caja 1 acepto esta sesion
+        self._cierre = (None, {})               # (identificador, datos) del ultimo cierre pedido a la Caja 1
+        self._sesion_local = False              # ingreso sin conexion: la llave se pide al volver
+        self._renovando = threading.Lock()
+        self._antes = ticket_a_medias.leer()    # lo que quedo sin cobrar al cerrarse el programa
+        self._anotado = None
         self._vistos, self._locales, self._cobros = {}, {}, {}
         self._apartados = None                  # {id: creado} de la Caja 1, ya cobrados aqui y por enviar
         self._dudosos, self._por_borrar = set(), {}
@@ -86,18 +135,128 @@ class VentaSinCaja1(ApiClient):
     def _request(self, method, path, **kwargs):
         if self.sin_caja1 and path not in _RUTAS_SIN_CAJA1:
             raise SinConexion(SIN)  # sin esperar la red en cada tecla
-        return super()._request(method, path, **kwargs)
+        usada = self._session_token
+        try:
+            r = super()._request(method, path, **kwargs)
+        except SinConexion:
+            self._hubo_corte = True
+            raise
+        except ApiError as exc:
+            # 401 por la sesion: la Caja 1 no hizo nada, se puede repetir tal cual.
+            if exc.codigo != "sesion" or not self._renovar_sesion(usada):
+                raise
+            r = super()._request(method, path, **kwargs)
+        if path not in _RUTAS_SIN_SESION:
+            self._hubo_corte = False
+        return r
+
+    # ---------- sesion ----------
+    @property
+    def con_sesion(self):
+        return bool(self._session_token) or self._sesion_local
+
+    def _renovar_sesion(self, usada):
+        """La sesion vencio durante un corte, o se ingreso sin conexion: pide otra llave sin molestar a nadie.
+        Sin un corte de por medio no hace nada: la sesion vence como siempre."""
+        with self._renovando:
+            if self._session_token and self._session_token != usada:
+                return True  # la renovo otro hilo
+            user = session.actual()
+            if not self._hubo_corte or user is None or session.es_developer():
+                return False
+            pedidos = [("/api/sesion/renovar", None)] if usada else []
+            if user["rol"] == "cajero":
+                pedidos.append(("/api/login", {"nombre": user["nombre"], "pin": ""}))
+            for ruta, cuerpo in pedidos:
+                try:
+                    with con_intencion(None):
+                        r = super()._request("POST", ruta, json=cuerpo)
+                except ApiError:
+                    continue
+                if r.get("id") != user["id"] or session.user_id() != user["id"]:
+                    continue
+                self._session_token = str(r.pop("session_token", "") or "")
+                self._sesion_local = False
+                session.iniciar(r)  # con el rol que tiene hoy
+                return True
+            return False
+
+    def list_users(self):
+        def local():
+            dentro = (session.actual() or {}).get("nombre")
+            return [{"nombre": u["nombre"], "requiere_pin": u["rol"] == "admin" and u["nombre"] != dentro}
+                    for u in copia.usuarios()]
+        return self._con_respaldo(super().list_users, local)
+
+    def login(self, nombre, pin):
+        """Con la Caja 1, como siempre. Sin ella: el cajero entra sin PIN; el admin, solo si ya estaba dentro."""
+        if self.sin_caja1 and not (self._es_admin(nombre) and self.responde()):
+            return self._ingresar_aqui(nombre)
+        try:
+            user = super().login(nombre, pin)
+        except SinConexion:
+            if not self.activar_sin_caja1():
+                raise
+            return self._ingresar_aqui(nombre)
+        if user is not None:
+            self._sesion_local = False
+        return user
+
+    def _es_admin(self, nombre):
+        return any(u["nombre"] == nombre and u["rol"] == "admin" for u in copia.usuarios())
+
+    def _ingresar_aqui(self, nombre):
+        dentro = session.actual()
+        if dentro is not None and dentro["nombre"] == nombre:
+            return dict(dentro)  # sigue siendo la misma persona: no entra nadie nuevo
+        user = next((u for u in copia.usuarios() if u["nombre"] == nombre), None)
+        if user is None:
+            return None
+        if user["rol"] != "cajero":
+            raise IngresoSinConexion(MSG_ADMIN_CAJERO if any(u["rol"] == "cajero" for u in copia.usuarios())
+                                     else MSG_ADMIN_SOLO)
+        self._session_token, self._sesion_local, self._hubo_corte = "", True, True
+        return dict(user, activo=1)
+
+    def cerrar_sesion_api(self):
+        super().cerrar_sesion_api()
+        self._sesion_local = False
+
+    # ---------- el ticket que quedo sin cobrar ----------
+    def _anotar(self, cobrando=None):
+        with self._candado:
+            tickets = [{"nombre": t.nombre or "Ticket", "n": len(t.items), "total": t.total(), "local": not t.de_caja1,
+                        "op_id": self._intencion(t.id).id, "cobrando": t.id == cobrando}
+                       for t in [*self._locales.values(), *self._vistos.values()] if t.items]
+            if self._antes + tickets != self._anotado:
+                self._anotado = self._antes + tickets
+                ticket_a_medias.guardar(self._anotado)
+
+    def tickets_a_medias(self):
+        """Lo que quedo sin cobrar cuando se cerro el programa. Con conexion, los de la Caja 1 ya se ven alla."""
+        def en_cola(t):
+            try:
+                return cola_ventas.get(t.get("op_id") or "") is not None
+            except cola_ventas.ColaError:
+                return False
+        return [t for t in self._antes if not en_cola(t) and (self.sin_caja1 or t["local"])]
+
+    def olvidar_tickets_a_medias(self):
+        self._antes = []
+        self._anotar()
 
     # ---------- entrar y salir ----------
+    def start(self):
+        """Al abrir el programa: si la Caja 1 no contesta, se parte de inmediato con la copia de esta caja."""
+        self.ping()
+
     def motivo_no_vende(self):
         """Por que no se puede vender sin la Caja 1, en palabras simples; None si se puede."""
         estado = copia.estado(self.origen)
         if not estado["disponible"]:
             return estado["motivo"]
-        if not self.caja_id or session.actual() is None or session.es_developer():
+        if not self.caja_id or session.es_developer():
             return "Para vender sin conexión alguien tiene que haber ingresado en esta caja."
-        if self._turno is None:
-            return "Esta caja no tiene un turno abierto conocido, y sin conexión no se puede abrir uno."
         if copia._ahora() < estado["comprobada_en"] - timedelta(minutes=5):
             return ("La fecha u hora de este equipo está atrasada: las ventas quedarían en otro día. "
                     "Corrígela en Windows para vender sin conexión.")
@@ -135,7 +294,14 @@ class VentaSinCaja1(ApiClient):
 
     def ping(self):
         if self.responde():
-            self.volver()
+            try:
+                turnos = cola_ventas.turnos_por_enviar()
+            except cola_ventas.ColaError:
+                turnos = 0
+            if self.sin_caja1 and turnos:
+                self.al_vender()  # primero se entera del turno; mientras, se sigue en esta caja
+            else:
+                self.volver()
             return True
         self.activar_sin_caja1()
         return False
@@ -211,6 +377,12 @@ class VentaSinCaja1(ApiClient):
                     raise
         return local()
 
+    def _exigir_escritura(self):
+        """Sin la Caja 1 vale la licencia de la copia. Si vence durante el corte, se sigue vendiendo."""
+        if self.sin_caja1 and copia.config().get("licencia_modo") == licencia.SOLO_LECTURA:
+            raise licencia.SoloLecturaError(copia.config().get("licencia_aviso"))
+
+    @_anota
     def create_ticket(self, name=None, table_name=None):
         def remoto():
             tid = super(VentaSinCaja1, self).create_ticket(name, table_name)
@@ -223,6 +395,7 @@ class VentaSinCaja1(ApiClient):
             return tid
 
         def local():
+            self._exigir_escritura()
             with self._candado:
                 t = _Ticket(self._nuevo_id(), name or table_name, items=[], de_caja1=False)
                 self._locales[t.id] = t
@@ -250,6 +423,7 @@ class VentaSinCaja1(ApiClient):
             return mesas + [{"name": f"{t.nombre} (esta caja)", "ticket_id": t.id, "total": t.total(),
                              "created_at": None, "vacia": not t.items} for t in locales.values()]
 
+    @_anota
     def list_open_tickets(self):
         def remoto():
             filas = super(VentaSinCaja1, self).list_open_tickets()
@@ -291,6 +465,7 @@ class VentaSinCaja1(ApiClient):
         t = self._locales.get(tid)
         return t.fila() if t else None
 
+    @_anota
     def delete_ticket(self, ticket_id):
         with self._candado:
             t = self._locales.pop(ticket_id, None)
@@ -358,6 +533,7 @@ class VentaSinCaja1(ApiClient):
         return self._con_respaldo(lambda: super(VentaSinCaja1, self).get_item(item_id),
                                   lambda: dict(self._de_linea(item_id)[1] or {}) or None)
 
+    @_anota
     def add_item(self, ticket_id, product_id, qty, unit_price, monto_fijo=None):
         """El precio nunca lo pone la pantalla: es el de la Caja 1 o, sin conexion, el de la copia."""
         dudosa = False
@@ -373,6 +549,7 @@ class VentaSinCaja1(ApiClient):
                 if not self.activar_sin_caja1():
                     raise
                 dudosa = isinstance(exc, RespuestaPerdida)
+        self._exigir_escritura()
         with self._candado:
             t = self._locales.get(ticket_id)
             if t is None:
@@ -405,6 +582,7 @@ class VentaSinCaja1(ApiClient):
         self._solo_completa(ticket_id)
         return super().add_common_item(ticket_id, name, qty, unit_price, gain_per_unit)
 
+    @_anota
     def _cambiar_linea(self, item_id, remoto, nueva):
         """nueva(item) -> (cantidad, monto_fijo). Devuelve la cantidad que quedo, o None si no hay linea."""
         t, item = self._de_linea(item_id)
@@ -521,28 +699,92 @@ class VentaSinCaja1(ApiClient):
         return avisos
 
     # ---------- turno ----------
+    def _hora_caja1(self):
+        """(fecha y hora segun el reloj de la Caja 1, desfase)."""
+        desfase = copia.estado(self.origen).get("desfase_s", 0)
+        return (copia._ahora() + timedelta(seconds=desfase)).strftime(copia._FECHA), desfase
+
+    @staticmethod
+    def _ref_turno(turno):
+        return {"turno_id": turno["id"], "turno_op": turno.get("op"), "turno_abierto_en": turno["abierto_en"]}
+
     def turno_actual(self):
         def remoto():
-            self._turno = super(VentaSinCaja1, self).turno_actual()
-            return self._turno
-        return self._con_respaldo(remoto, lambda: self._turno)
+            turno = super(VentaSinCaja1, self).turno_actual()
+            try:
+                cola_ventas.anotar_turno(turno, self._esta_caja)
+            except cola_ventas.ColaError:
+                pass  # solo importa si se corta; ahi se avisa que la cola no funciona
+            return turno
+        return self._con_respaldo(remoto, lambda: cola_ventas.turno_conocido(self._esta_caja))
+
+    def _evento_turno(self, tipo, **datos):
+        """El identificador es el del dialogo: si la Caja 1 ya lo habia hecho, lo reconoce."""
+        usuario, intencion = session.exigir_sesion_de(None), _intencion.get()
+        return {"tipo": tipo, "op_id": intencion.id if intencion else uuid.uuid4().hex, "fecha": self._hora_caja1()[0],
+                "caja_id": self.caja_id, "caja_nombre": self.caja_nombre, "user_id": usuario["id"],
+                "user_nombre": usuario["nombre"], **datos}
 
     def abrir_turno(self, fondo):
-        tid = super().abrir_turno(fondo)
-        try:
-            self.turno_actual()  # con su hora de apertura, para poder vender si se corta
-        except (SinConexion, ApiError):
-            pass
-        return tid
+        if not self.sin_caja1:
+            try:
+                tid = super().abrir_turno(fondo)
+            except SinConexion:
+                if not self.activar_sin_caja1():
+                    raise
+            else:
+                try:
+                    self.turno_actual()  # con su hora de apertura, para poder vender si se corta
+                except (SinConexion, ApiError):
+                    pass
+                return tid
+        self._exigir_escritura()
+        if cola_ventas.turno_conocido(self._esta_caja) is not None:
+            raise ValueError("Esta caja ya tiene un turno abierto: se sigue en ese turno.")
+        evento = self._evento_turno("abrir", fondo=fondo)
+        cola_ventas.encolar_turno(evento, self.origen, {
+            "id": None, "op": evento["op_id"], "caja": self.caja_nombre, "fondo_inicial": fondo,
+            "abierto_en": evento["fecha"]}, self._esta_caja)
+        self.al_vender()
+        return evento["op_id"]
+
+    def ventas_por_enviar_turno(self):
+        """{"n", "total"} del turno abierto de esta caja que la Caja 1 todavia no tiene."""
+        turno = cola_ventas.turno_conocido(self._esta_caja)
+        ventas = cola_ventas.de_turno(turno) if turno else []
+        return {"n": len(ventas), "total": sum(v["total"] for v in ventas)}
 
     def cerrar_turno(self, contado):
-        if self._turno is not None and any(
-                p["venta"]["turno_id"] == self._turno["id"] for p in cola_ventas.pendientes()):
-            raise ValueError("Este turno tiene ventas por enviar a la Caja 1. Se envían solas; "
-                             "cierra el turno cuando desaparezca el aviso, para que el efectivo cuadre.")
-        res = super().cerrar_turno(contado)
-        self._turno = None
-        return res
+        """Con ventas por enviar tambien se cierra: van en el cierre, que asi cuadra desde el primer momento.
+        Sin conexion el esperado se sabe recien cuando el cierre llega a la Caja 1."""
+        turno = cola_ventas.turno_conocido(self._esta_caja)
+        ventas = cola_ventas.de_turno(turno) if turno else []
+        if not self.sin_caja1:
+            datos = {"turno_id": turno["id"]} if turno and turno["id"] else {}
+            if ventas:
+                datos["por_enviar"] = ventas
+            # Repetir el mismo cierre (se perdio la respuesta) lleva lo mismo, aunque entre medio la Caja 1 haya
+            # dicho que ya no hay turno o hayan llegado ventas: asi lo reconoce y devuelve el mismo resumen.
+            op = _intencion.get()
+            if op is not None and self._cierre[0] == op.id:
+                datos = self._cierre[1]
+            self._cierre = (op.id if op else None, datos)
+            try:
+                res = super().cerrar_turno(contado, **datos)
+            except SinConexion:
+                if not self.activar_sin_caja1():
+                    raise
+            else:
+                cola_ventas.anotar_turno(None, self._esta_caja)
+                return res
+        self._exigir_escritura()
+        if turno is None:
+            raise ValueError("No hay ningún turno abierto en esta caja.")
+        cola_ventas.encolar_turno(self._evento_turno("cerrar", **self._ref_turno(turno), contado=contado,
+                                                     por_enviar=ventas), self.origen, None, self._esta_caja)
+        self.al_vender()
+        return {"sin_conexion": True, "efectivo_contado": contado,
+                "por_enviar": {"n": len(ventas), "total": sum(v["total"] for v in ventas)}}
 
     # ---------- cobro ----------
     def _intencion(self, tid):
@@ -555,6 +797,7 @@ class VentaSinCaja1(ApiClient):
         self._cobros[tid] = (creado or antes, op)
         return op
 
+    @_anota
     def cobrar(self, ticket_id, method, expected_total=None, cliente_fiado_id=None, monto_efectivo=None,
                descuento_tipo=None, descuento_valor=None, descuento_motivo=None, pin_admin=None, seleccion=None,
                propina=None):
@@ -575,6 +818,7 @@ class VentaSinCaja1(ApiClient):
         if seleccion is not None:  # la subcuenta trae su propio identificador
             return self._apartar_si_dudoso(ticket_id, enviar, ticket_id, method, **datos)
         op = self._intencion(ticket_id)
+        self._anotar(cobrando=ticket_id)  # si se va la luz justo ahora, no se sabe si alcanzo a quedar
         try:
             try:
                 res = op.ejecutar(enviar, ticket_id, method, **datos)
@@ -588,6 +832,7 @@ class VentaSinCaja1(ApiClient):
         self._vistos.pop(ticket_id, None)
         return res
 
+    @_anota
     def cobrar_por_monto(self, ticket_id, pagos, **kwargs):
         self._solo_completa(ticket_id)
         return self._apartar_si_dudoso(ticket_id, super().cobrar_por_monto, ticket_id, pagos, **kwargs)
@@ -617,7 +862,7 @@ class VentaSinCaja1(ApiClient):
             if basica and cuadra and self.activar_sin_caja1() and tid in self._locales:
                 try:
                     return self._cobrar_aqui(self._locales[tid], method, expected_total, monto_efectivo)
-                except (ValueError, cola_ventas.ColaError):
+                except (ValueError, cola_ventas.ColaError, licencia.SoloLecturaError):
                     if not perdida:
                         raise
                     # No se pudo guardar aqui y la Caja 1 quizas la tiene: no se ofrece de nuevo.
@@ -636,9 +881,16 @@ class VentaSinCaja1(ApiClient):
             raise ValueError("El ticket no tiene ítems.")
         if expected_total is not None and expected_total != subtotal:
             raise ValueError(f"El total del ticket cambió a {fmt_money(subtotal)}. Revísalo antes de cobrar.")
+        self._exigir_escritura()
         usuario = session.exigir_sesion_de(None)
-        if self._turno is None:
-            raise ValueError("No se puede cobrar sin un turno abierto.")
+        try:
+            turno = cola_ventas.turno_conocido(self._esta_caja)
+        except cola_ventas.ColaDanada:
+            raise
+        except cola_ventas.ColaError as exc:
+            raise cola_ventas.ColaError(f"La venta no quedó guardada en esta caja: no la des por cobrada. {exc}") from exc
+        if turno is None:
+            raise ValueError(MSG_SIN_TURNO)
         productos = {i["product_id"]: copia.get_product(i["product_id"]) or {} for i in t.items}
         if copia.config().get("envases_enabled") and any(p.get("envase_tipo_id") for p in productos.values()):
             raise ValueError(MSG_ENVASE)
@@ -649,13 +901,12 @@ class VentaSinCaja1(ApiClient):
         if method == "mixto":
             efectivo, tarjeta = validar_mixto(subtotal, monto_efectivo)
         redondeo = redondeo_efectivo(subtotal) if method == "efectivo" else 0
-        desfase = copia.estado(self.origen).get("desfase_s", 0)
+        fecha, desfase = self._hora_caja1()
         op = self._intencion(t.id)
         venta = {
-            "op_id": op.id, "fecha": (copia._ahora() + timedelta(seconds=desfase)).strftime(copia._FECHA),
+            "op_id": op.id, "fecha": fecha,
             "caja_id": self.caja_id, "caja_nombre": self.caja_nombre, "user_id": usuario["id"],
-            "user_nombre": usuario["nombre"], "turno_id": self._turno["id"],
-            "turno_abierto_en": self._turno["abierto_en"],
+            "user_nombre": usuario["nombre"], **self._ref_turno(turno),
             "lineas": [{"product_id": i["product_id"], "name": i["product_name"],
                         "barcode": productos[i["product_id"]].get("barcode"), "qty": i["qty"],
                         "sale_mode": i["sale_mode"], "unit_price": i["unit_price"], "monto_fijo": i["monto_fijo"],
@@ -678,6 +929,9 @@ class VentaSinCaja1(ApiClient):
     # ---------- envio (flet_app/envio_ventas.py) ----------
     def registrar_venta_sin_caja1(self, venta):
         return self._request("POST", _RUTA_VENTA, json={"venta": venta})
+
+    def registrar_turno_sin_caja1(self, evento):
+        return self._request("POST", _RUTA_TURNO, json={"evento": evento})
 
     def venta_enviada(self, venta):
         """La Caja 1 confirmo: su ticket ya se cerro alla (o quedo solo con lo de otra caja)."""

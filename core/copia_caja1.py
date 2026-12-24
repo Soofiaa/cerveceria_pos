@@ -5,7 +5,8 @@ archivo (guardar). Es una copia descartable: si se pierde o se daña, se vuelve 
 por enviar viven aparte, en core/cola_ventas.py, justamente para que eso nunca las toque.
 
 El reemplazo es una sola transaccion: o queda la copia nueva completa, o sigue la anterior.
-No se guardan costos (cualquiera con acceso a este equipo podria leerlos) ni la clave de la Caja 1.
+No se guardan costos (cualquiera con acceso a este equipo podria leerlos), la clave de la Caja 1 ni los PIN, ni
+siquiera cifrados: con 4 a 6 digitos, quien copie el archivo prueba todas las combinaciones en poco rato.
 Las tablas llevan los nombres y columnas de la base real para buscar con el mismo codigo.
 """
 
@@ -20,10 +21,10 @@ from core import category_service, db_manager, product_service
 from core import config as core_config
 from core.venta_peso import SALE_MODES
 
-FORMATO = 1
+FORMATO = 2  # 2: personas que pueden ingresar
 HORAS_ANTIGUA = 24
 _FECHA = "%Y-%m-%d %H:%M:%S"
-_CON_HUELLA = ("productos", "categorias", "packs", "config")
+_CON_HUELLA = ("productos", "categorias", "packs", "config", "usuarios")
 
 MSG_SIN_COPIA = ("Esta caja todavía no tiene su copia de productos. Se guarda sola la primera vez que se conecta "
                  "a la Caja 1 y alguien ingresa.")
@@ -86,6 +87,8 @@ def foto(config, huella_conocida=""):
             "packs": [list(r) for r in con.execute(
                 "SELECT pack_id, componente_id, cantidad FROM pack_componentes ORDER BY pack_id, componente_id")],
             "config": config,
+            "usuarios": [{"id": r[0] if r[2] == "cajero" else None, "nombre": r[1], "rol": r[2]} for r in con.execute(
+                "SELECT id, nombre, rol FROM users WHERE activo=1 AND rol IN ('admin', 'cajero') ORDER BY nombre")],
         }
         con.rollback()
     h = huella(datos)
@@ -167,7 +170,8 @@ def guardar(datos, origen):
                 _guardar_meta(con, formato=FORMATO, origen=origen, huella=datos["huella"], actualizada_en=ahora,
                               comprobada_en=ahora, desfase_s=_desfase(datos.get("hora_caja1")),
                               frecuentes=json.dumps(datos.get("frecuentes") or []),
-                              config=json.dumps(datos["config"], ensure_ascii=False))
+                              config=json.dumps(datos["config"], ensure_ascii=False),
+                              usuarios=json.dumps(datos["usuarios"], ensure_ascii=False))
         except (sqlite3.IntegrityError, sqlite3.ProgrammingError) as exc:
             raise CopiaInvalida(f"La copia trae datos que no calzan ({exc}).") from exc
 
@@ -207,6 +211,11 @@ def estado(origen):
 
 def config():
     return json.loads(_meta().get("config") or "{}")
+
+
+def usuarios():
+    """[{"id", "nombre", "rol"}] de quienes pueden ingresar. Del admin solo el nombre: sin la Caja 1 no entra."""
+    return json.loads(_meta().get("usuarios") or "[]")
 
 
 def _leer(fn, *args, **kwargs):

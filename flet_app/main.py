@@ -28,6 +28,7 @@ Reglas que este archivo cumple:
 
 import asyncio
 import os
+import re
 import sys
 import threading
 import time
@@ -348,6 +349,9 @@ def monto_peso_preview(texto, precio_kilo):
     Gramos equivalentes al monto según precio por kilo; la línea guarda el
     monto exacto pedido y el stock descuenta esos gramos.
     """
+    limpio = (texto or "").replace("$", "").strip()
+    if re.fullmatch(r"0\d+|\d+[.,]\d{1,2}|0[.,]\d+", limpio):  # «0,350» se leeria como $350
+        return None, None, "Eso parece un peso. Toca «Por peso», o escribe el monto, por ejemplo 1000."
     monto = parse_money(texto)
     if monto is None:
         return None, None, "" if not (texto or "").strip() else "Escribe el monto, por ejemplo 1000."
@@ -1273,6 +1277,21 @@ def main(page: ft.Page, restore=None, listo=None):
         paint_licencia_badge()
         page.update()
 
+    licencia_por_ver = {"si": False}
+
+    def revisar_licencia_caja1():
+        """0.2.12: volvio la Caja 1 y su licencia pudo vencer durante el corte. Se avisa y rige recien cuando no
+        hay una venta a medias en la pantalla."""
+        if not licencia_por_ver["si"] or backend.sin_caja1 or filas_ticket:
+            return
+        try:
+            server_cfg = backend.config()
+        except (SinConexion, ApiError):
+            return
+        licencia_por_ver["si"] = False
+        lic_mode.update(modo=server_cfg.get("licencia_modo") or "normal", aviso=server_cfg.get("licencia_aviso"))
+        paint_licencia_badge()
+
     def blocked():
         """True (y avisa) si la app esta en solo lectura: el boton no escribe."""
         refrescar_modo_remoto()
@@ -1353,22 +1372,24 @@ def main(page: ft.Page, restore=None, listo=None):
     def paint_conexion():
         """Aviso fijo: vendiendo sin la Caja 1, enviando lo pendiente o algo que revisar."""
         try:
-            n, avisos = cola_ventas.resumen()["n"], cola_ventas.avisos()
+            n, avisos, turnos = cola_ventas.resumen()["n"], cola_ventas.avisos(), cola_ventas.turnos_por_enviar()
         except cola_ventas.ColaError as exc:
-            n, avisos = 0, [str(exc)]
+            n, turnos, avisos = 0, 0, [str(exc)]
         sin, envio, partes = backend.sin_caja1, backend.envio, []
+        faltan = _por_enviar(n) + (f" · {'apertura o cierre' if turnos == 1 else 'aperturas y cierres'} de turno por enviar"
+                                   if turnos else "")
         if envio["enviando"]:
-            partes.append(f"Volvió la Caja 1: enviando solas las ventas · {_por_enviar(n)}.")
+            partes.append(f"Volvió la Caja 1: enviando solas las ventas · {faltan}.")
         elif sin:
             estado = copia_caja1.estado(backend.origen)
-            partes.append(f"Sin conexión con la Caja 1: vendiendo igual · {_por_enviar(n)}.")
+            partes.append(f"Sin conexión con la Caja 1: {'licencia vencida, no se puede vender' if read_only() else 'vendiendo igual'} · {faltan}.")
             if estado["disponible"]:
                 partes.append(f"Productos y precios de las {estado['comprobada_en']:%H:%M del %d-%m}"
                               + (", una copia antigua: algún precio puede haber cambiado" if estado["antigua"] else "")
                               + ". El stock es estimado. Sin fiado, mesas, descuento ni propina hasta que vuelva.")
-        elif n:
-            partes.append(f"{_por_enviar(n)}. Se reintenta solo.")
-        if n and envio["error"] and not envio["enviando"]:
+        elif n or turnos:
+            partes.append(f"{faltan}. Se reintenta solo.")
+        if (n or turnos) and envio["error"] and not envio["enviando"]:
             partes.append(f"No se pudo enviar: {envio['error']}")
         if avisos:
             partes.append("Revisa: " + " ".join(avisos))
@@ -1393,10 +1414,9 @@ def main(page: ft.Page, restore=None, listo=None):
             b.opacity = .4 if on else 1  # su color es fijo: sin esto, apagados se ven encendidos
             b.tooltip = motivo or ("Buscar cliente" if b is cliente_buscar_btn else None)
         common_btn.disabled = read_only() or on
-        for b in (caja_mov_btn, close_turn_btn, cambiar_btn):  # no dependen del ticket
-            b.disabled = backend.sin_caja1
-            b.opacity = .4 if backend.sin_caja1 else 1
-            b.tooltip = sin_caja1.SIN if backend.sin_caja1 else None
+        caja_mov_btn.disabled = backend.sin_caja1  # no depende del ticket
+        caja_mov_btn.opacity = .4 if backend.sin_caja1 else 1
+        caja_mov_btn.tooltip = sin_caja1.MSG_MOVIMIENTOS if backend.sin_caja1 else None
         paint_cliente_row()
 
     def avisar_cambio_caja1(volvio):
@@ -1417,6 +1437,7 @@ def main(page: ft.Page, restore=None, listo=None):
         """Avance de la sincronizacion y vuelta de la Caja 1."""
         if volvio:
             set_online()
+            licencia_por_ver["si"] = True  # pudo vencer durante el corte
             if current_view["name"] == "pos":
                 refresh_grid()
                 sync_modo()
@@ -1424,6 +1445,7 @@ def main(page: ft.Page, restore=None, listo=None):
         elif conn["online"]:
             paint_conexion()
             paint_basica()
+        revisar_licencia_caja1()
         page.update()
 
     def set_online():
@@ -1918,6 +1940,7 @@ def main(page: ft.Page, restore=None, listo=None):
         paint_total_descuento()
         if backend.is_remote:
             paint_basica()
+            revisar_licencia_caja1()
         # Fase AE: unidades y kilos por separado ("3 + 0,500 kg"), nunca sumados.
         items_lbl.value = resumen_cantidades(items)
         current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
@@ -2152,12 +2175,8 @@ def main(page: ft.Page, restore=None, listo=None):
         precio = int(item["unit_price"] if item else product["sale_price"])
         nombre = item["product_name"] if item else product["name"]
         peso_in = ft.TextField(
-            label="Peso (en gramos)",
-            hint_text="Gramos (350) o kilos (0,350)",
-            helper_max_lines=4, helper="Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350.",
+            helper_max_lines=4,
             helper_style=ft.TextStyle(color=MUTED),
-            # Siempre con 3 decimales: "2" se leeria como 2 gramos, "2,000" son 2 kg.
-            value=f'{int(item["qty"]) // 1000},{int(item["qty"]) % 1000:03d}' if item else "",
             autofocus=True,
             color=TEXT,
             label_style=ft.TextStyle(color=MUTED),
@@ -2166,29 +2185,36 @@ def main(page: ft.Page, restore=None, listo=None):
             border=_outline(),
             keyboard_type=ft.KeyboardType.NUMBER,
         )
-        modo = {"por_monto": False}
+        modo = {"por_monto": True}
+
+        def poner_modo(por_monto):
+            modo["por_monto"] = por_monto
+            peso_in.label = "Monto ($)" if por_monto else "Peso (en gramos)"
+            peso_in.hint_text = "Ej. 1000 de pan" if por_monto else "Gramos (350) o kilos (0,350)"
+            peso_in.helper = ("Escribe cuánto quieres cobrar; se calculan los gramos."
+                              if por_monto else
+                              "Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350.")
+            peso_in.value = ""
+            for c, pm in ((chip_peso, False), (chip_monto, True)):
+                c.bgcolor = PRIMARY if pm == por_monto else SURFACE2
+                c.content.color = PRIMARY_TEXT if pm == por_monto else TEXT
+
         def _chip_modo(nombre, por_monto):
             def handler(e):
-                modo["por_monto"] = por_monto
-                peso_in.label = "Monto ($)" if por_monto else "Peso (en gramos)"
-                peso_in.hint_text = "Ej. 1000 de pan" if por_monto else "Gramos (350) o kilos (0,350)"
-                peso_in.helper = ("Escribe cuánto quieres cobrar; se calculan los gramos."
-                                  if por_monto else
-                                  "Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350.")
-                peso_in.value = ""
-                for c, pm in ((chip_peso, False), (chip_monto, True)):
-                    elegido = modo["por_monto"] == pm
-                    c.bgcolor = PRIMARY if elegido else SURFACE2
-                    c.content.color = PRIMARY_TEXT if elegido else TEXT
+                poner_modo(por_monto)
                 update_preview()
             return ft.Container(
-                ft.Text(nombre, size=13.5, weight=ft.FontWeight.BOLD,
-                        color=TEXT if por_monto else PRIMARY_TEXT),
-                bgcolor=SURFACE2 if por_monto else PRIMARY,
+                ft.Text(nombre, size=13.5, weight=ft.FontWeight.BOLD),
                 border_radius=999, padding=ft.Padding.symmetric(horizontal=14, vertical=8),
                 on_click=handler, ink=True)
         chip_peso = _chip_modo("Por peso", False)
         chip_monto = _chip_modo("Por monto", True)
+        # 0.2.12 (Sofia): lo nuevo parte por monto; una linea se cambia como se ingreso.
+        fijo = item.get("monto_fijo") if item else None
+        poner_modo(item is None or fijo is not None)
+        if item:
+            # Siempre con 3 decimales: "2" se leeria como 2 gramos, "2,000" son 2 kg.
+            peso_in.value = str(fijo) if fijo is not None else f'{int(item["qty"]) // 1000},{int(item["qty"]) % 1000:03d}'
         preview = ft.Text("", size=18, weight=ft.FontWeight.BOLD, color=PRIMARY)
         error = ft.Text("", color=ERROR)
         confirm_btn = ft.FilledButton("Agregar" if item is None else "Guardar",
@@ -2196,7 +2222,7 @@ def main(page: ft.Page, restore=None, listo=None):
         dlg = ft.AlertDialog(
             modal=True,
             title=ft.Text(f"{nombre} · {fmt_precio(precio, PESO)}", color=TEXT),
-            content=ft.Column([ft.Row([chip_peso, chip_monto], spacing=8), peso_in, preview, error], tight=True, width=360),
+            content=ft.Column([ft.Row([chip_monto, chip_peso], spacing=8), peso_in, preview, error], tight=True, width=360),
             bgcolor=WHITE,
         )
 
@@ -2232,9 +2258,10 @@ def main(page: ft.Page, restore=None, listo=None):
         peso_in.on_change = update_preview
         peso_in.on_submit = confirm
         confirm_btn.on_click = confirm
+        dlg.data = {"cancelar_cobro": lambda e: close_dialog(dlg)}
         dlg.actions = [
             confirm_btn,
-            ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg), style=ft.ButtonStyle(color=PRIMARY)),
+            ft.TextButton("Cancelar (Esc)", on_click=lambda e: close_dialog(dlg), style=ft.ButtonStyle(color=PRIMARY)),
         ]
         update_preview()
         open_dialog(dlg)
@@ -2254,6 +2281,14 @@ def main(page: ft.Page, restore=None, listo=None):
     @guarded
     async def add_item_by_search(e):
         q = lector.tomar_codigo(search_input.value)
+        if q.strip() == "0" and not _codigo_cero_es_producto():
+            search_input.value = ""
+            refresh_grid()
+            if basica():
+                show_message(f"{motivo_basica()}: no se puede agregar un Producto común.")
+            else:
+                open_common_dialog()
+            return
         kind, result = find_product(q)
         if kind == "empty":
             await focus_search()
@@ -2276,6 +2311,11 @@ def main(page: ft.Page, restore=None, listo=None):
         else:
             page.update()
             show_candidates(result)
+
+    def _codigo_cero_es_producto():
+        """0 abre «Producto común», salvo que el local tenga un producto con ese codigo."""
+        p = backend.find_product_by_exact_code_or_name("0")
+        return p is not None and not is_common_product(p)
 
     def offer_create_with_code(code):
         """Código desconocido: avisa y ofrece crear el producto con el código ya cargado."""
@@ -2334,11 +2374,16 @@ def main(page: ft.Page, restore=None, listo=None):
     def after_charge(mesa=None):
         """Tras cobrar: siempre crea un ticket nuevo, nunca reutiliza uno vacio."""
         nonlocal current_ticket_id
-        if tables_mode_on():
-            # La mesa cobrada ya quedo libre; se vuelve a Mostrador (sin ticket suelto fuera de la grilla).
-            current_ticket_id = backend.ticket_for_table(core_config.MOSTRADOR)
-        else:
-            current_ticket_id = backend.create_ticket(new_ticket_name())
+        try:
+            if tables_mode_on():
+                # La mesa cobrada ya quedo libre; se vuelve a Mostrador (sin ticket suelto fuera de la grilla).
+                current_ticket_id = backend.ticket_for_table(core_config.MOSTRADOR)
+            else:
+                current_ticket_id = backend.create_ticket(new_ticket_name())
+        except (core_licencia.SoloLecturaError, ApiError) as exc:
+            if not _is_read_only_error(exc):
+                raise
+            current_ticket_id = None  # 0.2.12: la licencia vencio durante el corte; lo cobrado no queda en pantalla
         stock_bar.visible = False
         refresh_hoy()
         refresh_ui()
@@ -2435,11 +2480,12 @@ def main(page: ft.Page, restore=None, listo=None):
 
         for tf in (nombre, cantidad, precio, costo):
             tf.on_submit = accept
+        dlg.data = {"cancelar_cobro": lambda e: close_dialog(dlg)}
         dlg.actions = [
             ft.FilledButton(
                 "Agregar", on_click=accept, style=_state_style(PRIMARY, PRIMARY_TEXT, radius=10)
             ),
-            ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg), style=ft.ButtonStyle(color=PRIMARY)),
+            ft.TextButton("Cancelar (Esc)", on_click=lambda e: close_dialog(dlg), style=ft.ButtonStyle(color=PRIMARY)),
         ]
         open_dialog(dlg)
 
@@ -3733,7 +3779,13 @@ def main(page: ft.Page, restore=None, listo=None):
 
     # Cierre de turno
     def _close_turn(e=None):
-        turnos_view.close_turn_dialog(page, refresh_hoy, backend)
+        def cerrado():
+            refresh_hoy()
+            if backend.is_remote:
+                paint_conexion()  # el cierre puede quedar por enviar
+            page.update()
+
+        turnos_view.close_turn_dialog(page, cerrado, backend)
 
     close_turn_btn = ft.TextButton(
         "Cerrar turno",
@@ -4252,6 +4304,8 @@ def main(page: ft.Page, restore=None, listo=None):
             return
         if backend.is_remote and not conn["online"]:
             retry_connection()  # la conexion pudo corregirse desde el login
+        if backend.is_remote:
+            enviar_turnos_primero()
         refrescar_modo_remoto()
         paint_session()
         if backend.is_remote:
@@ -4279,7 +4333,42 @@ def main(page: ft.Page, restore=None, listo=None):
         if _preguntar_modo_si_falta():
             return
         _pedir_turno_si_falta()
+        avisar_ticket_a_medias()
         refrescar_insignia_stock()  # sin popup: solo la insignia en Productos
+
+    def enviar_turnos_primero():
+        """Se abrio el programa con un cierre o una apertura de turno por enviar: la Caja 1 tiene que saberlo antes
+        de preguntarle que turno hay, o se venderia en el anterior."""
+        try:
+            if cola_ventas.turnos_por_enviar():
+                envio_ventas.vuelta(backend)
+        except cola_ventas.ColaError:
+            pass  # el aviso de conexion lo muestra
+
+    def avisar_ticket_a_medias():
+        """0.2.12: el programa se cerro con una venta sin cobrar. Se avisa una vez."""
+        tickets = backend.tickets_a_medias() if backend.is_remote else []
+        if not tickets:
+            return
+        lineas = []
+        for t in tickets:
+            lineas.append(f"• {t['nombre']}: {t['n']} producto{'' if t['n'] == 1 else 's'} por {fmt_money(t['total'])}")
+        partes = ["Cuando se cerró el programa había una venta sin cobrar:", *lineas]
+        if any(t["cobrando"] for t in tickets):
+            partes.append("Se estaba cobrando justo en ese momento. Antes de repetirla, revisa en la Caja 1 si quedó.")
+        elif all(t["local"] for t in tickets):
+            partes.append("Esos productos no quedaron guardados. Si la venta sigue, márcalos de nuevo.")
+        else:
+            partes.append("Lo que estaba en la Caja 1 vuelve a aparecer cuando haya conexión. Si lo cobras ahora en "
+                          "un ticket nuevo, elimina después el antiguo para no cobrarlo dos veces.")
+        dlg = ft.AlertDialog(modal=True, bgcolor=WHITE, title=ft.Text("Quedó un ticket a medio armar", color=TEXT),
+                             content=ft.Text("\n".join(partes), color=TEXT, width=440))
+
+        def visto(e):
+            backend.olvidar_tickets_a_medias()
+            close_dialog(dlg)
+        dlg.actions = [ft.FilledButton("Entendido", on_click=visto)]
+        open_dialog(dlg)
 
     def _pedir_turno_si_falta():
         # Fase Y: tras login, si no hay turno abierto, pedir fondo inicial.

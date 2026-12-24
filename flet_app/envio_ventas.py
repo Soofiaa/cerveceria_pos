@@ -1,8 +1,9 @@
-"""Mi POS - Envia a la Caja 1 las ventas hechas sin conexion (0.2.12). Nadie tiene que hacer nada.
+"""Mi POS - Envia a la Caja 1 las ventas y turnos hechos sin conexion (0.2.12). Nadie tiene que hacer nada.
 
 Una venta sale de la cola solo cuando la Caja 1 confirma su numero. Si la respuesta se pierde se manda de
 nuevo con el mismo identificador y la Caja 1 devuelve la original. Una venta con problema no frena a las
-demas: queda guardada, se ve en el aviso y se reintenta sola.
+demas: queda guardada, se ve en el aviso y se reintenta sola. Un turno que no llega si: hasta que la Caja 1 lo
+tenga (o diga que no es suyo) se sigue trabajando en esta caja, para no vender en el turno equivocado.
 """
 
 import sys
@@ -25,30 +26,37 @@ _hilo = None
 
 
 def _enviar(backend):
-    """Envia lo pendiente, en orden. True si la Caja 1 siguio respondiendo hasta el final."""
-    con_problema = set()
+    """Envia lo pendiente, en orden. True si ya se puede volver a trabajar con la Caja 1."""
+    con_problema, repetida = set(), None
     while True:
-        faltan = [p for p in cola.pendientes() if p["op_id"] not in con_problema]
+        faltan = [p for p in cola.por_enviar() if p["op_id"] not in con_problema]
         if not faltan:
             return True
         for p in faltan:
+            venta = p["tipo"] == "venta"
             try:
-                r = backend.registrar_venta_sin_caja1(p["venta"])
+                r = backend.registrar_venta_sin_caja1(p["venta"]) if venta else backend.registrar_turno_sin_caja1(p["evento"])
             except SinConexion as exc:
                 cola.registrar_intento(p["op_id"], exc)
                 if not backend.responde():
                     return False
-                con_problema.add(p["op_id"])  # contesta, pero esta venta le falla
+                if repetida != p["op_id"]:
+                    repetida = p["op_id"]
+                    break  # se perdio la respuesta y la Caja 1 sigue ahi: se repite esta misma, sin perder el orden
                 backend.envio["error"] = str(exc)
+                if not venta:
+                    return False
+                con_problema.add(p["op_id"])  # contesta, pero esta venta le falla
             except ApiError as exc:
                 cola.registrar_intento(p["op_id"], exc)
                 backend.envio["error"] = MSG_VERSION if exc.status == 404 else str(exc)
                 if exc.status in (401, 403, 404):
-                    return True  # no es de esta venta: a todas les pasaria lo mismo
+                    return not cola.turnos_por_enviar()  # no es de esta venta: a todas les pasaria lo mismo
                 con_problema.add(p["op_id"])
             else:
-                cola.confirmar(p["op_id"], r["sale_id"], r.get("avisos") or ())
-                backend.venta_enviada(p["venta"])
+                cola.confirmar(p["op_id"], r["sale_id" if venta else "turno_id"], r.get("avisos") or ())
+                if venta:
+                    backend.venta_enviada(p["venta"])
                 backend.al_cambiar(False)
 
 
@@ -56,7 +64,7 @@ def vuelta(backend):
     """Una pasada: si la Caja 1 responde, recibe lo pendiente y recien despues se vuelve a trabajar con ella."""
     with _una:
         try:
-            n = cola.resumen()["n"]
+            n = cola.resumen()["n"] + cola.turnos_por_enviar()
         except cola.ColaError as exc:
             n, backend.envio["error"] = 0, str(exc)
         if not backend.sin_caja1 and not n:
@@ -76,6 +84,10 @@ def vuelta(backend):
                     return
             backend.volver()
             if n:
+                try:
+                    backend.turno_actual()  # con su numero de la Caja 1, por si se corta de nuevo
+                except (SinConexion, ApiError):
+                    pass
                 copia_auto.actualizar(backend)  # si se corta de nuevo, el stock parte del real
         finally:
             backend.envio["enviando"] = False
