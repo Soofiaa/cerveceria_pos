@@ -398,7 +398,7 @@ class ReportesView(ft.Column):
                 if len(items) > 100:
                     self.lista_compras_container.controls.append(ft.Text(
                         "Mostrando 100: exporta el PDF para ver la lista completa.",
-                        color=self.colors["muted"]))
+                        color=self.colors["secondary"]))
 
         self._page.update()
 
