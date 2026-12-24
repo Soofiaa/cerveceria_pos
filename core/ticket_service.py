@@ -2,7 +2,7 @@
 import sqlite3
 from typing import List, Dict, Optional, Any, Tuple
 from core.db_manager import get_conn, ensure_common_product_exists
-from core.licencia import exigir_escritura
+from core.licencia import exigir_escritura, solo_lectura
 from core import config as core_config
 from core import session
 from core.time_utils import now_local_str
@@ -18,6 +18,12 @@ _SQL_DEPOSITO_LINEA = """
     LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
     WHERE i.ticket_id=?
 """
+
+
+# Ticket sin nada adentro (0.2.11): tocar una mesa le abre un ticket, y eso no la ocupa.
+_SQL_VACIO = """(open_tickets.cliente_fiado_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM open_ticket_items i WHERE i.ticket_id = open_tickets.id)
+    AND NOT EXISTS (SELECT 1 FROM open_ticket_devoluciones_envase d WHERE d.ticket_id = open_tickets.id))"""
 
 
 def deposito_ticket(ticket_id: int) -> int:
@@ -127,6 +133,9 @@ def ticket_for_table(table_name: str) -> int:
         if not row:
             exigir_escritura()  # devolver la mesa existente es lectura; crearla no
         tid = row[0] if row else _insert_ticket(cur, None, table_name)
+        if row and not solo_lectura():
+            # Estaba vacia: «hace N min» cuenta desde que se ocupa, no desde que alguien la toco.
+            cur.execute(f"UPDATE open_tickets SET created_at=? WHERE id=? AND {_SQL_VACIO}", (now_local_str(), tid))
         con.commit()
         return tid
 
@@ -134,13 +143,13 @@ def ticket_for_table(table_name: str) -> int:
 def tables_state() -> List[Dict[str, Any]]:
     session.exigir_no_developer()
     """Estado de cada mesa configurada y de "Mostrador" (siempre al final):
-    {name, ticket_id | None, total, created_at | None}."""
+    {name, ticket_id | None, total, created_at | None, vacia}. `vacia`: sin ticket, o con uno sin nada."""
     from core import config as core_config
 
     names = core_config.get_tables(core_config.load_config()) + [core_config.MOSTRADOR]
     with get_conn() as con:
         rows = con.execute(
-            "SELECT table_name, id, pending_total, created_at FROM open_tickets "
+            f"SELECT table_name, id, pending_total, created_at, {_SQL_VACIO} FROM open_tickets "
             "WHERE table_name IS NOT NULL ORDER BY id DESC"
         ).fetchall()
     by_table = {r[0]: r for r in rows}  # ORDER BY id DESC: gana el ticket mas antiguo si hubiera dos
@@ -148,7 +157,8 @@ def tables_state() -> List[Dict[str, Any]]:
     for n in names:
         r = by_table.get(n)
         out.append({"name": n, "ticket_id": r[1] if r else None,
-                    "total": int(r[2] or 0) if r else 0, "created_at": r[3] if r else None})
+                    "total": int(r[2] or 0) if r else 0, "created_at": r[3] if r else None,
+                    "vacia": bool(r[4]) if r else True})
     return out
 
 def rename_ticket(ticket_id: int, name: Optional[str]) -> None:
@@ -211,8 +221,9 @@ def list_open_tickets() -> List[Dict[str, Any]]:
     session.exigir_no_developer()
     with get_conn() as con:
         cur = con.cursor()
-        cur.execute("""
-            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name, cliente_fiado_id
+        cur.execute(f"""
+            SELECT id, name, created_at, updated_at, pay_method, pending_total, table_name, cliente_fiado_id,
+                   {_SQL_VACIO}
               FROM open_tickets
           ORDER BY updated_at DESC, id DESC
         """)
@@ -226,6 +237,7 @@ def list_open_tickets() -> List[Dict[str, Any]]:
             "pending_total": r[5],
             "table_name": r[6],
             "cliente_fiado_id": r[7],
+            "vacio": bool(r[8]),
         } for r in rows]
 
 def set_ticket_cliente(ticket_id: int, cliente_id: Optional[int]) -> None:

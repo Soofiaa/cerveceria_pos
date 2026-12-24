@@ -47,6 +47,11 @@ def a_relativo(px, lado, total):
     return int(min(1000, max(0, v)))
 
 
+def mesa_ocupada(m):
+    """Con algo en su ticket. Tocar una mesa y salir no la ocupa (una Caja 1 anterior no manda `vacia`)."""
+    return m["ticket_id"] is not None and not m.get("vacia")
+
+
 class MesasView(ft.Column):
     def __init__(self, page, colors, backend, on_open):
         super().__init__(expand=True, spacing=10)
@@ -134,8 +139,8 @@ class MesasView(ft.Column):
         self._update()
 
     def _pintar(self, ctrl, m, nombre, contenido, fila=False):
-        ocupada = m["ticket_id"] is not None
-        actual = ocupada and m["ticket_id"] == self.current_id
+        ocupada = mesa_ocupada(m)
+        actual = m["ticket_id"] is not None and m["ticket_id"] == self.current_id
         ctrl.content = (ft.Row(contenido, spacing=10) if fila else
                         ft.Column(contenido, spacing=0, tight=True,
                                   horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -159,7 +164,7 @@ class MesasView(ft.Column):
         return handler
 
     def _detalle(self, m, size):
-        if m["ticket_id"] is None:
+        if not mesa_ocupada(m):
             return [ft.Text("Libre", color=self.c["secondary"], size=size - 1)]
         return [ft.Text(fmt_money(m["total"]), color=self.c["primary"], weight=ft.FontWeight.W_700, size=size),
                 ft.Text(hace_cuanto(m["created_at"]), color=self.c["secondary"], size=size - 2)]

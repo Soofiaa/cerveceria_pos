@@ -67,7 +67,7 @@ from flet_app.config_view import ConfigView
 from flet_app.envases_view import MOSTRAR_ENVASES  # noqa: E402
 from flet_app.fiados_view import ClientesView  # noqa: E402
 from flet_app.pagos_view import METODOS_COBRO, SelectorPagos  # noqa: E402
-from flet_app.mesas_view import MesasView, hace_cuanto  # noqa: E402
+from flet_app.mesas_view import MesasView, mesa_ocupada, hace_cuanto  # noqa: E402
 from flet_app.compras_view import ComprasView  # noqa: E402
 from flet_app.theme import THEMES, get_theme  # noqa: E402
 
@@ -388,6 +388,11 @@ def hoy_label(total, tickets):
     """Resumen del dia: 'Hoy: $8.277 · 1 venta' / '· 3 ventas'."""
     n = int(tickets or 0)
     return f"Hoy: {fmt_money(total)} · {n} {'venta' if n == 1 else 'ventas'}"
+
+
+def mesa_sin_uso(t):
+    """Ticket de una mesa que solo se toco: sin nada adentro (una Caja 1 anterior no manda `vacio`)."""
+    return bool(t.get("table_name") and t.get("vacio"))
 
 
 def find_empty_ticket(exclude_id=None):
@@ -1391,6 +1396,20 @@ def main(page: ft.Page, restore=None, listo=None):
             return False
         return bool(cfg_now.get("tables_enabled"))
 
+    def sync_modo():
+        """«Dividir cuenta» es solo del Modo restorán (0.2.11). Al pasar a Modo local se suelta la mesa
+        vacia que estaba en pantalla. Sin respuesta de la Caja 1 todo queda como estaba."""
+        nonlocal current_ticket_id
+        try:
+            cfg_now = backend.config() if backend.is_remote else core_config.load_config()
+            mesas = bool(cfg_now.get("tables_enabled"))
+            if dividir_btn.visible and not mesas and current_ticket_id is not None:
+                if any(t["id"] == current_ticket_id and mesa_sin_uso(t) for t in backend.list_open_tickets()):
+                    current_ticket_id = None  # refresh_ui toma un ticket normal
+        except (SinConexion, ApiError):
+            return
+        dividir_btn.visible = mesas
+
     def inicio_en_mesas():
         """Fase AK: pagina inicial "Mesas" de la Caja 1; se ignora si el modo mesas esta apagado."""
         try:
@@ -1419,19 +1438,19 @@ def main(page: ft.Page, restore=None, listo=None):
         state = backend.tables_state()
         cards = []
         for m in state:
-            ocupada = m["ticket_id"] is not None
-            is_current = ocupada and m["ticket_id"] == current_ticket_id
+            ocupada = mesa_ocupada(m)
+            is_current = m["ticket_id"] is not None and m["ticket_id"] == current_ticket_id
             lineas = [ft.Text(m["name"], size=18, weight=ft.FontWeight.BOLD, color=TEXT)]
             if ocupada:
                 lineas.append(ft.Text(fmt_money(m["total"]), color=PRIMARY, font_family=MONO,
                                       weight=ft.FontWeight.W_700, size=14))
                 lineas.append(ft.Text(hace_cuanto(m["created_at"]), color=MUTED, size=12))
             else:
-                lineas.append(ft.Text("Libre", color=MUTED, size=12))
+                lineas.append(ft.Text("Sin productos" if is_current else "Libre", color=MUTED, size=12))
             cards.append(
                 ft.Container(
                     content=ft.Column(lineas, spacing=2, tight=True),
-                    bgcolor=SURFACE2 if ocupada else WHITE,
+                    bgcolor=SURFACE2 if is_current else WHITE,  # rellena, solo la que esta en pantalla
                     border=ft.Border.all(2 if is_current else 1, PRIMARY if (ocupada or is_current) else BORDER),
                     border_radius=12,
                     padding=ft.Padding.symmetric(horizontal=12, vertical=10),
@@ -1464,6 +1483,8 @@ def main(page: ft.Page, restore=None, listo=None):
         for t in open_tickets_now:
             tid = t["id"]
             is_current = tid == current_ticket_id
+            if mesa_sin_uso(t) and not is_current:
+                continue  # mesa que solo se toco en Modo restorán: no hay nada que cobrar
             ticket_list.controls.append(
                 ft.Container(
                     content=ft.Row(
@@ -1532,8 +1553,9 @@ def main(page: ft.Page, restore=None, listo=None):
         if backend.is_remote:
             current_ticket_id = backend.create_ticket(new_ticket_name())
             return current_ticket_id
-        open_tickets = backend.list_open_tickets()
+        open_tickets = [t for t in backend.list_open_tickets() if not mesa_sin_uso(t)]
         if open_tickets:
+            open_tickets.sort(key=lambda t: bool(t.get("table_name")))  # antes un ticket normal que una mesa
             current_ticket_id = open_tickets[0]["id"]
             return current_ticket_id
         current_ticket_id = backend.create_ticket(new_ticket_name())
@@ -1562,7 +1584,7 @@ def main(page: ft.Page, restore=None, listo=None):
                 # La mesa vuelve a libre; se trabaja en Mostrador hasta tocar otra.
                 current_ticket_id = backend.ticket_for_table(core_config.MOSTRADOR)
             else:
-                remaining = backend.list_open_tickets()
+                remaining = [t for t in backend.list_open_tickets() if not mesa_sin_uso(t)]
                 if remaining:
                     current_ticket_id = remaining[0]["id"]
                 else:
@@ -3548,6 +3570,7 @@ def main(page: ft.Page, restore=None, listo=None):
         icon=ft.Icons.CALL_SPLIT,
         on_click=lambda e: open_split_dialog(),
         height=48,
+        visible=False,  # lo decide sync_modo
         style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
     )
     devolver_env_btn = ft.TextButton(
@@ -3761,7 +3784,6 @@ def main(page: ft.Page, restore=None, listo=None):
         fila = top_bar.content
         fila.spacing = (6, 4, 0)[nivel]
         fila.controls[1].width = (24, 8, 2)[nivel]
-        top_bar.padding = ft.Padding.symmetric(horizontal=(16, 12, 8)[nivel], vertical=10)
         user_lbl.visible = nivel == 0
         brand_sub.visible = nivel == 0
         brand_user.visible = nivel > 0
@@ -3769,10 +3791,16 @@ def main(page: ft.Page, restore=None, listo=None):
             b.style = ft.ButtonStyle(color=PRIMARY, padding=ft.Padding.symmetric(horizontal=(12, 10, 7)[nivel]))
         users_btn.icon = None if nivel == 2 else ft.Icons.MANAGE_ACCOUNTS
         cambiar_btn.icon = None if nivel == 2 else ft.Icons.SWITCH_ACCOUNT
-        # Un nombre de negocio o de usuario largo se corta con «…» en vez de empujar los botones afuera.
+        # El nombre del negocio, si es largo, va completo en dos lineas (0.2.11): con letra y margen
+        # menores la barra no crece. El de usuario se corta con «…», sin empujar los botones afuera.
         ancho = (None, 170, 112)[nivel]
         for t in (brand_name, brand_user):
             t.width = ancho if ancho and len(t.value or "") * (8.5 if t is brand_name else 6.2) > ancho else None
+        dos_lineas = brand_name.width is not None
+        brand_name.max_lines = 2 if dos_lineas else 1
+        brand_name.size = (13 if nivel == 1 else 12) if dos_lineas else 16
+        brand_name.style = ft.TextStyle(height=1.15) if dos_lineas else None
+        top_bar.padding = ft.Padding.symmetric(horizontal=(16, 12, 8)[nivel], vertical=6 if dos_lineas else 10)
         conn_corto = conn_badge.content.controls[1]
         conn_corto.value = "Sin conexión con la Caja 1" if nivel == 0 else "Sin conexión"
         conn_corto.visible = nivel < 2
@@ -3858,6 +3886,7 @@ def main(page: ft.Page, restore=None, listo=None):
         ajustar_barra("nombres")
         brand_initial.value = (new_name[:1] or "M").upper()
         nav_mes_btn.visible = tables_mode_on()
+        sync_modo()
         nav_com_btn.visible = core_session.es_admin() and inventario_on(refrescar=True)
         page.update()
 
@@ -4079,6 +4108,7 @@ def main(page: ft.Page, restore=None, listo=None):
         nav_cfg_btn.visible = admin and not dev
         nav_com_btn.visible = admin and not dev and inventario_on()  # Fase AD: compras solo admin; Fase AN: con inventario
         nav_mes_btn.visible = (not dev) and tables_mode_on()
+        sync_modo()
         nav_fia_btn.visible = (not dev) and clientes_visible_inicial
         users_btn.visible = admin and not backend.is_remote  # los usuarios viven en la Caja 1
         ayuda_btn.visible = not dev
@@ -4247,6 +4277,7 @@ def main(page: ft.Page, restore=None, listo=None):
             tickets_box.visible = True
             carga_inicial["pendiente"] = False
             fiados_on(refrescar=True)
+            sync_modo()
             paint_chips_categorias()
             refresh_grid()
             refresh_hoy()
