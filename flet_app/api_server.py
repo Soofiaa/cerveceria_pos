@@ -404,6 +404,24 @@ def create_app():
         """
         return jsonify({"csv": pbs.products_csv_text()})
 
+    @app.post("/api/products/import/preview")
+    def products_import_preview():
+        """Vista previa de importación: solo admin con sesión, no aplica nada."""
+        uid = session.exigir_admin_de(_uid())["id"]
+        rows = _json_body().get("rows")
+        if not isinstance(rows, list):
+            return _err("Faltan las filas del archivo.", 400)
+        return jsonify(pbs.analizar_importacion(rows, user_id=uid))
+
+    @app.post("/api/products/import/apply")
+    def products_import_apply():
+        """Aplica la importación: solo admin con sesión, con respaldo previo."""
+        uid = session.exigir_admin_de(_uid())["id"]
+        rows = _json_body().get("rows")
+        if not isinstance(rows, list):
+            return _err("Faltan las filas del archivo.", 400)
+        return jsonify(pbs.aplicar_importacion(rows, user_id=uid))
+
     @app.get("/api/inventory")
     def inventory():
         cfg = core_config.load_config()

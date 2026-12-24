@@ -79,6 +79,12 @@ class LocalBackend:
         # Caja 1 por API (ApiClient.export_products_csv), sin base local.
         return pbs.export_products_csv(path)
 
+    def importar_productos_preview(self, path):
+        return pbs.analizar_importacion(pbs.leer_filas_importacion(path))
+
+    def importar_productos_aplicar(self, path):
+        return pbs.aplicar_importacion(pbs.leer_filas_importacion(path))
+
     # tickets y lineas
     list_open_tickets = staticmethod(ts.list_open_tickets)
     get_ticket = staticmethod(ts.get_ticket)

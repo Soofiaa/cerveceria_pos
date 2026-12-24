@@ -10,3 +10,6 @@ requests==2.34.2
 cryptography==46.0.3
 # Fase AL: fotos de productos (validar, girar segun EXIF y achicar). Ya venia con fpdf2.
 pillow==13.0.0
+
+# Importar productos desde Excel (.xlsx) en Productos.
+openpyxl==3.1.5
