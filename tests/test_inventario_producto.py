@@ -91,7 +91,7 @@ def test_migracion_columna_e_indices(temp_db):
     assert "lleva_inventario" in cols
     assert {"idx_products_name", "idx_products_barcode",
             "idx_products_category"} <= idx
-    assert version == db_manager.SCHEMA_VERSION == 15
+    assert version == db_manager.SCHEMA_VERSION == 16
     pid = ps.create_product("Nuevo", 1000)  # encendido por defecto
     assert ps.get_product(pid)["lleva_inventario"] is True
 

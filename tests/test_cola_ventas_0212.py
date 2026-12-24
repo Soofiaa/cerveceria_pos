@@ -24,14 +24,15 @@ def venta(**cambios):
         "user_id": 3, "user_nombre": "Seba", "turno_id": 7,
         "lineas": [
             {"product_id": 1, "name": "Bebida", "barcode": "7801", "qty": 2, "sale_mode": "unidad",
-             "unit_price": 1190, "monto_fijo": None, "line_total": 2380},
+             "unit_price": 1190, "monto_fijo": None, "line_total": 2380, "item_id": None},
             {"product_id": 2, "name": "Pan", "barcode": None, "qty": 350, "sale_mode": "peso",
-             "unit_price": 1990, "monto_fijo": None, "line_total": 697},
+             "unit_price": 1990, "monto_fijo": None, "line_total": 697, "item_id": None},
             {"product_id": 2, "name": "Pan", "barcode": None, "qty": 503, "sale_mode": "peso",
-             "unit_price": 1990, "monto_fijo": 1000, "line_total": 1000},
+             "unit_price": 1990, "monto_fijo": 1000, "line_total": 1000, "item_id": None},
         ],
         "subtotal": 4077, "redondeo": 3, "total": 4080, "pay_method": "efectivo",
         "monto_efectivo": None, "monto_tarjeta": None, "desfase_s": 0,
+        "turno_abierto_en": "2026-12-24 09:00:00", "ticket": None,
     }
     v.update(cambios)
     return v

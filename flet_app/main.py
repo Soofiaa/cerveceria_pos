@@ -40,7 +40,7 @@ import flet as ft
 # Reutilizar core/ del repo (el padre de flet_app/).
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core import copia_caja1  # noqa: E402
+from core import cola_ventas, copia_caja1  # noqa: E402
 from core import config as core_config  # noqa: E402
 from core import dte_service as core_dte  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
@@ -55,8 +55,9 @@ from core.venta_peso import (  # noqa: E402
     total_peso,
 )
 from flet_app import boletas as bol  # noqa: E402
-from flet_app.api_client import ApiError, SinConexion  # noqa: E402
+from flet_app.api_client import ApiError, RespuestaPerdida, SinConexion  # noqa: E402
 from flet_app.backend import LocalBackend, make_backend  # noqa: E402
+from flet_app import envio_ventas, sin_caja1  # noqa: E402
 from flet_app.backend import inventario_enabled as backend_inventario_enabled  # noqa: E402
 from flet_app.backend import propina_enabled as backend_propina_enabled  # noqa: E402
 from flet_app.intencion import Intencion  # noqa: E402
@@ -577,7 +578,10 @@ def monto_preview(neto, filas):
 
 def charge_summary(sale_id, method, change, warnings):
     """Aviso final: 'Venta N cobrada. Vuelto: $800. Stock negativo: P1'."""
-    parts = [f"Venta {sale_id} fiada." if method == "fiado" else f"Venta {sale_id} cobrada."]
+    if isinstance(sale_id, str):  # sin conexion: todavia no tiene numero
+        parts = ["Venta cobrada y guardada en esta caja. Se envía sola a la Caja 1 cuando vuelva la conexión."]
+    else:
+        parts = [f"Venta {sale_id} fiada." if method == "fiado" else f"Venta {sale_id} cobrada."]
     if method == "efectivo":
         parts.append(f"Vuelto: {fmt_money(change)}.")
     if warnings:
@@ -627,9 +631,12 @@ def _caps(text):
 
 
 def start_copia_if_needed():
-    """Caja adicional: mantiene al dia la copia de productos (0.2.12). En la Caja 1 no hace nada."""
+    """Caja adicional: mantiene al dia la copia de productos y envia solas las ventas hechas sin conexion
+    (0.2.12). En la Caja 1 no hace nada."""
     if backend.is_remote:
         copia_auto.iniciar(lambda: backend)
+        envio_ventas.iniciar(lambda: backend)
+        backend.al_vender = envio_ventas.despertar
 
 
 # ---------- Servidor de la Caja 1 ----------
@@ -803,8 +810,8 @@ def main(page: ft.Page, restore=None, listo=None):
         padding=ft.Padding.symmetric(vertical=22),
         visible=False,
     )
-    # Estado de la conexion con la Caja 1 (solo modo cliente). Sin conexion no
-    # se vende: no hay cola de ventas offline en esta fase.
+    # Estado de la conexion con la Caja 1 (solo modo cliente). `online` es si se puede vender: con la Caja 1
+    # o, sin ella, con la copia de esta caja (0.2.12, flet_app/sin_caja1.py).
     conn = {"online": True}
     conn_text = ft.Text("", color=ERROR, weight=ft.FontWeight.W_600, expand=True)
     conn_badge = ft.Container(
@@ -820,6 +827,8 @@ def main(page: ft.Page, restore=None, listo=None):
         content=ft.Row(
             [ft.Icon(ft.Icons.WIFI_OFF, color=ERROR, size=20), conn_text,
              ft.TextButton("Reintentar", on_click=lambda e: retry_connection(),
+                           style=ft.ButtonStyle(color=ERROR)),
+             ft.TextButton("Entendido", visible=False, on_click=lambda e: avisos_vistos(),
                            style=ft.ButtonStyle(color=ERROR))],
             spacing=8,
         ),
@@ -885,6 +894,8 @@ def main(page: ft.Page, restore=None, listo=None):
 
     def _desc_actual(subtotal, tid=None):
         """(descuento | None, mensaje, estado): None = invalido, bloquea Cobrar."""
+        if basica(tid):  # el elegido queda anotado por si vuelve la Caja 1
+            return 0, "", {"chip": "sin", "valor": "", "motivo": "", "pin": ""}
         estado = _desc_estado(tid)
         tipo, valor = _desc_tipo_valor(estado)
         descuento, msg = descuento_preview(subtotal, tipo, valor)
@@ -902,8 +913,8 @@ def main(page: ft.Page, restore=None, listo=None):
 
     def paint_descuento_card():
         estado = _desc_estado()
-        chip = estado.get("chip") or "sin"
-        sin_escribir = read_only() or not conn["online"]
+        chip = "sin" if basica() else estado.get("chip") or "sin"
+        sin_escribir = read_only() or not conn["online"] or basica()
         for key, cont in desc_chips.items():
             elegido = key == chip
             cont.bgcolor = SURFACE2 if elegido else WHITE
@@ -923,8 +934,8 @@ def main(page: ft.Page, restore=None, listo=None):
         for campo in (desc_valor_card, desc_motivo_card, desc_pin_card):
             campo.disabled = sin_escribir
         descuento, msg, _e = _desc_actual(desc_ui["subtotal"])
-        desc_error_card.value = msg if descuento is None else ""
-        desc_error_card.visible = descuento is None and bool(msg)
+        desc_error_card.value = f"{motivo_basica()}, sin descuento." if basica() else msg if descuento is None else ""
+        desc_error_card.visible = bool(desc_error_card.value)
 
     def paint_total_descuento():
         """Total neto, linea verde de descuento y texto/estado de Cobrar."""
@@ -946,11 +957,11 @@ def main(page: ft.Page, restore=None, listo=None):
         bloqueado = (not desc_ui["hay_items"] or not conn["online"] or read_only()
                      or _desc_bloquea(subtotal))
         cobrar_btn.disabled = bloqueado
-        dividir_btn.disabled = bloqueado or neto < 0
+        dividir_btn.disabled = bloqueado or neto < 0 or basica()
         # Fiar es dejar pendiente, no cobrar: su propio boton, con el mismo neto y los mismos bloqueos.
         fiar_btn.content.value = f"Dejar fiado {fmt_money(neto)}"
         fiar_btn.visible = desc_ui["hay_items"] and neto > 0 and fiados_on()
-        fiar_btn.disabled = bloqueado
+        fiar_btn.disabled = bloqueado or basica()
 
     def aplicar_descuento_ui():
         paint_descuento_card()
@@ -958,7 +969,7 @@ def main(page: ft.Page, restore=None, listo=None):
         page.update()
 
     def elegir_desc_chip(chip):
-        if read_only() or not conn["online"] or current_ticket_id is None:
+        if read_only() or not conn["online"] or current_ticket_id is None or basica():
             return
         estado = _desc_estado()
         estado["chip"] = chip
@@ -1028,7 +1039,7 @@ def main(page: ft.Page, restore=None, listo=None):
 
     def paint_cliente_row():
         cliente = cliente_state["cliente"]
-        sin_escribir = read_only() or not conn["online"]
+        sin_escribir = read_only() or not conn["online"] or basica()
         cliente_nombre.value = cliente["nombre"] if cliente else ""
         cliente_nombre.visible = cliente is not None
         saldo = int(cliente.get("saldo") or 0) if cliente else 0
@@ -1326,20 +1337,113 @@ def main(page: ft.Page, restore=None, listo=None):
         """Marca la caja como sin conexion: muestra el aviso y bloquea el cobro.
 
         `reason` explica una causa distinta de la red caida (por ejemplo, clave incorrecta)."""
+        if not reason and backend.is_remote and backend.activar_sin_caja1():
+            set_online()  # 0.2.12: se sigue vendiendo con la copia de esta caja
+            return
         conn["online"] = False
         conn_text.value = reason or "Sin conexión con la Caja 1. No se puede vender hasta que vuelva."
         if not reason and backend.is_remote:
-            falta = copia_caja1.estado(backend.origen)["motivo"]
+            falta = backend.motivo_no_vende()
             conn_text.value += f" {falta}" if falta else ""
         conn_bar.visible = True
         conn_badge.visible = True
+        conn_bar.content.controls[2].visible, conn_bar.content.controls[3].visible = True, False
         cobrar_btn.disabled = dividir_btn.disabled = fiar_btn.disabled = True
+
+    def basica(tid=None):
+        """Solo venta basica: no esta la Caja 1, o este ticket se toco sin ella."""
+        return backend.is_remote and backend.venta_basica(current_ticket_id if tid is None else tid)
+
+    def motivo_basica():
+        return sin_caja1.SIN if backend.sin_caja1 else "Ticket armado sin conexión: solo venta básica"
+
+    def _por_enviar(n):
+        return f"{n} venta por enviar" if n == 1 else f"{n} ventas por enviar"
+
+    def paint_conexion():
+        """Aviso fijo: vendiendo sin la Caja 1, enviando lo pendiente o algo que revisar."""
+        try:
+            n, avisos = cola_ventas.resumen()["n"], cola_ventas.avisos()
+        except cola_ventas.ColaError as exc:
+            n, avisos = 0, [str(exc)]
+        sin, envio, partes = backend.sin_caja1, backend.envio, []
+        if envio["enviando"]:
+            partes.append(f"Volvió la Caja 1: enviando solas las ventas · {_por_enviar(n)}.")
+        elif sin:
+            estado = copia_caja1.estado(backend.origen)
+            partes.append(f"Sin conexión con la Caja 1: vendiendo igual · {_por_enviar(n)}.")
+            if estado["disponible"]:
+                partes.append(f"Productos y precios de las {estado['comprobada_en']:%H:%M del %d-%m}"
+                              + (", una copia antigua: algún precio puede haber cambiado" if estado["antigua"] else "")
+                              + ". El stock es estimado. Sin fiado, mesas, descuento ni propina hasta que vuelva.")
+        elif n:
+            partes.append(f"{_por_enviar(n)}. Se reintenta solo.")
+        if n and envio["error"] and not envio["enviando"]:
+            partes.append(f"No se pudo enviar: {envio['error']}")
+        if avisos:
+            partes.append("Revisa: " + " ".join(avisos))
+        conn_text.value = "\n".join(partes)
+        conn_bar.visible = bool(partes)
+        conn_badge.visible = sin
+        conn_bar.content.controls[2].visible = sin
+        conn_bar.content.controls[3].visible = bool(avisos)
+
+    def avisos_vistos():
+        cola_ventas.marcar_avisos_vistos()
+        paint_conexion()
+        page.update()
+
+    def paint_basica():
+        """Lo que no se puede hacer sin la Caja 1 queda apagado y dice por que."""
+        on, motivo = basica(), None
+        if on:
+            motivo = motivo_basica()
+        for b in (common_btn, dividir_btn, fiar_btn, cliente_elegir_btn, cliente_nuevo_btn, cliente_buscar_btn,
+                  cliente_quitar_btn):
+            b.opacity = .4 if on else 1  # su color es fijo: sin esto, apagados se ven encendidos
+            b.tooltip = motivo or ("Buscar cliente" if b is cliente_buscar_btn else None)
+        common_btn.disabled = read_only() or on
+        for b in (caja_mov_btn, close_turn_btn, cambiar_btn):  # no dependen del ticket
+            b.disabled = backend.sin_caja1
+            b.opacity = .4 if backend.sin_caja1 else 1
+            b.tooltip = sin_caja1.SIN if backend.sin_caja1 else None
+        paint_cliente_row()
+
+    def avisar_cambio_caja1(volvio):
+        """El envio corre en su propio hilo; la pantalla se toca solo desde el suyo."""
+        if threading.current_thread().name != envio_ventas.HILO:
+            al_cambiar_caja1(volvio)
+            return
+
+        async def pintar():
+            try:
+                al_cambiar_caja1(volvio)
+            except Exception as exc:  # noqa: BLE001 - un repintado no puede cortar el envio
+                print(f"No se repintó el aviso de conexión: {exc!r}", file=sys.stderr)
+
+        page.run_task(pintar)
+
+    def al_cambiar_caja1(volvio):
+        """Avance de la sincronizacion y vuelta de la Caja 1."""
+        if volvio:
+            set_online()
+            if current_view["name"] == "pos":
+                paint_chips_categorias(soltar_sin_chip=True)
+                refresh_grid()
+                sync_modo()
+                refresh_ui()
+        elif conn["online"]:
+            paint_conexion()
+            paint_basica()
+        page.update()
 
     def set_online():
         volvio = not conn["online"]
         conn["online"] = True
-        conn_bar.visible = False
-        conn_badge.visible = False
+        if backend.is_remote:
+            paint_conexion()
+        else:
+            conn_bar.visible = conn_badge.visible = False
         if volvio:  # 0.2.9: sin esto el resumen quedaba en «Hoy: sin conexión» hasta la venta siguiente
             refresh_hoy()
 
@@ -1404,7 +1508,8 @@ def main(page: ft.Page, restore=None, listo=None):
             cfg_now = backend.config() if backend.is_remote else core_config.load_config()
         except (SinConexion, ApiError):
             return False
-        return bool(cfg_now.get("tables_enabled"))
+        # Sin la Caja 1 no hay mesas: se trabaja con tickets sueltos.
+        return bool(cfg_now.get("tables_enabled")) and not (backend.is_remote and backend.sin_caja1)
 
     def sync_modo():
         """«Dividir cuenta» es solo del Modo restorán (0.2.11). Al pasar a Modo local se suelta la mesa
@@ -1413,6 +1518,8 @@ def main(page: ft.Page, restore=None, listo=None):
         try:
             cfg_now = backend.config() if backend.is_remote else core_config.load_config()
             mesas = bool(cfg_now.get("tables_enabled"))
+            if backend.is_remote and backend.sin_caja1:
+                return
             if dividir_btn.visible and not mesas and current_ticket_id is not None:
                 if any(t["id"] == current_ticket_id and mesa_sin_uso(t) for t in backend.list_open_tickets()):
                     current_ticket_id = None  # refresh_ui toma un ticket normal
@@ -1822,6 +1929,8 @@ def main(page: ft.Page, restore=None, listo=None):
         desc_ui.update(subtotal=subtotal, env_neto=env_state["neto"], hay_items=bool(items))
         paint_descuento_card()
         paint_total_descuento()
+        if backend.is_remote:
+            paint_basica()
         # Fase AE: unidades y kilos por separado ("3 + 0,500 kg"), nunca sumados.
         items_lbl.value = resumen_cantidades(items)
         current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
@@ -1941,7 +2050,8 @@ def main(page: ft.Page, restore=None, listo=None):
             low = con_stock and int(p.get("min_stock") or 0) > 0 and stock <= int(p.get("min_stock") or 0)
             code = (p.get("barcode") or "").strip()
             modo = p.get("sale_mode") or UNIDAD
-            partes = (([f"Cód. {code}"] if code else []) + ([f"Stock {fmt_qty(stock, modo)}"] if con_stock else [])
+            partes = (([f"Cód. {code}"] if code else []) + ([f"Stock {'aprox. ' if p.get('stock_estimado') else ''}{fmt_qty(stock, modo)}"]
+                         if con_stock else [])
                       + (["Pack"] if p.get("es_pack") else []))
             sub = " · ".join(partes)
             price_row = [
@@ -2765,7 +2875,7 @@ def main(page: ft.Page, restore=None, listo=None):
 
             estado_desc = _desc_estado(tid)
             desc_resumen = ft.Text("", color=TEXT, font_family=MONO)
-            propina_on = backend_propina_enabled(backend)
+            propina_on = backend_propina_enabled(backend) and not basica(tid)
             propina_campo = ft.TextField(
                 label="Propina (sugerida 10%, editable)", visible=propina_on,
                 value=sugerencia_propina(subtotal_productos, tid) if propina_on else "0",
@@ -2955,13 +3065,22 @@ def main(page: ft.Page, restore=None, listo=None):
                     # la conexion la cajera revisa antes de cobrar de nuevo.
                     close_dialog(dlg)
                     set_offline()
-                    show_message(
-                        "Se perdió la conexión con la Caja 1 mientras se cobraba. "
-                        "Revisa en la Caja 1 si la venta quedó registrada antes de cobrar de nuevo."
-                    )
-                    page.update()
+                    if not isinstance(exc, RespuestaPerdida) and backend.sin_caja1:
+                        show_message(f"No se cobró. {sin_caja1.MSG_BASICA} Toca Cobrar de nuevo para seguir.")
+                    elif backend.en_duda(tid):
+                        show_message(
+                            "Se perdió la conexión con la Caja 1 mientras se cobraba y no se supo si la venta quedó. "
+                            "No la cobres de nuevo: el ticket queda apartado. Cuando vuelva la conexión, si no "
+                            "quedó cobrada, el ticket aparece otra vez en la lista.")
+                    else:
+                        show_message(
+                            "Se perdió la conexión con la Caja 1 mientras se cobraba. "
+                            "Revisa en la Caja 1 si la venta quedó registrada antes de cobrar de nuevo."
+                        )
+                    refresh_ui()
                     return
-                except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
+                except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError,
+                        cola_ventas.ColaError) as exc:
                     state["charging"] = False
                     estado_desc["pin"] = ""  # el PIN no queda escrito tras un rechazo
                     if op is not None and not op.dudosa:  # contesto: no se cobro, se puede corregir
@@ -4253,6 +4372,9 @@ def main(page: ft.Page, restore=None, listo=None):
                     break
 
     page.on_keyboard_event = _atajos_teclado
+    if backend.is_remote:
+        backend.en_venta = lambda: current_view["name"] in ("pos", "mesas")
+        backend.al_cambiar = avisar_cambio_caja1
 
     def change_user(e=None):
         # No cerrar la sesion todavia: si cancela, sigue como estaba.
@@ -4304,6 +4426,9 @@ def main(page: ft.Page, restore=None, listo=None):
             async def salir():
                 await show_view(name)
             vistas["config"].confirmar_salida(salir)
+            return
+        if backend.is_remote and backend.sin_caja1 and name not in ("pos", "config"):
+            show_message(f"{sin_caja1.SIN}: esta sección se abre cuando vuelva. Mientras tanto se puede vender en POS.")
             return
         # Clic responde al tiro: se pinta la pestaña y se cede el control
         # antes de cargar la vista (ninguna precarga el catálogo completo).

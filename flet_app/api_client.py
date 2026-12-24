@@ -4,9 +4,9 @@ Expone los mismos metodos que usa el POS de core/ (productos, tickets,
 lineas, cobro), pero llamando a la API en vez de abrir una base local. En
 modo cliente la app no usa ni crea ninguna base: todo pasa por aqui.
 
-Sin conexion: cualquier fallo de red lanza SinConexion. No hay cola de
-ventas offline en esta fase: quien llama debe avisar y no seguir (en
-particular, nunca cobrar).
+Sin conexion: cualquier fallo de red lanza SinConexion. La venta basica
+sigue en flet_app/sin_caja1.py (0.2.12); para todo lo demas, quien llama
+debe avisar y no seguir.
 """
 
 import base64

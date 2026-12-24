@@ -195,7 +195,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 15  # 15: propina por pagador, propina devuelta y medios del cierre; 14: operaciones_api (identificador por operacion); 13: monto fijo por peso; 12: inventario por producto; 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente; 11: reembolsos de anulacion en movimientos_caja
+SCHEMA_VERSION = 16  # 16: sales.op_id (venta registrada una sola vez, sin plazo); 15: propina por pagador, propina devuelta y medios del cierre; 14: operaciones_api (identificador por operacion); 13: monto fijo por peso; 12: inventario por producto; 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente; 11: reembolsos de anulacion en movimientos_caja
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -882,6 +882,16 @@ def migrate_operaciones_api():
         con.commit()
 
 
+def migrate_ventas_op_id():
+    """0.2.12: identificador de la operacion que creo cada venta. operaciones_api se poda a los 30 dias; aqui
+    queda para siempre, porque una venta sin conexion puede llegar mucho despues. Idempotente."""
+    with get_conn() as con:
+        if not _column_exists(con, "sales", "op_id"):
+            con.execute("ALTER TABLE sales ADD COLUMN op_id TEXT")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_op_id ON sales(op_id) WHERE op_id IS NOT NULL")
+        con.commit()
+
+
 def migrate_propina():
     """Propina opcional: sales.propina aparte del total de productos. Idempotente."""
     with get_conn() as con:
@@ -1343,6 +1353,7 @@ def migrar():
     migrate_monto_fijo_peso()
     migrate_operaciones_api()
     migrate_propina_por_medio()
+    migrate_ventas_op_id()
 
     ensure_common_product_exists()
     with get_conn() as con:

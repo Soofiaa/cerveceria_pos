@@ -50,6 +50,7 @@ from core import report_service as rs
 from core import sales_service as ss
 from core import session
 from core import turno_service
+from core import ventas_sin_caja1
 from core import ticket_service as ts
 from core import user_service
 from flet_app.multicaja import ensure_api_session_secret, ensure_api_token, ensure_inventory_key
@@ -429,6 +430,7 @@ def create_app():
             # Fase AN: la caja cliente esconde compras, stock y avisos igual que la Caja 1.
             "inventario_enabled": core_config.inventario_enabled(cfg),
             "propina_enabled": core_config.propina_enabled(cfg),
+            "envases_enabled": core_config.envases_enabled(cfg),  # sin conexion no se cobra el deposito
             "tables": core_config.get_tables(cfg),
             # Fase AK: la caja cliente abre en la misma pagina y ve el mismo diagrama (no lo edita).
             "pagina_inicial": "mesas" if cfg.get("pagina_inicial") == "mesas" else "productos",
@@ -912,8 +914,24 @@ def create_app():
                 pin_admin=pin_admin, seleccion=seleccion, propina=propina)
         except (ValueError,) as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
+        ss.anotar_operacion(sale_id, request.headers.get("X-Operacion-Id"))
         operaciones.tras_confirmar(dte.tras_cobro, sale_id)  # emite la Caja 1, nunca la caja cliente
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
+
+    @app.post("/api/ventas/sin-conexion")
+    def venta_sin_conexion():
+        """0.2.12: venta que una caja adicional ya cobro sin esta Caja 1. El identificador va en la venta:
+        repetirla devuelve la original. No revisa licencia, stock ni turno abierto: la plata ya se recibio."""
+        _exigir_usuario()
+        try:
+            res = ventas_sin_caja1.registrar(_json_body().get("venta"))
+        except ventas_sin_caja1.VentaAjena as exc:
+            return _err(str(exc), 409)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        if not res["ya_estaba"]:
+            dte.tras_cobro(res["sale_id"])
+        return jsonify(res), 200 if res["ya_estaba"] else 201
 
     @app.post("/api/tickets/<int:ticket_id>/charge_por_monto")
     @una_vez()
@@ -955,6 +973,7 @@ def create_app():
                 pin_admin=pin_admin, propina=propina)
         except ValueError as exc:  # faltan o sobran pesos, ticket cambio, sin items
             return _err(str(exc), 409)
+        ss.anotar_operacion(sale_id, request.headers.get("X-Operacion-Id"))
         operaciones.tras_confirmar(dte.tras_cobro, sale_id)
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
 

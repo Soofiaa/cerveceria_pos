@@ -99,13 +99,14 @@ def test_subcuenta_con_otros_datos_es_conflicto_y_el_pin_no_queda_en_la_base(red
     assert exc.value.codigo == "operacion_conflicto" and _n("SELECT COUNT(*) FROM sales") == 1
 
 
-def test_cobro_completo_sin_identificador_sigue_igual(red, remota):  # noqa: F811
+def test_cobro_completo_lleva_identificador_y_no_se_repite(red, remota):  # noqa: F811
     _pid, tid, _sel = _ticket(remota)
     remota.cobrar(tid, "efectivo", expected_total=30000)
     with pytest.raises(ApiError) as exc:
         remota.cobrar(tid, "efectivo", expected_total=30000)
     assert exc.value.status == 404 and _n("SELECT COUNT(*) FROM sales") == 1
-    assert _n("SELECT COUNT(*) FROM operaciones_api") == 0
+    # 0.2.12: tambien el cobro completo lleva identificador, para reconocerlo si llega por la cola.
+    assert _n("SELECT COUNT(*) FROM operaciones_api") == 1 == _n("SELECT COUNT(*) FROM sales WHERE op_id IS NOT NULL")
 
 
 # ---------- 2. reloj adelantado ----------

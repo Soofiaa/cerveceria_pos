@@ -381,7 +381,7 @@ def test_esquema_15_migra_una_base_14_sin_perder_datos_y_dos_veces(local):
     con.close()
     for _ in range(2):
         db_manager.bootstrap()
-        assert _n("PRAGMA user_version") == db_manager.SCHEMA_VERSION == 15
+        assert _n("PRAGMA user_version") == db_manager.SCHEMA_VERSION == 16
         assert _q("SELECT id, total, propina FROM sales") == ventas
         assert _q("SELECT propina FROM devoluciones") == [(0,)]
         assert _n("SELECT COUNT(medios_cierre) FROM turnos") == 0

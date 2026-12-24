@@ -241,6 +241,27 @@ def build_receipt(sale_id, received=None, cfg=None):
     return data
 
 
+def receipt_sin_caja1(venta, cfg, received=None):
+    """build_receipt() de una venta hecha sin conexion (core/cola_ventas.py), con los datos de la copia."""
+    total, method = venta["total"], venta["pay_method"]
+    data = {
+        "business_name": str(cfg.get("business_name") or "Mi POS").strip() or "Mi POS",
+        "rut": fmt_rut(cfg.get("rut")) if cfg.get("comprobante_rut", True) else "",
+        "address": str(cfg.get("address") or "").strip(), "phone": str(cfg.get("phone") or "").strip(),
+        "sale_id": None, "created_at": venta["fecha"],
+        "items": [{k: ln[k] for k in ("name", "qty", "unit_price", "line_total", "sale_mode")} for ln in venta["lineas"]],
+        "subtotal": venta["subtotal"], "descuento": 0, "descuento_motivo": None, "redondeo": venta["redondeo"],
+        "deposito_envases": 0, "devolucion_envases": 0, "propina": 0, "total": total,
+        "pay_method": method, "pay_label": PAY_LABELS[method], "received": None, "change": None, "pagos": [],
+        "mixto": ([["Efectivo", venta["monto_efectivo"]], ["Tarjeta", venta["monto_tarjeta"]]]
+                  if method == "mixto" else []),
+        "dte_estado": None, "dte_folio": None,
+    }
+    if method == "efectivo" and received is not None and int(received) >= total:
+        data.update(received=int(received), change=int(received) - total)
+    return data
+
+
 def _juntar(partes, cols):
     """Une los datos del negocio con « · »; si no caben, baja de linea entre dato y dato."""
     lineas = []

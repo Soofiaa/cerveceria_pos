@@ -23,8 +23,10 @@ from core.venta_peso import SALE_MODES, line_total
 MEDIOS = ("efectivo", "debito", "credito", "transferencia", "mixto")
 
 _CAMPOS = {"op_id", "fecha", "caja_id", "caja_nombre", "user_id", "user_nombre", "turno_id", "lineas", "subtotal",
-           "redondeo", "total", "pay_method", "monto_efectivo", "monto_tarjeta", "desfase_s"}
-_CAMPOS_LINEA = {"product_id", "name", "barcode", "qty", "sale_mode", "unit_price", "monto_fijo", "line_total"}
+           "redondeo", "total", "pay_method", "monto_efectivo", "monto_tarjeta", "desfase_s", "turno_abierto_en",
+           "ticket"}
+_CAMPOS_LINEA = {"product_id", "name", "barcode", "qty", "sale_mode", "unit_price", "monto_fijo", "line_total",
+                 "item_id"}
 
 _ESQUEMA = """
 CREATE TABLE IF NOT EXISTS ventas (
@@ -39,6 +41,7 @@ CREATE TABLE IF NOT EXISTS ventas (
   ultimo_error TEXT,
   sale_id INTEGER,
   enviada_en TEXT,
+  aviso TEXT,
   CHECK ((sale_id IS NULL) = (enviada_en IS NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_ventas_pendientes ON ventas(id) WHERE sale_id IS NULL;
@@ -104,8 +107,26 @@ def _entero(d, campo, minimo=None):
     return v
 
 
+def _validar_ticket(t):
+    if not isinstance(t, dict) or set(t) != {"id", "creado", "items", "dudosas"} or not (
+            t["creado"] is None or isinstance(t["creado"], str)):
+        raise ValueError("Venta inválida: ticket.")
+    _entero(t, "id", 1)
+    for i in t["items"]:
+        for campo in ("item_id", "product_id", "qty"):
+            _entero(i, campo, 1)
+    for d in t["dudosas"]:
+        for campo in ("product_id", "qty"):
+            _entero(d, campo, 1)
+
+
 def validar(venta):
-    """Lo que entra a la cola tiene que cuadrar al peso: despues nadie lo puede corregir."""
+    """Lo que entra a la cola tiene que cuadrar al peso: despues nadie lo puede corregir.
+
+    ticket: None, o el ticket de la Caja 1 que se termino de cobrar aqui: {id, creado: su hora
+    de apertura (los numeros de ticket se reutilizan), items: lo que tenia al cortarse [{item_id, product_id, qty}], dudosas: lo que se envio justo en el corte [{product_id, qty}]}."""
+    if not isinstance(venta, dict):
+        raise ValueError("Venta inválida.")
     if set(venta) != _CAMPOS:
         raise ValueError(f"Venta inválida: campos {sorted(set(venta) ^ _CAMPOS)}.")
     if not isinstance(venta["op_id"], str) or not ID_RE.fullmatch(venta["op_id"]):
@@ -116,6 +137,10 @@ def validar(venta):
         raise ValueError("Venta inválida: fecha.") from None
     if not venta["caja_id"]:
         raise ValueError("Venta inválida: caja_id.")
+    if not isinstance(venta["turno_abierto_en"], str) or not venta["turno_abierto_en"]:
+        raise ValueError("Venta inválida: turno_abierto_en.")
+    if venta["ticket"] is not None:
+        _validar_ticket(venta["ticket"])
     _entero(venta, "user_id", 1)
     _entero(venta, "turno_id", 1)
     _entero(venta, "desfase_s")
@@ -126,6 +151,8 @@ def validar(venta):
         if set(ln) != _CAMPOS_LINEA or not ln["name"] or ln["sale_mode"] not in SALE_MODES:
             raise ValueError("Venta inválida: línea.")
         _entero(ln, "product_id", 1)
+        if ln["item_id"] is not None:
+            _entero(ln, "item_id", 1)
         esperado = line_total(_entero(ln, "qty", 1), _entero(ln, "unit_price", 0), ln["sale_mode"])
         if ln["monto_fijo"] is not None:
             esperado = _entero(ln, "monto_fijo", 1)
@@ -145,7 +172,7 @@ def validar(venta):
         raise ValueError("Venta inválida: montos de un pago mixto.")
 
 
-_COLS = "id, op_id, origen, datos, guardada_en, intentos, ultimo_error, sale_id, enviada_en"
+_COLS = "id, op_id, origen, datos, guardada_en, intentos, ultimo_error, sale_id, enviada_en, aviso"
 
 
 def _fila(r):
@@ -206,16 +233,30 @@ def registrar_intento(op_id, error):
                     (str(error)[:300], op_id))
 
 
-def confirmar(op_id, sale_id):
-    """La Caja 1 respondio que la venta quedo con el numero `sale_id`. Unica salida de la cola."""
+def confirmar(op_id, sale_id, avisos=()):
+    """La Caja 1 respondio que la venta quedo con el numero `sale_id`. Unica salida de la cola.
+    avisos: lo que conviene revisar; se guardan hasta que alguien los vea."""
     with _base("No se pudo anotar que la Caja 1 recibió la venta.") as con:
         con.execute("BEGIN IMMEDIATE")
         fila = _por_id(con, op_id)
         if fila is not None and fila["sale_id"] is None:
-            con.execute("UPDATE ventas SET sale_id=?, enviada_en=?, ultimo_error=NULL WHERE op_id=?",
-                        (int(sale_id), now_local_str(), op_id))
+            con.execute("UPDATE ventas SET sale_id=?, enviada_en=?, ultimo_error=NULL, aviso=? WHERE op_id=?",
+                        (int(sale_id), now_local_str(), "\n".join(avisos) or None, op_id))
             return
     if fila is None:
         raise ColaError("Esa venta no está en la lista de esta caja.")
     if fila["sale_id"] != int(sale_id):
         raise ColaError("Esa venta ya estaba confirmada con otro número.")
+
+
+def avisos():
+    """Avisos de ventas ya enviadas que nadie ha marcado como vistos."""
+    if not os.path.exists(ruta()):
+        return []
+    with _base() as con:
+        return [r[0] for r in con.execute("SELECT aviso FROM ventas WHERE aviso IS NOT NULL ORDER BY id")]
+
+
+def marcar_avisos_vistos():
+    with _base() as con:
+        con.execute("UPDATE ventas SET aviso=NULL WHERE aviso IS NOT NULL")

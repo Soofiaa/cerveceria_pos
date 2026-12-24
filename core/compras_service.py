@@ -60,9 +60,10 @@ def aviso_costo(nombre: str, costo: int, precio: int, sale_mode: str) -> Optiona
 
 def mover_stock(cur, product_id: int, delta: int, tipo: str, user_id: Optional[int] = None,
                 motivo: Optional[str] = None, costo: Optional[int] = None,
-                ref_tipo: Optional[str] = None, ref_id: Optional[int] = None) -> int:
+                ref_tipo: Optional[str] = None, ref_id: Optional[int] = None, fecha: Optional[str] = None) -> int:
     """Suma delta al stock y deja su movimiento con el saldo resultante. Usa la
     transaccion de quien llama (no hace commit). Devuelve el saldo.
+    fecha: cuando ocurrio, si no es ahora (venta hecha sin conexion).
     Producto sin inventario («Llevar inventario» apagado): no se mueve ni
     deja kardex; el stock guardado queda intacto para cuando se encienda."""
     fila = cur.execute("SELECT stock, COALESCE(lleva_inventario, 1) FROM products WHERE id=?",
@@ -75,7 +76,7 @@ def mover_stock(cur, product_id: int, delta: int, tipo: str, user_id: Optional[i
         INSERT INTO movimientos_stock (product_id, creado_en, user_id, tipo, qty, saldo, costo_unitario, motivo,
                                        ref_tipo, ref_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (product_id, now_local_str(), user_id, tipo, int(delta), saldo, costo, motivo, ref_tipo, ref_id))
+    """, (product_id, fecha or now_local_str(), user_id, tipo, int(delta), saldo, costo, motivo, ref_tipo, ref_id))
     return saldo
 
 

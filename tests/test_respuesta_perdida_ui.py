@@ -393,10 +393,10 @@ def test_cobro_con_respuesta_perdida_sigue_sin_duplicar(red, remota):
     tid = remota.create_ticket()
     remota.add_item(tid, pid, 2, 0)
     red.perder = 1
-    from flet_app.api_client import ApiError, SinConexion
+    from flet_app.api_client import SinConexion
     with pytest.raises(SinConexion):
         remota.cobrar(tid, "efectivo", expected_total=20000)
-    with pytest.raises(ApiError) as exc:
-        remota.cobrar(tid, "efectivo", expected_total=20000)
-    assert exc.value.status == 404
+    # 0.2.12: el reintento devuelve la venta original en vez de «Ticket no existe».
+    sale_id, _avisos = remota.cobrar(tid, "efectivo", expected_total=20000)
+    assert _n("SELECT id FROM sales") == sale_id
     assert _n("SELECT COUNT(*) FROM sales") == 1 and ps.get_product(pid)["stock"] == 48
