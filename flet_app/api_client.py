@@ -10,6 +10,7 @@ particular, nunca cobrar).
 """
 
 import base64
+import hashlib
 from contextlib import contextmanager
 from contextvars import ContextVar
 from urllib.parse import quote
@@ -75,6 +76,8 @@ class ApiClient:
         self.base_url = base_url.rstrip("/")
         self._session = session or requests.Session()
         self._headers = {"X-Caja-Token": token} if token else {}
+        # Distingue una Caja 1 de otra sin guardar la clave: la copia local lleva esta marca (0.2.12).
+        self.origen = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
         # Token de sesion del usuario (QA 0.2.2): lo emite la Caja 1 al entrar
         # con PIN y vive SOLO en memoria de esta caja; nunca se guarda en disco.
         self._session_token = ""
@@ -141,6 +144,14 @@ class ApiClient:
 
     def config(self):
         return self._request("GET", "/api/config")
+
+    @property
+    def con_sesion(self):
+        return bool(self._session_token)
+
+    def pedir_copia(self, huella=""):
+        """Foto completa para vender sin conexion, o {"sin_cambios": True} si `huella` sigue vigente."""
+        return self._request("GET", "/api/copia", params={"huella": huella})
 
     # ---------- usuarios (Fase W: viven en la Caja 1) ----------
     def list_users(self):

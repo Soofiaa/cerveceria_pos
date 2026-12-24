@@ -40,13 +40,14 @@ import flet as ft
 # Reutilizar core/ del repo (el padre de flet_app/).
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from core import copia_caja1  # noqa: E402
 from core import config as core_config  # noqa: E402
 from core import dte_service as core_dte  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
 from core import session as core_session  # noqa: E402
 from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logica pura, sin base)
 from core import product_service as core_products  # noqa: E402
-from flet_app import turnos_view  # noqa: E402
+from flet_app import copia_auto, turnos_view  # noqa: E402
 from flet_app import arranque, ayuda, primer_inicio, usuarios_view  # noqa: E402
 from core.utils_format import fmt_money, parse_money  # noqa: E402
 from core.venta_peso import (  # noqa: E402
@@ -623,6 +624,12 @@ def _qty_style():
 def _caps(text):
     """Etiqueta chica en mayusculas atenuada ("TOTAL A COBRAR")."""
     return ft.Text(text.upper(), size=11, weight=ft.FontWeight.W_800, color=MUTED)
+
+
+def start_copia_if_needed():
+    """Caja adicional: mantiene al dia la copia de productos (0.2.12). En la Caja 1 no hace nada."""
+    if backend.is_remote:
+        copia_auto.iniciar(lambda: backend)
 
 
 # ---------- Servidor de la Caja 1 ----------
@@ -1321,6 +1328,9 @@ def main(page: ft.Page, restore=None, listo=None):
         `reason` explica una causa distinta de la red caida (por ejemplo, clave incorrecta)."""
         conn["online"] = False
         conn_text.value = reason or "Sin conexión con la Caja 1. No se puede vender hasta que vuelva."
+        if not reason and backend.is_remote:
+            falta = copia_caja1.estado(backend.origen)["motivo"]
+            conn_text.value += f" {falta}" if falta else ""
         conn_bar.visible = True
         conn_badge.visible = True
         cobrar_btn.disabled = dividir_btn.disabled = fiar_btn.disabled = True
@@ -4185,6 +4195,7 @@ def main(page: ft.Page, restore=None, listo=None):
             # ticket, grilla y la vista actual se cargan ahora. Tambien cubre
             # sesion vencida: Cambiar usuario y entrar de nuevo deja todo listo.
             apply_view(current_view["name"])
+            start_copia_if_needed()
         elif carga_inicial["pendiente"]:
             t0 = time.perf_counter()
             ensure_ticket()

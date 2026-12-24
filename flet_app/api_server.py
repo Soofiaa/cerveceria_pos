@@ -42,6 +42,7 @@ from core import fiado_service as fs
 from core import foto_service as fotos
 from core import licencia
 from core import limite_pin
+from core import copia_caja1
 from core import operaciones_service as operaciones
 from core import product_backup_service as pbs
 from core import product_service as ps
@@ -411,8 +412,11 @@ def create_app():
     @app.get("/api/config")
     def config():
         """Datos del negocio para el comprobante (cada caja imprime con los de la Caja 1)."""
+        return jsonify(_config_caja())
+
+    def _config_caja():
         cfg = core_config.load_config()
-        return jsonify({
+        return {
             "operaciones": True,
             "business_name": str(cfg.get("business_name") or "Mi POS"),
             "rut": str(cfg.get("rut") or ""),
@@ -432,7 +436,13 @@ def create_app():
             # La Caja 1 manda: la caja cliente muestra este aviso (Fase U).
             "licencia_modo": licencia.get_modo(),
             "licencia_aviso": licencia.get_aviso(),
-        })
+        }
+
+    @app.get("/api/copia")
+    def copia():
+        """0.2.12: lo que una caja adicional guarda para seguir vendiendo si esta Caja 1 se cae."""
+        _exigir_usuario()
+        return jsonify(copia_caja1.foto(_config_caja(), request.args.get("huella", "")))
 
     # ---------- Productos ----------
     def _filtros_productos():
