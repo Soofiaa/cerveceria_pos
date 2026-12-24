@@ -101,7 +101,7 @@ def test_aviso_suave_y_filtro_solo_bajos(temp_db):
     names = [r.cells[0].content.value for r in view.table.rows]
     assert names == ["Agotado", "Bajo"]
     assert view.btn_solo_bajos.content == "Quitar filtro"
-    estados = {r.cells[0].content.value: r.cells[6].content.value for r in view.table.rows}
+    estados = {r.cells[0].content.value: r.cells[7].content.value for r in view.table.rows}
     assert "Agotado" in estados["Agotado"] and "Stock bajo" in estados["Bajo"]
     view.btn_solo_bajos.on_click(None)
     names = [r.cells[0].content.value for r in view.table.rows]
@@ -127,5 +127,5 @@ def test_caja_adicional_insignia_desde_caja1(cliente, tmp_path, monkeypatch):  #
     asyncio.run(_nav_productos(page).on_click(None))
     textos = [c.value for c in _recorrer(page.controls)
               if isinstance(getattr(c, "value", None), str)]
-    assert "Mostrando 2 producto(s)." in textos  # Pan + Producto comun, desde la Caja 1
+    assert "Mostrando 2 de 2 producto(s)." in textos  # Pan + Producto comun, desde la Caja 1
     assert any("1 producto con stock bajo: Pan" in t for t in textos)

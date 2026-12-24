@@ -74,7 +74,7 @@ class BackendReportes:
     def list_turns(self, d1, d2):
         return []
 
-    def shopping_list(self):
+    def shopping_list(self, limit=None):
         return []
 
 

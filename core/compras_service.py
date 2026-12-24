@@ -62,7 +62,13 @@ def mover_stock(cur, product_id: int, delta: int, tipo: str, user_id: Optional[i
                 motivo: Optional[str] = None, costo: Optional[int] = None,
                 ref_tipo: Optional[str] = None, ref_id: Optional[int] = None) -> int:
     """Suma delta al stock y deja su movimiento con el saldo resultante. Usa la
-    transaccion de quien llama (no hace commit). Devuelve el saldo."""
+    transaccion de quien llama (no hace commit). Devuelve el saldo.
+    Producto sin inventario («Llevar inventario» apagado): no se mueve ni
+    deja kardex; el stock guardado queda intacto para cuando se encienda."""
+    fila = cur.execute("SELECT stock, COALESCE(lleva_inventario, 1) FROM products WHERE id=?",
+                       (product_id,)).fetchone()
+    if fila is not None and not fila[1]:
+        return fila[0]
     cur.execute("UPDATE products SET stock = stock + ? WHERE id=?", (int(delta), product_id))
     saldo = cur.execute("SELECT stock FROM products WHERE id=?", (product_id,)).fetchone()[0]
     cur.execute("""
@@ -82,14 +88,15 @@ def _entero(valor, campo: str, minimo: int) -> int:
 
 
 def _producto(cur, product_id) -> Dict[str, Any]:
-    r = cur.execute("SELECT id, name, sale_price, purchase_price, stock, sale_mode, is_active, es_pack "
-                    "FROM products WHERE id=?", (int(product_id),)).fetchone()
+    r = cur.execute("SELECT id, name, sale_price, purchase_price, stock, sale_mode, is_active, es_pack, "
+                    "COALESCE(lleva_inventario, 1) FROM products WHERE id=?", (int(product_id),)).fetchone()
     if not r:
         raise ValueError("El producto no existe.")
     if r[1] == COMUN:
         raise ValueError("El producto común no lleva stock.")
     return {"id": r[0], "name": r[1], "sale_price": r[2], "purchase_price": int(r[3] or 0), "stock": r[4],
-            "sale_mode": r[5], "is_active": r[6], "es_pack": bool(r[7])}
+            "sale_mode": r[5], "is_active": r[6], "es_pack": bool(r[7]),
+            "lleva_inventario": bool(r[8])}
 
 
 def _sin_pack(p):
@@ -262,7 +269,10 @@ def registrar_compra(lineas, proveedor_id: Optional[int] = None, documento=None,
         for p, qty, costo, total_linea in productos:
             cur.execute("INSERT INTO compra_items (compra_id, product_id, qty, costo_unitario, line_total, sale_mode) "
                         "VALUES (?, ?, ?, ?, ?, ?)", (compra_id, p["id"], qty, costo, total_linea, p["sale_mode"]))
-            nuevo = costo_promedio(p["stock"], p["purchase_price"], qty, costo)
+            # Sin inventario la compra igual registra costo/proveedor, pero
+            # no mueve stock: el costo queda el de esta compra.
+            nuevo = costo if not p["lleva_inventario"] else costo_promedio(
+                p["stock"], p["purchase_price"], qty, costo)
             cur.execute("UPDATE products SET purchase_price=? WHERE id=?", (nuevo, p["id"]))
             mover_stock(cur, p["id"], qty, "compra", uid, costo=costo, ref_tipo="compra", ref_id=compra_id)
             aviso = aviso_costo(p["name"], costo, p["sale_price"], p["sale_mode"])
@@ -290,13 +300,14 @@ def anular_compra(compra_id: int, user_id: Optional[int] = None) -> Dict[str, An
                             (int(compra_id),)).fetchall()
         productos = [(_producto(cur, pid), qty, costo) for pid, qty, costo in items]
         for p, qty, _ in productos:
-            if p["stock"] < qty:
+            if p["lleva_inventario"] and p["stock"] < qty:
                 raise ValueError(
                     f"No hay stock para anular: de «{p['name']}» hay {fmt_qty(p['stock'], p['sale_mode'])} y la "
                     f"compra ingresó {fmt_qty(qty, p['sale_mode'])}. Registra un ajuste antes de anular.")
         for p, qty, costo in productos:
-            nuevo = costo_sin_compra(p["stock"], p["purchase_price"], qty, costo)
-            cur.execute("UPDATE products SET purchase_price=? WHERE id=?", (nuevo, p["id"]))
+            if p["lleva_inventario"]:
+                nuevo = costo_sin_compra(p["stock"], p["purchase_price"], qty, costo)
+                cur.execute("UPDATE products SET purchase_price=? WHERE id=?", (nuevo, p["id"]))
             mover_stock(cur, p["id"], -qty, "anulacion_compra", uid, costo=costo, ref_tipo="compra",
                         ref_id=int(compra_id))
         cur.execute("UPDATE compras SET estado='anulada', anulada_en=? WHERE id=?", (now_local_str(), int(compra_id)))
@@ -349,6 +360,9 @@ def _ajustar(product_id, delta: int, tipo: str, motivo, user_id) -> Dict[str, An
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
         p = _sin_pack(_producto(cur, product_id))
+        if not p["lleva_inventario"]:
+            raise ValueError(f"«{p['name']}» no lleva inventario: enciéndelo en su ficha "
+                             "antes de ajustar o registrar mermas.")
         if tipo == "merma" and p["stock"] + delta < 0:
             raise ValueError(f"La merma dejaría el stock negativo: de «{p['name']}» hay "
                              f"{fmt_qty(p['stock'], p['sale_mode'])}.")
@@ -376,9 +390,13 @@ def kardex(product_id: int, user_id: Optional[int] = None) -> Dict[str, Any]:
     session.exigir_admin_de(user_id)
     exigir_inventario()  # Fase AN: apagado no se consulta, pero el historial queda guardado
     with get_conn() as con:
-        p = con.execute("SELECT id, name, stock, sale_mode FROM products WHERE id=?", (int(product_id),)).fetchone()
+        p = con.execute("SELECT id, name, stock, sale_mode, COALESCE(lleva_inventario, 1) "
+                        "FROM products WHERE id=?", (int(product_id),)).fetchone()
         if not p:
             raise ValueError("El producto no existe.")
+        if not p[4]:
+            raise ValueError(f"«{p[1]}» no lleva inventario: no tiene kardex. "
+                             "Enciéndelo en su ficha para verlo.")
         rows = con.execute("""
             SELECT m.id, m.creado_en, m.tipo, m.qty, m.saldo, m.costo_unitario, u.nombre, m.motivo, m.ref_tipo, m.ref_id
             FROM movimientos_stock m LEFT JOIN users u ON u.id = m.user_id

@@ -16,7 +16,7 @@ def test_ganancia_y_margen(monkeypatch):
         def report_top_products(self, d1, d2): return []
         def report_envases(self, d1, d2): return []
         def list_turns(self, d1, d2): return []
-        def shopping_list(self): return []
+        def shopping_list(self, limit=None): return []
 
     from flet_app.reportes_view import ReportesView
     page = FakePage()
@@ -37,7 +37,7 @@ def test_margen_con_total_cero():
         def report_top_products(self, d1, d2): return []
         def report_envases(self, d1, d2): return []
         def list_turns(self, d1, d2): return []
-        def shopping_list(self): return []
+        def shopping_list(self, limit=None): return []
 
     from flet_app.reportes_view import ReportesView
     page = FakePage()

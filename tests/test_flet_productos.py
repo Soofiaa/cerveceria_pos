@@ -89,13 +89,13 @@ def test_view_lists_products_and_marks_low_stock(temp_db):
     rows = view.table.rows
     # Producto comun (lo crea bootstrap) + Normal + Bajo.
     assert len(rows) == 3
-    assert "Mostrando 3 producto(s)." in view.count_lbl.value
+    assert "Mostrando 3 de 3 producto(s)." in view.count_lbl.value
     by_name = {r.cells[0].content.value: r for r in rows}
-    assert _cell_text(by_name["Bajo"], 4).value == "1"
-    assert _cell_text(by_name["Bajo"], 4).color == ERROR
-    assert "Stock bajo" in _cell_text(by_name["Bajo"], 6).value
-    assert _cell_text(by_name["Normal"], 4).color == TEXT
-    assert "Activo" in _cell_text(by_name["Normal"], 6).value
+    assert _cell_text(by_name["Bajo"], 5).value == "1"
+    assert _cell_text(by_name["Bajo"], 5).color == ERROR
+    assert "Stock bajo" in _cell_text(by_name["Bajo"], 7).value
+    assert _cell_text(by_name["Normal"], 5).color == TEXT
+    assert "Activo" in _cell_text(by_name["Normal"], 7).value
 
 
 def test_view_toggle_inactivos(temp_db):
@@ -109,9 +109,9 @@ def test_view_toggle_inactivos(temp_db):
     view.load_data()
     rows = {r.cells[0].content.value: r for r in view.table.rows}
     assert "Borrable" in rows
-    labels = [c.content for c in rows["Borrable"].cells[7].content.controls]
+    labels = [c.content for c in rows["Borrable"].cells[8].content.controls]
     assert "Reactivar" in labels
-    assert "Inactivo" in rows["Borrable"].cells[6].content.value
+    assert "Inactivo" in rows["Borrable"].cells[7].content.value
 
 
 def test_view_search_filters(temp_db):
@@ -127,7 +127,7 @@ def test_view_common_product_has_no_quitar(temp_db):
     page, view = _make_view(temp_db)
     rows = {r.cells[0].content.value: r for r in view.table.rows}
     common = rows["Producto común"]
-    quitar = [c for c in common.cells[7].content.controls if c.content == "Quitar"]
+    quitar = [c for c in common.cells[8].content.controls if c.content == "Quitar"]
     assert len(quitar) == 1
     assert quitar[0].disabled is True
     assert is_common_product({"name": "Producto común"})
@@ -223,7 +223,7 @@ def _open_dialogs(page):
 def _row_button(view, product_name, label):
     for row in view.table.rows:
         if row.cells[0].content.value == product_name:
-            for btn in row.cells[7].content.controls:
+            for btn in row.cells[8].content.controls:
                 if btn.content == label:
                     return btn
     raise AssertionError(f'No hay botón "{label}" para "{product_name}"')

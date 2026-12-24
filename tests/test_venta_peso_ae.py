@@ -376,10 +376,10 @@ def test_csv_nuevo_exporta_modo_y_vuelve_a_importarse(temp_db, tmp_path):
     pbs.export_products_csv(str(path))
     with open(path, encoding="utf-8-sig", newline="") as f:
         rows = list(csv.reader(f, delimiter=";"))
-    assert rows[0][-1] == "ModoVenta"
+    assert rows[0][-2] == "ModoVenta" and rows[0][-1] == "LlevarInventario"
     por_nombre = {r[0]: r for r in rows[1:]}
-    assert por_nombre["Queso"][4] == "2500" and por_nombre["Queso"][-1] == "peso"
-    assert por_nombre["Rubia"][-1] == "unidad"
+    assert por_nombre["Queso"][4] == "2500" and por_nombre["Queso"][-2] == "peso"
+    assert por_nombre["Rubia"][-2] == "unidad"
 
     # Una base vacia que importa el respaldo queda igual (gramos exactos y modo).
     with db_manager.get_conn() as con:
@@ -665,7 +665,7 @@ def test_formulario_producto_por_peso_guarda_gramos(temp_db):
     # La tabla muestra kg y precio por kilo.
     view.load_data()
     row = next(r for r in view.table.rows if r.cells[0].content.value == "Queso")
-    assert [row.cells[i].content.value for i in (2, 3, 4, 5)] == ["$9.990/kg", "$6.500/kg", "2,500 kg", "0,750 kg"]
+    assert [row.cells[i].content.value for i in (3, 4, 5, 6)] == ["$9.990/kg", "$6.500/kg", "2,500 kg", "0,750 kg"]
     # Editar: el stock se muestra en kilos sin ceros de sobra.
     asyncio.run(view._open_dialog(p["id"]))
     edit = _dialogs(page)[-1].content.controls

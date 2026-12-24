@@ -432,7 +432,7 @@ def test_mantener_apretado_solo_para_admin(temp_db):
 
 def _celda_foto(view, nombre):
     row = next(r for r in view.table.rows if r.cells[0].content.value == nombre)
-    return row.cells[8].content
+    return row.cells[9].content
 
 
 def _foto_dialog(page):

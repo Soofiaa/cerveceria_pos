@@ -203,7 +203,7 @@ def test_reportes_view_renders_data():
             return [{"name": "IPA", "qty": 2, "revenue": 5000}]
         def list_turns(self, d1, d2):
             return []
-        def shopping_list(self):
+        def shopping_list(self, limit=None):
             return []
         def report_envases(self, d1, d2):
             return []

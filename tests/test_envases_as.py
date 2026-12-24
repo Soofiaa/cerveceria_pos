@@ -524,4 +524,4 @@ def test_export_csv_no_inventa_columnas_envase(temp_db):
     with open(path, "r", newline="", encoding="utf-8-sig") as f:
         header = f.readline().strip().split(";")
     assert header == ["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarras",
-                      "Stock", "StockMinimo", "Categoria", "Activo", "ModoVenta"], header
+                      "Stock", "StockMinimo", "Categoria", "Activo", "ModoVenta", "LlevarInventario"], header

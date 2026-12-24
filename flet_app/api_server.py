@@ -386,14 +386,38 @@ def create_app():
         })
 
     # ---------- Productos ----------
+    def _filtros_productos():
+        cat = request.args.get("category_id")
+        return {
+            "q": request.args.get("q", ""),
+            "incluir_inactivos": request.args.get("incluir_inactivos") == "1",
+            "category_id": cat if cat in (None, "") else int(cat),
+            "solo_stock_bajo": request.args.get("solo_stock_bajo") == "1",
+            "excluir_comun": request.args.get("excluir_comun") == "1",
+        }
+
     @app.get("/api/products")
     def products():
-        return jsonify(ps.list_products(request.args.get("q", ""),
-                                        incluir_inactivos=request.args.get("incluir_inactivos") == "1"))
+        limit = request.args.get("limit", type=int)
+        offset = request.args.get("offset", 0, type=int)
+        return jsonify(ps.list_products(limit=limit, offset=offset,
+                                        **_filtros_productos()))
+
+    @app.get("/api/categories")
+    def categories():
+        from core import category_service as cats
+        return jsonify(cats.list_categories())
+
+    @app.get("/api/products/count")
+    def products_count():
+        return jsonify({"n": ps.count_products(**_filtros_productos())})
 
     @app.get("/api/products/low-stock")
     def products_low_stock():
-        return jsonify(ps.list_low_stock_products())
+        if request.args.get("resumen") == "1":
+            return jsonify(ps.resumen_stock_bajo())
+        return jsonify(ps.list_low_stock_products(
+            limit=request.args.get("limit", type=int)))
 
     @app.get("/api/products/export")
     def products_export():

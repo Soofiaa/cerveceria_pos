@@ -308,7 +308,7 @@ class ComprasView(ft.Column):
         p = self.backend.find_product_by_exact_code_or_name(q)
         if p:
             return p
-        candidatos = [x for x in self.backend.list_products(q) if x["name"] != "Producto común"]
+        candidatos = self.backend.list_products(q, limit=20, excluir_comun=True)
         return candidatos[0] if len(candidatos) == 1 else None
 
     def _agregar(self):

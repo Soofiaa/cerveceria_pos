@@ -14,6 +14,7 @@ import hashlib
 import os
 
 from core import caja_service as caja
+from core import category_service as cats
 from core import compras_service as cs
 from core import config as core_config
 from core import db_manager
@@ -69,7 +70,10 @@ class LocalBackend:
 
     # productos
     list_products = staticmethod(ps.list_products)
+    count_products = staticmethod(ps.count_products)
     list_low_stock_products = staticmethod(ps.list_low_stock_products)
+    resumen_stock_bajo = staticmethod(ps.resumen_stock_bajo)
+    list_categories = staticmethod(cats.list_categories)
     find_product_by_exact_code_or_name = staticmethod(ps.find_product_by_exact_code_or_name)
     get_product = staticmethod(ps.get_product)
     shopping_list = staticmethod(ps.shopping_list)
@@ -82,8 +86,9 @@ class LocalBackend:
     def importar_productos_preview(self, path):
         return pbs.analizar_importacion(pbs.leer_filas_importacion(path))
 
-    def importar_productos_aplicar(self, path):
-        return pbs.aplicar_importacion(pbs.leer_filas_importacion(path))
+    def importar_productos_aplicar(self, path, progreso=None):
+        return pbs.aplicar_importacion(pbs.leer_filas_importacion(path),
+                                       progreso=progreso)
 
     # tickets y lineas
     list_open_tickets = staticmethod(ts.list_open_tickets)

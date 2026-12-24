@@ -1,4 +1,5 @@
 import sqlite3
+import unicodedata
 from typing import List, Dict, Any
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
@@ -21,6 +22,14 @@ def create_category(name: str) -> int:
             raise ValueError("Ya existe una categoría con ese nombre.")
 
 
+def _normalizar(name: str) -> str:
+    """Clave de comparación: sin acentos, sin mayúsculas, espacios colapsados.
+    «Panadería», «panaderia» y « PANADERIA » son la misma categoría."""
+    t = unicodedata.normalize("NFKD", name or "")
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return " ".join(t.casefold().split())
+
+
 def get_category_id_or_create(name: str) -> int | None:
     """Devuelve el id de la categoría con ese nombre (case-insensitive),
     creándola si no existe."""
@@ -29,21 +38,21 @@ def get_category_id_or_create(name: str) -> int | None:
     name = (name or "").strip()
     if not name:
         return None
+    clave = _normalizar(name)
     with get_conn() as con:
         cur = con.cursor()
-        cur.execute("SELECT id FROM categories WHERE name = ? COLLATE NOCASE", (name,))
-        r = cur.fetchone()
-        if r:
-            return r[0]
+        for cid, cname in cur.execute("SELECT id, name FROM categories"):
+            if _normalizar(cname) == clave:
+                return cid
         try:
             cur.execute("INSERT INTO categories (name) VALUES (?)", (name,))
             con.commit()
             return cur.lastrowid
         except sqlite3.IntegrityError:
-            # carrera: alguien la creó entre el SELECT y el INSERT
-            cur.execute("SELECT id FROM categories WHERE name = ? COLLATE NOCASE", (name,))
-            r = cur.fetchone()
-            return r[0] if r else None
+            for cid, cname in cur.execute("SELECT id, name FROM categories"):
+                if _normalizar(cname) == clave:
+                    return cid
+            return None
 
 def list_categories() -> List[Dict[str, Any]]:
     with get_conn() as con:

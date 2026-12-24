@@ -10,7 +10,7 @@ from core.compras_service import mover_stock
 
 MOTIVO_CSV = "Importación de productos (CSV)"
 CSV_HEADER = ["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarras", "Stock", "StockMinimo", "Categoria", "Activo",
-              "ModoVenta"]
+              "ModoVenta", "LlevarInventario"]
 
 
 def products_csv_text() -> str:
@@ -39,7 +39,8 @@ def products_csv_text() -> str:
                    COALESCE(p.min_stock, 0),
                    COALESCE(c.name, ''),
                    COALESCE(p.is_active, 1),
-                   COALESCE(p.sale_mode, 'unidad')
+                   COALESCE(p.sale_mode, 'unidad'),
+                   COALESCE(p.lleva_inventario, 1)
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             ORDER BY p.name COLLATE NOCASE
@@ -49,7 +50,8 @@ def products_csv_text() -> str:
     salida = io.StringIO(newline="")
     writer = csv.writer(salida, delimiter=";")
     writer.writerow(CSV_HEADER)
-    for name, sale_price, purchase_price, barcode, stock, min_stock, category, is_active, sale_mode in rows:
+    for (name, sale_price, purchase_price, barcode, stock, min_stock, category,
+         is_active, sale_mode, lleva) in rows:
         writer.writerow([
             name or "",
             int(sale_price or 0),
@@ -60,6 +62,7 @@ def products_csv_text() -> str:
             category or "",
             1 if is_active else 0,
             sale_mode or "unidad",
+            1 if lleva else 0,
         ])
     return salida.getvalue()
 
@@ -90,9 +93,11 @@ _ALIAS = {
     "stockminimo": "min_stock", "minimo": "min_stock",
     "categoria": "category", "activo": "active",
     "modoventa": "mode", "modo": "mode", "sevende": "mode",
+    "llevarinventario": "lleva_inventario", "inventario": "lleva_inventario",
+    "coninventario": "lleva_inventario",
 }
 _POSICION = ["name", "sale", "purchase", "barcode", "stock", "min_stock",
-             "category", "active", "mode"]
+             "category", "active", "mode", "lleva_inventario"]
 
 
 def _norm_header(valor):
@@ -235,6 +240,15 @@ def analizar_importacion(rows, user_id=None):
                     raise ValueError(f"Activo no se entiende: «{activo}» (usa 1 o 0).")
                 modo = _texto(celda(row, "mode"))
                 datos["mode"] = norm_sale_mode({"granel": "peso"}.get(modo.lower(), modo)) if modo else None
+                lleva = _texto(celda(row, "lleva_inventario"))
+                if lleva is None:
+                    datos["lleva_inventario"] = None  # sin columna: encendido / sin cambio
+                elif lleva.lower() in ("1", "true", "si", "sí", "activo", "v"):
+                    datos["lleva_inventario"] = 1
+                elif lleva.lower() in ("0", "false", "no", "inactivo", "f"):
+                    datos["lleva_inventario"] = 0
+                else:
+                    raise ValueError(f"LlevarInventario no se entiende: «{lleva}» (usa 1 o 0).")
 
                 clave_nombre = nombre.lower()
                 if datos["barcode"] and datos["barcode"] in vistos_codigo:
@@ -296,8 +310,14 @@ def analizar_importacion(rows, user_id=None):
     }
 
 
-def aplicar_importacion(rows, respaldo=True, user_id=None):
-    """Aplica las filas válidas en una transacción, con respaldo previo."""
+def aplicar_importacion(rows, respaldo=True, user_id=None, progreso=None):
+    """Aplica las filas válidas en una transacción, con respaldo previo.
+
+    `progreso(hechos, total)` se llama por lotes dentro de la misma
+    transacción: la UI puede mostrar el avance sin perder atomicidad.
+    Si algo falla a mitad, la transacción se deshace completa y no
+    queda aplicado ningún cambio.
+    """
     exigir_escritura()
     quien = session.exigir_admin_de(user_id)
     plan = analizar_importacion(rows, user_id=quien["id"])
@@ -305,23 +325,31 @@ def aplicar_importacion(rows, respaldo=True, user_id=None):
         from core import respaldo_service
         respaldo_service.respaldo_previo("pre-importacion")
     creados = actualizados = 0
+    total = len(plan["items"])
+    if progreso is not None:
+        progreso(0, total)
+    from core.category_service import _normalizar as _norm_categoria
     with get_conn() as con:
         cur = con.cursor()
-        for d in plan["items"]:
+        # Departamentos = categorías: se reutiliza la existente aunque venga
+        # con otra capitalización o sin acentos («Panaderia» = «Panadería»).
+        categorias = {_norm_categoria(n): cid for cid, n in
+                      cur.execute("SELECT id, name FROM categories")}
+        for hechos, d in enumerate(plan["items"], start=1):
             category_id = None
             if d["category"]:
-                r = cur.execute("SELECT id FROM categories WHERE name=? COLLATE NOCASE",
-                                (d["category"],)).fetchone()
-                if r:
-                    category_id = r[0]
-                else:
+                clave = _norm_categoria(d["category"])
+                category_id = categorias.get(clave)
+                if category_id is None:
                     cur.execute("INSERT INTO categories (name) VALUES (?)", (d["category"],))
                     category_id = cur.lastrowid
+                    categorias[clave] = category_id
             if d["product_id"]:
                 sets, values = ["name = ?"], [d["name"]]
                 for columna, campo in (("sale_price", "sale"), ("purchase_price", "purchase"),
                                        ("barcode", "barcode"), ("min_stock", "min_stock"),
-                                       ("is_active", "active"), ("sale_mode", "mode")):
+                                       ("is_active", "active"), ("sale_mode", "mode"),
+                                       ("lleva_inventario", "lleva_inventario")):
                     if d[campo] is not None:  # celda vacía no pisa el valor actual
                         sets.append(f"{columna} = ?")
                         values.append(d[campo])
@@ -330,24 +358,36 @@ def aplicar_importacion(rows, respaldo=True, user_id=None):
                     values.append(category_id)
                 values.append(d["product_id"])
                 cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id = ?", values)
-                actual, es_pack = cur.execute(
-                    "SELECT stock, es_pack FROM products WHERE id=?", (d["product_id"],)).fetchone()
+                actual, es_pack, lleva_actual = cur.execute(
+                    "SELECT stock, es_pack, COALESCE(lleva_inventario, 1) FROM products WHERE id=?",
+                    (d["product_id"],)).fetchone()
+                lleva_final = d["lleva_inventario"] if d["lleva_inventario"] is not None else lleva_actual
                 if d["stock"] is not None and d["stock"] != actual and not es_pack:
-                    mover_stock(cur, d["product_id"], d["stock"] - actual, "ajuste",
-                                quien["id"], motivo=MOTIVO_CSV)
+                    if lleva_final:
+                        mover_stock(cur, d["product_id"], d["stock"] - actual, "ajuste",
+                                    quien["id"], motivo=MOTIVO_CSV)
+                    else:
+                        # Sin inventario: stock guardado, sin kardex.
+                        cur.execute("UPDATE products SET stock=? WHERE id=?",
+                                    (d["stock"], d["product_id"]))
                 actualizados += 1
             else:
+                lleva_nuevo = 1 if d["lleva_inventario"] is None else d["lleva_inventario"]
                 cur.execute("""
                     INSERT INTO products (name, sale_price, purchase_price, barcode, stock,
-                                          min_stock, category_id, is_active, sale_mode)
-                    VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
+                                          min_stock, category_id, is_active, sale_mode, lleva_inventario)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (d["name"], d["sale"], d["purchase"] or 0, d["barcode"],
+                      (d["stock"] or 0) if not lleva_nuevo else 0,
                       d["min_stock"] or 0, category_id,
-                      1 if d["active"] is None else d["active"], d["mode"] or "unidad"))
-                if d["stock"]:
+                      1 if d["active"] is None else d["active"], d["mode"] or "unidad",
+                      lleva_nuevo))
+                if d["stock"] and lleva_nuevo:
                     mover_stock(cur, cur.lastrowid, d["stock"], "ajuste",
                                 quien["id"], motivo=MOTIVO_CSV)
                 creados += 1
+            if progreso is not None and (hechos % 50 == 0 or hechos == total):
+                progreso(hechos, total)
         con.commit()
     return {"created": creados, "updated": actualizados,
             "skipped": len(plan["errores"]), "errores": plan["errores"],
