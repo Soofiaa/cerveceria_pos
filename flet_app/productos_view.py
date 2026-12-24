@@ -35,7 +35,7 @@ from core import session as core_session
 from core.utils_format import fmt_money as _fmt_money, parse_money
 from core.venta_peso import PESO, UNIDAD, fmt_kg_input, fmt_precio, fmt_qty, parse_kilos
 from flet_app import multicaja
-from flet_app.api_client import ApiError, SinConexion
+from flet_app.api_client import ApiError, RespuestaPerdida, SinConexion
 from flet_app.backend import LocalBackend, inventario_enabled as backend_inventario_enabled
 from flet_app.config_view import _ip_local, _qr_svg, INVENTARIO_PUERTO
 from flet_app.envases_view import MOSTRAR_ENVASES
@@ -1512,10 +1512,16 @@ class ProductosView(ft.Column):
                     progreso=progreso)
             except Exception as exc:
                 progreso_dlg.title = ft.Text("No se pudo importar", color=ERROR)
-                avance.value = (
-                    f"{exc}\n\nLa importación se deshizo completa: no quedó "
-                    "aplicado ningún cambio. El respaldo previo quedó "
-                    "guardado en Respaldos.")
+                if isinstance(exc, RespuestaPerdida):  # la Caja 1 pudo terminar igual
+                    progreso_dlg.title = ft.Text("No se supo si se importó", color=ERROR)
+                    avance.value = (
+                        "La Caja 1 no alcanzó a responder. Revisa allá si los productos "
+                        "quedaron. Importar el mismo archivo otra vez no los repite.")
+                else:
+                    avance.value = (
+                        f"{exc}\n\nLa importación se deshizo completa: no quedó "
+                        "aplicado ningún cambio. El respaldo previo quedó "
+                        "guardado en Respaldos.")
                 barra.visible = False
                 progreso_dlg.actions = [
                     ft.FilledButton(

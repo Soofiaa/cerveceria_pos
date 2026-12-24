@@ -56,6 +56,7 @@ from flet_app.api_client import ApiError, SinConexion  # noqa: E402
 from flet_app.backend import LocalBackend, make_backend  # noqa: E402
 from flet_app.backend import inventario_enabled as backend_inventario_enabled  # noqa: E402
 from flet_app.backend import propina_enabled as backend_propina_enabled  # noqa: E402
+from flet_app.intencion import Intencion  # noqa: E402
 from flet_app.multicaja import ensure_api_token, get_caja_settings  # noqa: E402
 from flet_app import productos_view as productos_view_module  # noqa: E402
 from flet_app.productos_view import ProductosView, foto_img  # noqa: E402
@@ -1119,13 +1120,15 @@ def main(page: ft.Page, restore=None):
                              border=_outline(), multiline=True, min_lines=2, max_lines=4,
                              helper="Nota operativa visible para el equipo: no pongas datos sensibles.")
         error = ft.Text("", color=ERROR)
+        op = Intencion()
 
         def guardar(e):
             try:
-                nuevo_id = backend.create_cliente_fiado(nombre.value, telefono.value, notas.value)
+                nuevo_id = op.ejecutar(backend.create_cliente_fiado, nombre.value, telefono.value, notas.value)
                 backend.set_ticket_cliente(tid, nuevo_id)
             except (SinConexion, ApiError, ValueError, core_licencia.SoloLecturaError) as exc:
-                error.value = str(exc)
+                error.value = op.mensaje(exc, "el cliente quedó guardado en el ticket",
+                                         "el cliente no quedó en el ticket")
                 page.update()
                 return
             close_dialog(dlg)
@@ -2884,6 +2887,7 @@ def main(page: ft.Page, restore=None):
                      label_style=ft.TextStyle(color=TEXT)),
         ]))
         error = ft.Text("", color=ERROR, size=13)
+        op = Intencion()
         dlg = ft.AlertDialog(title=ft.Text("Devolver envases", color=TEXT), bgcolor=WHITE,
                              content=ft.Column([tipo, cantidad, destino, error], tight=True, width=380))
 
@@ -2900,19 +2904,22 @@ def main(page: ft.Page, restore=None):
             try:
                 if destino.value == "ticket":
                     tid = ensure_ticket()
-                    backend.devolucion_envase_a_ticket(tid, tipo_id, n)
+                    op.ejecutar(backend.devolucion_envase_a_ticket, tid, tipo_id, n)
                 else:
-                    backend.devolucion_envase_sola(tipo_id, n)
-            except SinConexion:
-                close_dialog(dlg)
+                    op.ejecutar(backend.devolucion_envase_sola, tipo_id, n)
+            except SinConexion as exc:
+                if op.dudosa:  # el dialogo queda abierto: reintentar aqui no lo repite
+                    error.value = op.mensaje(exc, "la devolución quedó registrada", "la devolución no se registró")
+                else:
+                    close_dialog(dlg)
                 set_offline()
                 page.update()
                 return
             except (ValueError, ApiError, core_licencia.SoloLecturaError) as exc:
                 if _is_read_only_error(exc):
                     error.value = read_only_message(exc)
-                else:
-                    error.value = str(exc)  # "sin turno", tipo inexistente, etc.
+                else:  # "sin turno", tipo inexistente, etc.
+                    error.value = op.mensaje(exc, "la devolución quedó registrada", "la devolución no se registró")
                 page.update()
                 return
             close_dialog(dlg)

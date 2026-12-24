@@ -2,6 +2,7 @@
 import flet as ft
 from core import session
 from core.utils_format import fmt_fecha, fmt_money, parse_money
+from flet_app.intencion import Intencion, es_conflicto
 
 
 def _monto(txt):
@@ -18,25 +19,28 @@ def _backend(backend):
     return backend
 
 
-def _err_txt(exc):
-    return getattr(exc, 'mensaje', None) or str(exc)
-
-
 def open_turn_dialog(page, on_done, backend=None):
     """Fase AR: la caja cliente abre su turno en la Caja 1 por la API (nunca en su base local)."""
     backend = _backend(backend)
     fondo = ft.TextField(label='Fondo Inicial', value='0', width=200, keyboard_type=ft.KeyboardType.NUMBER)
     error = ft.Text('', color=ft.Colors.RED)
-    
+    op = Intencion()
+
+    def cancelar(e):
+        dlg.open = False
+        page.update()
+        if op.pudo_quedar:
+            on_done()  # la pantalla vuelve a preguntar si hay turno
+
     def abrir(e):
         try:
             val = _monto(fondo.value)
-            backend.abrir_turno(val)
+            op.ejecutar(backend.abrir_turno, val)
             dlg.open = False
             page.update()
             on_done()
         except Exception as exc:
-            error.value = _err_txt(exc)
+            error.value = op.mensaje(exc, 'el turno quedó abierto', 'el turno no se abrió')
             page.update()
             
     dlg = ft.AlertDialog(modal=True, title=ft.Text('Abrir Turno'),
@@ -44,7 +48,7 @@ def open_turn_dialog(page, on_done, backend=None):
                                             fondo, error], tight=True),
                          # Cancelar siempre: en solo lectura (licencia invalida) abrir falla
                          # y sin salida la usuaria quedaba atrapada en este dialogo.
-                         actions=[ft.TextButton('Cancelar', on_click=lambda e: (setattr(dlg, 'open', False), page.update())),
+                         actions=[ft.TextButton('Cancelar', on_click=cancelar),
                                   ft.FilledButton('Abrir Turno', on_click=abrir)])
     page.overlay.append(dlg)
     dlg.open = True
@@ -83,6 +87,8 @@ def movimientos_caja_dialog(page, backend, read_only=False):
     error = ft.Text('', color=ft.Colors.RED)
     lista = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=180)
     admin = session.es_admin()
+    op = Intencion()  # se renueva con cada movimiento registrado
+    op_anular = {}    # {mov_id: Intencion}
 
     def _err(exc):
         return getattr(exc, 'mensaje', None) or str(exc)
@@ -101,21 +107,26 @@ def movimientos_caja_dialog(page, backend, read_only=False):
             for m in reversed(movs)] or [ft.Text('Sin movimientos en este turno.', size=12)]
 
     def anular(mov_id):
+        op_mov = op_anular.setdefault(mov_id, Intencion())
         try:
-            backend.anular_movimiento_caja(mov_id)
+            op_mov.ejecutar(backend.anular_movimiento_caja, mov_id)
             error.value = ''
         except Exception as exc:
-            error.value = _err(exc)
+            error.value = op_mov.mensaje(exc, 'el movimiento quedó anulado', 'el movimiento no se anuló')
         cargar()
         page.update()
 
     def guardar(e):
         try:
-            backend.registrar_movimiento_caja(tipo.value, _monto(monto.value), motivo.value)
+            op.ejecutar(backend.registrar_movimiento_caja, tipo.value, _monto(monto.value), motivo.value)
         except Exception as exc:
-            error.value = _err(exc)
+            error.value = op.mensaje(exc, 'el movimiento quedó registrado', 'el movimiento no se registró')
+            if es_conflicto(exc):  # el anterior quedo: se muestra en la lista y lo proximo es otro movimiento
+                op.renovar()
+                cargar()
             page.update()
             return
+        op.renovar()
         error.value, monto.value, motivo.value = '', '', ''
         cargar()
         page.update()
@@ -142,7 +153,7 @@ def close_turn_dialog(page, on_done, backend=None):
         turn = backend.turno_actual()
         aviso = 'No hay ningún turno abierto en esta caja.'
     except Exception as exc:
-        turn, aviso = None, _err_txt(exc)
+        turn, aviso = None, getattr(exc, 'mensaje', None) or str(exc)
     if not turn:
         dlg_err = ft.AlertDialog(title=ft.Text('Aviso'), content=ft.Text(aviso))
         page.overlay.append(dlg_err)
@@ -152,11 +163,18 @@ def close_turn_dialog(page, on_done, backend=None):
 
     contado = ft.TextField(label='Efectivo contado (conteo ciego)', value='0', width=220, keyboard_type=ft.KeyboardType.NUMBER, autofocus=True)
     error = ft.Text('', color=ft.Colors.RED)
+    op = Intencion()
+
+    def cancelar(e):
+        dlg.open = False
+        page.update()
+        if op.pudo_quedar:
+            on_done()
 
     def cerrar(e):
         try:
             val = _monto(contado.value)
-            res = backend.cerrar_turno(val)
+            res = op.ejecutar(backend.cerrar_turno, val)
             # Mostrar resultado con esperado, contado y diferencia
             dlg.open = False
             page.update()
@@ -178,14 +196,14 @@ def close_turn_dialog(page, on_done, backend=None):
             res_dlg.open = True
             page.update()
         except Exception as exc:
-            error.value = _err_txt(exc)
+            error.value = op.mensaje(exc, 'el turno quedó cerrado', 'el turno no se cerró')
             page.update()
 
     dlg = ft.AlertDialog(
         modal=True,
         title=ft.Text('Cerrar Turno (Ciego)'),
         content=ft.Column([ft.Text('Ingresa el efectivo contado en caja sin ver el esperado:', size=13), contado, error], tight=True),
-        actions=[ft.TextButton('Cancelar', on_click=lambda e: (setattr(dlg, 'open', False), page.update())),
+        actions=[ft.TextButton('Cancelar', on_click=cancelar),
                  ft.FilledButton('Cerrar Turno', on_click=cerrar)]
     )
     page.overlay.append(dlg)

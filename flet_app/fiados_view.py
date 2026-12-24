@@ -12,6 +12,7 @@ import flet as ft
 from core import licencia as core_licencia
 from core.utils_format import fmt_fecha, fmt_money, parse_money
 from flet_app.api_client import ApiError, SinConexion
+from flet_app.intencion import Intencion
 from flet_app.pagos_view import SelectorPagos
 
 MEDIOS = {"efectivo": "Efectivo", "credito": "Crédito", "debito": "Débito",
@@ -204,6 +205,7 @@ class ClientesView(ft.Column):
                              min_lines=2, max_lines=4,
                              helper="Nota operativa visible para el equipo: no pongas datos sensibles.")
         error = ft.Text("", color=self.c["danger"])
+        op = Intencion()
 
         def guardar(e):
             try:
@@ -212,14 +214,10 @@ class ClientesView(ft.Column):
                                                       telefono.value, notas.value)
                     self.selected = cliente["id"]
                 else:
-                    self.selected = self.backend.create_cliente_fiado(
-                        nombre.value, telefono.value, notas.value)
-            except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
-                error.value = getattr(exc, "mensaje", None) or str(exc)
-                self._update()
-                return
-            except SinConexion:
-                error.value = "Sin conexión con la Caja 1: el cliente no se guardó."
+                    self.selected = op.ejecutar(self.backend.create_cliente_fiado,
+                                                nombre.value, telefono.value, notas.value)
+            except (ValueError, ApiError, SinConexion, core_licencia.SoloLecturaError, PermissionError) as exc:
+                error.value = op.mensaje(exc, "el cliente quedó guardado", "el cliente no se guardó")
                 self._update()
                 return
             dlg.open = False
@@ -247,6 +245,7 @@ class ClientesView(ft.Column):
                       ("tarjeta", "Tarjeta", "", "debito",
                        ft.Icons.POINT_OF_SALE)])
         error = ft.Text("", color=self.c["danger"])
+        op = Intencion()  # un abono = un identificador, aunque se toque varias veces
 
         btn_registrar = ft.FilledButton("Registrar abono", on_click=lambda e: guardar())
 
@@ -258,26 +257,28 @@ class ClientesView(ft.Column):
             btn_registrar.disabled = True
             self._update()
             try:
-                self.backend.registrar_abono(cliente["id"], parse_money(monto.value) or 0, medio.value)
-            except (ValueError, ApiError, core_licencia.SoloLecturaError, PermissionError) as exc:
-                error.value = getattr(exc, "mensaje", None) or str(exc)
-                btn_registrar.disabled = False
-                self._update()
-                return
-            except SinConexion:
-                error.value = "Sin conexión con la Caja 1: el abono no se registró."
+                op.ejecutar(self.backend.registrar_abono, cliente["id"], parse_money(monto.value) or 0, medio.value)
+            except (ValueError, ApiError, SinConexion, core_licencia.SoloLecturaError, PermissionError) as exc:
+                error.value = op.mensaje(exc, "el abono quedó registrado", "el abono no se registró")
                 btn_registrar.disabled = False
                 self._update()
                 return
             dlg.open = False
             self.load_data()
 
+        def cancelar(e):
+            dlg.open = False
+            if op.pudo_quedar:
+                self.load_data()  # el saldo y el historial dicen si quedo
+            else:
+                self._update()
+
         dlg = ft.AlertDialog(
             modal=True,
             title=ft.Text(f'Abono de {cliente["nombre"]}'),
             content=ft.Column([ft.Text(f'Deuda: {fmt_money(cliente["saldo"])}'), monto, medio, error],
                               tight=True, width=330),
-            actions=[ft.TextButton("Cancelar", on_click=lambda e: (setattr(dlg, "open", False), self._update())),
+            actions=[ft.TextButton("Cancelar", on_click=cancelar),
                      btn_registrar],
         )
         self._page.overlay.append(dlg)

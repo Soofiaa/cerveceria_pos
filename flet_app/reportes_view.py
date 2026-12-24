@@ -24,6 +24,7 @@ from core import licencia
 from flet_app.api_client import ApiError, SinConexion
 from flet_app.backend import LocalBackend, inventario_enabled
 from flet_app.envases_view import MOSTRAR_ENVASES
+from flet_app.intencion import Intencion
 from flet_app.lista_compras_pdf import build_lista_compras_pdf
 from core.utils_format import fmt_fecha, fmt_fecha_hora, fmt_money as _fmt_money
 from core.venta_peso import fmt_qty, parse_peso
@@ -75,6 +76,7 @@ class ReportesView(ft.Column):
         self._page = page
         self.colors = colors
         self.backend = backend or LocalBackend()
+        self._op_anular = {}  # {sale_id: Intencion}
         self.read_only = False  # Fase U: lo fija main() segun la licencia
         self.picker = ft.FilePicker()
 
@@ -605,15 +607,18 @@ class ReportesView(ft.Column):
         self._page.update()
 
     def _do_annul(self, sale_id):
+        # Una venta se anula una sola vez: el identificador es de la venta, no del dialogo.
+        op = self._op_anular.setdefault(sale_id, Intencion())
         try:
             if hasattr(self.backend, "annul_sale"):
-                venta = self.backend.annul_sale(sale_id)
+                venta = op.ejecutar(self.backend.annul_sale, sale_id)
             else:
                 from core import sales_service as ss
                 venta = ss.annul_sale(sale_id)
         except (SinConexion, ApiError) as exc:
-            msg = str(exc) if isinstance(exc, ApiError) else "Sin conexión con la Caja 1: no se pudo anular la venta."
-            self._show_message(msg)
+            self._show_message(op.mensaje(exc, f"la venta #{sale_id} quedó anulada", "la venta no se anuló"),
+                               reintentar=(lambda: self._do_annul(sale_id)) if op.dudosa else None,
+                               al_cerrar=self.load_data if op.pudo_quedar else None)
             return
         except licencia.SoloLecturaError as exc:
             self._show_message(exc.mensaje)
@@ -669,6 +674,7 @@ class ReportesView(ft.Column):
             ft.Radio(value="efectivo", label="Efectivo"), ft.Radio(value="tarjeta", label="Tarjeta")]))
         motivo = ft.TextField(label="Motivo (opcional)", color=self.colors["text"])
         error = ft.Text("", color=self.colors["danger"])
+        op = Intencion()  # esta devolucion, aunque se toque varias veces
         nota = ("Venta fiada: lo devuelto rebaja primero la deuda del cliente."
                 if det["venta"]["pay_method"] == "fiado" else "")
         if lineas:
@@ -686,6 +692,11 @@ class ReportesView(ft.Column):
         def close(e=None):
             dlg.open = False
             self._page.update()
+
+        def cancelar(e=None):
+            close()
+            if op.pudo_quedar:
+                self.load_data()
 
         btn_devolver = ft.FilledButton("Devolver", on_click=lambda e: confirm(),
                                        style=ft.ButtonStyle(bgcolor=self.colors["primary"],
@@ -712,14 +723,9 @@ class ReportesView(ft.Column):
                         pedido.append({"sale_item_id": ln["id"], "qty": n, "vuelve_stock": bool(stock.value)})
                 if not pedido:
                     raise ValueError("Escribe la cantidad a devolver de al menos un producto.")
-                dev = self.backend.devolver_venta(sale_id, pedido, medio.value, motivo.value)
-            except SinConexion:
-                error.value = "Sin conexión con la Caja 1: no se registró la devolución."
-                btn_devolver.disabled = False
-                self._page.update()
-                return
-            except (ValueError, ApiError, licencia.SoloLecturaError, PermissionError) as exc:
-                error.value = getattr(exc, "mensaje", None) or str(exc)
+                dev = op.ejecutar(self.backend.devolver_venta, sale_id, pedido, medio.value, motivo.value)
+            except (ValueError, ApiError, SinConexion, licencia.SoloLecturaError, PermissionError) as exc:
+                error.value = op.mensaje(exc, "la devolución quedó registrada", "la devolución no se registró")
                 btn_devolver.disabled = False
                 self._page.update()
                 return
@@ -733,7 +739,7 @@ class ReportesView(ft.Column):
             self._show_message(texto)
 
         dlg.actions = [
-            ft.TextButton("Cancelar" if lineas else "Cerrar", on_click=close,
+            ft.TextButton("Cancelar" if lineas else "Cerrar", on_click=cancelar,
                           style=ft.ButtonStyle(color=self.colors["secondary"])),
             *([btn_devolver] if lineas else []),
         ]
@@ -767,19 +773,25 @@ class ReportesView(ft.Column):
         self._show_message(f"Lista de compras guardada en:\n{path}")
 
     # ---------- Avisos (page.overlay, se quitan en on_dismiss) ----------
-    def _show_message(self, text):
+    def _show_message(self, text, reintentar=None, al_cerrar=None):
         dlg = ft.AlertDialog(
             title=ft.Text("Reportes", color=self.colors["text"]),
             content=ft.Text(text, color=self.colors["text"]),
             bgcolor=self.colors["surface"],
         )
 
-        def close(e):
+        def close(e, y_luego=None):
             dlg.open = False
             self._page.update()
+            if y_luego is not None:
+                y_luego()
 
-        dlg.actions = [ft.TextButton("Aceptar", autofocus=True, on_click=close,
+        dlg.actions = [ft.TextButton("Aceptar", autofocus=True, on_click=lambda e: close(e, al_cerrar),
                                      style=ft.ButtonStyle(color=self.colors["primary"]))]
+        if reintentar is not None:
+            dlg.actions.append(ft.FilledButton(
+                "Reintentar", on_click=lambda e: close(e, reintentar),
+                style=ft.ButtonStyle(bgcolor=self.colors["primary"], color=self.colors["primary_text"])))
 
         async def on_dismiss(e):
             if dlg in self._page.overlay:

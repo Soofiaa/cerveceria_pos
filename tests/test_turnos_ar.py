@@ -3,6 +3,7 @@
 import flet as ft
 import pytest
 import requests
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from core import caja_service as cj
 from core import db_manager, licencia, session, turno_service
@@ -193,7 +194,8 @@ def test_caja_sin_cupo_o_id_invalido_no_abre_turno(red):
 
 class _SinRed:
     def request(self, *a, **k):
-        raise requests.ConnectionError("sin red")
+        # Como la da requests con la Caja 1 apagada: conexion rechazada, nunca salio nada.
+        raise requests.ConnectionError(MaxRetryError(None, "/", NewConnectionError(None, "rechazada")))
 
 
 def test_sin_conexion_no_abre_turno_ni_toca_la_base_local(red):
