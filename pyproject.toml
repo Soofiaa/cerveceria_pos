@@ -4,7 +4,7 @@
 
 [project]
 name = "mi_pos"
-version = "0.2.3"
+version = "0.2.4"
 description = "Mi POS - punto de venta"
 # pywin32==308 solo tiene ruedas hasta Python 3.12; Flet empaqueta 3.14 por defecto.
 requires-python = ">=3.12,<3.13"
@@ -21,6 +21,8 @@ dependencies = [
     "cryptography==46.0.3",
     # Fase AL: fotos de productos (ya venia como dependencia de fpdf2; ahora se usa directo).
     "pillow==13.0.0",
+    # Importar productos desde Excel (.xlsx) en Productos.
+    "openpyxl==3.1.5",
 ]
 
 [tool.flet]

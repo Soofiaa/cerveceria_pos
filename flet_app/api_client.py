@@ -122,6 +122,16 @@ class ApiClient:
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             f.write(texto)
 
+    def importar_productos_preview(self, path):
+        from core import product_backup_service as pbs
+        rows = pbs.leer_filas_importacion(path)
+        return self._request("POST", "/api/products/import/preview", json={"rows": rows})
+
+    def importar_productos_aplicar(self, path):
+        from core import product_backup_service as pbs
+        rows = pbs.leer_filas_importacion(path)
+        return self._request("POST", "/api/products/import/apply", json={"rows": rows})
+
     def find_product_by_exact_code_or_name(self, q):
         return self._request("GET", "/api/products/exact", params={"q": q or ""})
 

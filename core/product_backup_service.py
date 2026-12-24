@@ -71,209 +71,290 @@ def export_products_csv(path: str):
         f.write(products_csv_text())
 
 
-def import_products_csv(path: str):
-    """
-    Importa productos desde un CSV con columnas:
-        Nombre;PrecioVenta;PrecioCompra;CodigoBarras;Stock;StockMinimo;Categoria;Activo
 
-    Con cabecera, las columnas se ubican por nombre (acepta también la antigua
-    "CodigoBarra"); sin cabecera, por posición como siempre. Las columnas
-    CodigoBarras, Stock y StockMinimo son opcionales (archivos antiguos): si no
-    vienen, el valor existente no se modifica al actualizar.
 
-    Fase AE: la columna ModoVenta ('unidad' o 'peso') es opcional. Sin ella (archivos
-    antiguos) los productos nuevos se crean por unidad y los existentes conservan su
-    modo, igual que las demás columnas opcionales. Un valor distinto salta la fila.
+# ---------- Importación con vista previa (CSV y Excel .xlsx) ----------
+import re
+import unicodedata
 
-    Regla:
-      - Si tiene CódigoBarra, se busca por código. Si existe, se ACTUALIZA.
-      - Si no tiene código, se intenta buscar por Nombre. Si existe, se ACTUALIZA.
-      - Si no se encuentra, se CREA un nuevo producto.
-    No elimina productos existentes.
+_ALIAS = {
+    "nombre": "name", "producto": "name",
+    "precioventa": "sale", "precio": "sale", "venta": "sale",
+    "preciocompra": "purchase", "costo": "purchase", "compra": "purchase",
+    "codigobarras": "barcode", "codigobarra": "barcode", "codigo": "barcode",
+    "codigodebarras": "barcode", "preciodeventa": "sale", "preciodecompra": "purchase",
+    "pventa": "sale", "pcosto": "purchase", "departamento": "category",
+    "invminimo": "min_stock", "tipodeventa": "mode",
+    "barcode": "barcode",
+    "stock": "stock", "existencia": "stock", "cantidad": "stock",
+    "stockminimo": "min_stock", "minimo": "min_stock",
+    "categoria": "category", "activo": "active",
+    "modoventa": "mode", "modo": "mode", "sevende": "mode",
+}
+_POSICION = ["name", "sale", "purchase", "barcode", "stock", "min_stock",
+             "category", "active", "mode"]
 
-    Devuelve un dict con contadores:
-        {"created": n, "updated": m, "skipped": k}
-    """
-    exigir_escritura()
-    session.exigir_admin()  # Fase W: cajero solo ve productos
-    created = 0
-    updated = 0
-    skipped = 0
 
-    # Leemos CSV
-    # Respaldos nuevos en utf-8; los antiguos (latin-1) no decodifican como utf-8.
-    try:
-        with open(path, "r", newline="", encoding="utf-8-sig") as f:
-            rows = list(csv.reader(f, delimiter=";"))
-    except UnicodeDecodeError:
-        with open(path, "r", newline="", encoding="latin-1") as f:
-            rows = list(csv.reader(f, delimiter=";"))
+def _norm_header(valor):
+    txt = unicodedata.normalize("NFKD", str(valor or ""))
+    txt = "".join(c for c in txt if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]", "", txt.lower())
 
+
+def _es_vacio(valor):
+    return valor is None or (isinstance(valor, str) and valor.strip() in ("", "-", "—"))
+
+
+def _texto(valor):
+    if _es_vacio(valor):
+        return None
+    if isinstance(valor, float) and valor.is_integer():
+        return str(int(valor))
+    return str(valor).strip()
+
+
+def _entero_import(valor, campo):
+    """Entero desde Excel (número real) o texto chileno: $1.990, 1.990,00, 1990."""
+    if _es_vacio(valor):
+        return None
+    if isinstance(valor, bool):
+        raise ValueError(f"{campo} no es un número válido.")
+    if isinstance(valor, (int, float)):
+        if float(valor) != int(valor):
+            raise ValueError(f"{campo} debe ser un número entero.")
+        return int(valor)
+    txt = str(valor).strip().replace("$", "").replace(" ", "")
+    if re.fullmatch(r"-?\d+", txt):
+        return int(txt)
+    if re.fullmatch(r"-?\d{1,3}(\.\d{3})+(,\d+)?", txt):  # 1.990 / 1.990,00
+        entero, _, decimales = txt.partition(",")
+        if decimales and int(decimales) != 0:
+            raise ValueError(f"{campo} debe ser un número entero.")
+        return int(entero.replace(".", ""))
+    if re.fullmatch(r"-?\d+,\d+", txt):  # 1990,0 decimal / 1,990 miles
+        entero, decimales = txt.split(",")
+        if len(decimales) == 3 and int(entero) != 0:
+            return int(entero + decimales)
+        if int(decimales) != 0:
+            raise ValueError(f"{campo} debe ser un número entero.")
+        return int(entero)
+    raise ValueError(f"{campo} no es un número válido: «{valor}».")
+
+
+def leer_filas_importacion(path: str):
+    """Filas crudas (listas) desde .csv o .xlsx. Lanza ValueError legible."""
+    ext = os.path.splitext(str(path))[1].lower()
+    if ext == ".xlsx":
+        try:
+            from openpyxl import load_workbook
+        except ImportError:
+            raise ValueError("Falta el lector de Excel en esta instalación.") from None
+        try:
+            wb = load_workbook(path, read_only=True, data_only=True)
+            ws = wb.active
+            rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            wb.close()
+        except Exception as exc:
+            raise ValueError(f"No se pudo leer el Excel: {exc}") from None
+        return rows
+    if ext not in (".csv", ".txt", ""):
+        raise ValueError("El archivo debe ser CSV o Excel (.xlsx).")
+    texto = None
+    for enc in ("utf-8-sig", "latin-1"):
+        try:
+            with open(path, "r", newline="", encoding=enc) as f:
+                texto = f.read()
+            break
+        except UnicodeDecodeError:
+            continue
+    if texto is None:
+        raise ValueError("No se pudo leer el archivo.")
+    primera = next((l for l in texto.splitlines() if l.strip()), "")
+    delimitador = max((";", ",", "\t"), key=primera.count)
+    return list(csv.reader(io.StringIO(texto), delimiter=delimitador))
+
+
+def _mapear_columnas(rows):
+    """(índice de inicio, {campo: columna}) con o sin cabecera."""
     if not rows:
-        return {"created": 0, "updated": 0, "skipped": 0}
+        return 0, {}
+    campos = {}
+    for i, celda in enumerate(rows[0]):
+        campo = _ALIAS.get(_norm_header(celda))
+        if campo and campo not in campos:
+            campos[campo] = i
+    if "name" in campos:
+        return 1, campos
+    return 0, {campo: i for i, campo in enumerate(_POSICION)}
 
-    # Detectar y saltar cabecera si la tiene
-    start_index = 0
-    header = [c.strip().lower() for c in rows[0]]
-    if header and "nombre" in header[0]:
-        start_index = 1
 
-        def col(*names):
-            return next((i for i, h in enumerate(header) if h in names), None)
+def analizar_importacion(rows, user_id=None):
+    """Vista previa sin tocar la base: nuevos, actualizados, errores por fila.
 
-        idx = {
-            "sale": col("precioventa"), "purchase": col("preciocompra"),
-            "barcode": col("codigobarras", "codigobarra"),
-            "stock": col("stock"), "min_stock": col("stockminimo"),
-        }
-        idx_categoria = col("categoria")
-        idx_activo = col("activo")
-        idx_modo = col("modoventa", "modo", "sevende")
-    else:
-        idx = {"sale": 1, "purchase": 2, "barcode": 3, "stock": 4, "min_stock": 5}
-        idx_categoria = None
-        idx_activo = None
-        idx_modo = None
-
+    Cada fila válida queda en "items" lista para aplicar; las con error en
+    "errores" con su número de fila (1 = primera del archivo) y motivo.
+    """
+    session.exigir_admin_de(user_id)
     from core import config as core_config
-    if not core_config.inventario_enabled():
-        # Fase AN: sin inventario se ignoran Stock y StockMinimo; lo guardado no cambia y lo nuevo parte en 0.
-        idx["stock"] = idx["min_stock"] = None
+    inventario = core_config.inventario_enabled()
+    inicio, cols = _mapear_columnas(rows)
+    items, errores, avisos = [], [], []
+    vistos_codigo, vistos_nombre = {}, {}
 
-    def cell(row, key):
-        i = idx[key]
-        return (row[i] or "").strip() if i is not None and len(row) > i else None
+    def celda(row, campo):
+        i = cols.get(campo)
+        return row[i] if i is not None and len(row) > i else None
 
     with get_conn() as con:
         cur = con.cursor()
-
-        for row in rows[start_index:]:
-            if not row or all(not c.strip() for c in row):
+        for n, row in enumerate(rows[inicio:], start=inicio + 1):
+            if not row or all(_es_vacio(c) for c in row):
                 continue
-
-            # Normalizamos columnas según lo esperado
+            nombre = _texto(celda(row, "name"))
             try:
-                name = (row[0] or "").strip()
-            except IndexError:
-                skipped += 1
-                continue
+                if not nombre:
+                    raise ValueError("Falta el nombre del producto.")
+                datos = {"fila": n, "name": nombre}
+                for campo, etiqueta in (("sale", "Precio de venta"),
+                                        ("purchase", "Precio de compra"),
+                                        ("stock", "Stock"), ("min_stock", "Stock mínimo")):
+                    valor = _entero_import(celda(row, campo), etiqueta)
+                    if valor is not None and valor < 0:
+                        raise ValueError(f"{etiqueta} no puede ser negativo.")
+                    datos[campo] = valor
+                datos["barcode"] = _texto(celda(row, "barcode"))
+                datos["category"] = _texto(celda(row, "category"))
+                activo = _texto(celda(row, "active"))
+                if activo is None:
+                    datos["active"] = None
+                elif activo.lower() in ("1", "true", "si", "sí", "activo", "v"):
+                    datos["active"] = 1
+                elif activo.lower() in ("0", "false", "no", "inactivo", "f"):
+                    datos["active"] = 0
+                else:
+                    raise ValueError(f"Activo no se entiende: «{activo}» (usa 1 o 0).")
+                modo = _texto(celda(row, "mode"))
+                datos["mode"] = norm_sale_mode({"granel": "peso"}.get(modo.lower(), modo)) if modo else None
 
-            if not name:
-                skipped += 1
-                continue
+                clave_nombre = nombre.lower()
+                if datos["barcode"] and datos["barcode"] in vistos_codigo:
+                    raise ValueError(f"Código repetido en el archivo (fila {vistos_codigo[datos['barcode']]}).")
+                # Nombre repetido con códigos distintos = productos distintos
+                # (planilla real del supermercado: 116 nombres así). Solo es
+                # duplicado si falta el código en alguna de las dos filas.
+                if clave_nombre in vistos_nombre:
+                    fila_previa, codigo_previo = vistos_nombre[clave_nombre]
+                    if not datos["barcode"] or not codigo_previo:
+                        raise ValueError(f"Nombre repetido en el archivo (fila {fila_previa}).")
 
-            sale_price = 0
-            purchase_price = 0
-            barcode = None
-            stock = None
-            min_stock = None
+                por_codigo = por_nombre = None
+                if datos["barcode"]:
+                    r = cur.execute("SELECT id FROM products WHERE barcode=? "
+                                    "ORDER BY is_active DESC, id LIMIT 1",
+                                    (datos["barcode"],)).fetchone()
+                    por_codigo = r[0] if r else None
+                r = cur.execute("SELECT id, barcode FROM products WHERE name=? COLLATE NOCASE",
+                                (nombre,)).fetchall()
+                if datos["barcode"]:
+                    # Con código manda el código: un producto de igual nombre
+                    # con otro código es otro producto, no se pisa. Solo se
+                    # adopta el de igual nombre si todavía no tiene código.
+                    sin_codigo = [x for x in r if not (x[1] or "").strip()]
+                    por_nombre = sin_codigo[0][0] if len(sin_codigo) == 1 else None
+                else:
+                    if len(r) > 1:
+                        raise ValueError("Hay más de un producto con ese nombre; usa su código de barras.")
+                    por_nombre = r[0][0] if r else None
+                if por_codigo and r and por_codigo not in [x[0] for x in r]:
+                    raise ValueError("El nombre es de un producto y el código de otro; "
+                                     "corrige la fila para no pisar ninguno.")
+                if por_codigo and por_nombre and por_codigo != por_nombre:
+                    raise ValueError("El nombre es de un producto y el código de otro; "
+                                     "corrige la fila para no pisar ninguno.")
+                datos["product_id"] = por_codigo or por_nombre
+                if not datos["product_id"] and datos["sale"] is None:
+                    raise ValueError("Producto nuevo sin precio de venta; "
+                                     "revisa que las columnas estén separadas por ; o sea Excel.")
+                if datos["barcode"]:
+                    vistos_codigo[datos["barcode"]] = n
+                vistos_nombre.setdefault(clave_nombre, (n, datos["barcode"]))
+                if not inventario and (datos["stock"] is not None or datos["min_stock"] is not None):
+                    datos["stock"] = datos["min_stock"] = None
+                    datos["nota"] = "Stock ignorado: inventario apagado."
+                items.append(datos)
+            except ValueError as exc:
+                errores.append({"fila": n, "nombre": nombre or "", "motivo": str(exc)})
 
-            has_barcode = cell(row, "barcode") is not None
-            try:
-                if cell(row, "sale") is not None:
-                    sale_price = int(cell(row, "sale") or 0)
-                if cell(row, "purchase") is not None:
-                    purchase_price = int(cell(row, "purchase") or 0)
-                if has_barcode:
-                    barcode = cell(row, "barcode") or None
-                if cell(row, "stock") is not None:
-                    stock = int(cell(row, "stock") or 0)
-                if cell(row, "min_stock") is not None:
-                    min_stock = int(cell(row, "min_stock") or 0)
-            except Exception:
-                # si hay valores no numéricos, se salta la fila
-                skipped += 1
-                continue
+    if not inventario and any(i.get("nota") for i in items):
+        avisos.append("El inventario está apagado: las columnas de stock se ignoran.")
+    return {
+        "nuevos": sum(1 for i in items if not i["product_id"]),
+        "actualizados": sum(1 for i in items if i["product_id"]),
+        "errores": errores,
+        "avisos": avisos,
+        "items": items,
+    }
 
-            # Filas con precio o stock negativos se saltan
-            if sale_price < 0 or purchase_price < 0:
-                skipped += 1
-                continue
-            if stock is not None and stock < 0:
-                skipped += 1
-                continue
-            if min_stock is not None and min_stock < 0:
-                skipped += 1
-                continue
 
-            # Modo de venta (Fase AE): ausente o vacío -> None (nuevo = unidad, existente = sin cambio)
-            sale_mode = None
-            if idx_modo is not None and len(row) > idx_modo and (row[idx_modo] or "").strip():
-                try:
-                    sale_mode = norm_sale_mode(row[idx_modo])
-                except ValueError:
-                    skipped += 1
-                    continue
-
-            # Categoría: crear por nombre si falta
-            category_name = ""
-            if idx_categoria is not None and len(row) > idx_categoria:
-                category_name = (row[idx_categoria] or "").strip()
+def aplicar_importacion(rows, respaldo=True, user_id=None):
+    """Aplica las filas válidas en una transacción, con respaldo previo."""
+    exigir_escritura()
+    quien = session.exigir_admin_de(user_id)
+    plan = analizar_importacion(rows, user_id=quien["id"])
+    if respaldo and plan["items"]:
+        from core import respaldo_service
+        respaldo_service.respaldo_previo("pre-importacion")
+    creados = actualizados = 0
+    with get_conn() as con:
+        cur = con.cursor()
+        for d in plan["items"]:
             category_id = None
-            if category_name:
-                from core import category_service as _cs
-                cat_id = _cs.get_category_id_or_create(category_name)
-                if cat_id:
-                    category_id = cat_id
-
-            # Activo/inactivo (default activo)
-            active = 1
-            if idx_activo is not None and len(row) > idx_activo:
-                activo_val = (row[idx_activo] or "").strip().lower()
-                if activo_val in ("0", "false", "no", "inactivo", "f"):
-                    active = 0
-
-            # Buscar producto existente
-            product_id = None
-
-            if barcode:
-                cur.execute("SELECT id FROM products WHERE barcode=? ORDER BY is_active DESC, id LIMIT 1", (barcode,))
-                r = cur.fetchone()
+            if d["category"]:
+                r = cur.execute("SELECT id FROM categories WHERE name=? COLLATE NOCASE",
+                                (d["category"],)).fetchone()
                 if r:
-                    product_id = r[0]
-
-            if not product_id:
-                cur.execute("SELECT id FROM products WHERE name=?", (name,))
-                r = cur.fetchone()
-                if r:
-                    product_id = r[0]
-
-            if product_id:
-                # Actualizar (sin columna de código en el archivo, se conserva el código actual)
-                sets = ["name = ?", "sale_price = ?", "purchase_price = ?", "is_active = ?"]
-                values = [name, sale_price, purchase_price, active]
-                if has_barcode:
-                    sets.append("barcode = ?")
-                    values.append(barcode)
-                if min_stock is not None:
-                    sets.append("min_stock = ?")
-                    values.append(min_stock)
+                    category_id = r[0]
+                else:
+                    cur.execute("INSERT INTO categories (name) VALUES (?)", (d["category"],))
+                    category_id = cur.lastrowid
+            if d["product_id"]:
+                sets, values = ["name = ?"], [d["name"]]
+                for columna, campo in (("sale_price", "sale"), ("purchase_price", "purchase"),
+                                       ("barcode", "barcode"), ("min_stock", "min_stock"),
+                                       ("is_active", "active"), ("sale_mode", "mode")):
+                    if d[campo] is not None:  # celda vacía no pisa el valor actual
+                        sets.append(f"{columna} = ?")
+                        values.append(d[campo])
                 if category_id is not None:
                     sets.append("category_id = ?")
                     values.append(category_id)
-                if sale_mode is not None:
-                    sets.append("sale_mode = ?")
-                    values.append(sale_mode)
-                values.append(product_id)
+                values.append(d["product_id"])
                 cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id = ?", values)
-                # Fase AD: el stock del archivo entra al kardex como ajuste por la diferencia.
-                actual, es_pack = cur.execute("SELECT stock, es_pack FROM products WHERE id=?", (product_id,)).fetchone()
-                # Fase AT: el pack no tiene stock propio; su receta y su marca no vienen en el archivo.
-                if stock is not None and stock != actual and not es_pack:
-                    mover_stock(cur, product_id, stock - actual, "ajuste", session.user_id(), motivo=MOTIVO_CSV)
-                updated += 1
+                actual, es_pack = cur.execute(
+                    "SELECT stock, es_pack FROM products WHERE id=?", (d["product_id"],)).fetchone()
+                if d["stock"] is not None and d["stock"] != actual and not es_pack:
+                    mover_stock(cur, d["product_id"], d["stock"] - actual, "ajuste",
+                                quien["id"], motivo=MOTIVO_CSV)
+                actualizados += 1
             else:
-                # Crear nuevo
                 cur.execute("""
-                    INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id, is_active,
-                                          sale_mode)
+                    INSERT INTO products (name, sale_price, purchase_price, barcode, stock,
+                                          min_stock, category_id, is_active, sale_mode)
                     VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)
-                """, (name, sale_price, purchase_price, barcode, min_stock or 0, category_id, active,
-                      sale_mode or "unidad"))
-                if stock:
-                    mover_stock(cur, cur.lastrowid, stock, "ajuste", session.user_id(), motivo=MOTIVO_CSV)
-                created += 1
-
+                """, (d["name"], d["sale"], d["purchase"] or 0, d["barcode"],
+                      d["min_stock"] or 0, category_id,
+                      1 if d["active"] is None else d["active"], d["mode"] or "unidad"))
+                if d["stock"]:
+                    mover_stock(cur, cur.lastrowid, d["stock"], "ajuste",
+                                quien["id"], motivo=MOTIVO_CSV)
+                creados += 1
         con.commit()
+    return {"created": creados, "updated": actualizados,
+            "skipped": len(plan["errores"]), "errores": plan["errores"],
+            "avisos": plan["avisos"]}
 
-    return {"created": created, "updated": updated, "skipped": skipped}
+
+def import_products_csv(path: str):
+    """Compatibilidad: importa un CSV (o .xlsx) y devuelve los contadores."""
+    res = aplicar_importacion(leer_filas_importacion(path))
+    return {"created": res["created"], "updated": res["updated"], "skipped": res["skipped"]}

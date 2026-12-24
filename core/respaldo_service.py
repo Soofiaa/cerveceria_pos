@@ -56,6 +56,8 @@ def listar():
             origen = "Automático"
         elif f.startswith("pre-restauracion-"):
             origen = "Antes de restaurar"
+        elif f.startswith("pre-importacion-"):
+            origen = "Antes de importar productos"
         else:
             continue
         p = os.path.join(d, f)

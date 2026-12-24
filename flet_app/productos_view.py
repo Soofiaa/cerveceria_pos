@@ -223,6 +223,15 @@ class ProductosView(ft.Column):
             color=MUTED, size=12.5, visible=False,
         )
         # Fase AU: al final de la fila, para no mover los controles de antes.
+        self.btn_importar = ft.TextButton(
+            "Importar lista...",
+            on_click=self._importar_lista,
+            style=ft.ButtonStyle(color=PRIMARY),
+        )
+        self.nota_importar = ft.Text(
+            "La importación se hace en la Caja 1.",
+            color=MUTED, size=12.5, visible=False,
+        )
         self.btn_etiquetas = ft.TextButton(
             "Etiquetas",
             on_click=self._open_etiquetas_dialog,
@@ -257,6 +266,8 @@ class ProductosView(ft.Column):
                         on_click=self._export_csv,
                         style=ft.ButtonStyle(color=PRIMARY),
                     ),
+                    self.btn_importar,
+                    self.nota_importar,
                     self.btn_etiquetas,
                     self.nota_telefono,
                 ]
@@ -287,6 +298,7 @@ class ProductosView(ft.Column):
         self.btn_add.disabled = self.read_only
         self.btn_categories.disabled = self.read_only
         self._sync_btn_etiquetas()
+        self._sync_btn_importar()
 
     def _blocked(self):
         if self.read_only:
@@ -509,6 +521,7 @@ class ProductosView(ft.Column):
         remoto = bool(getattr(self.backend, "is_remote", False))
         self.btn_telefono.visible = bool(inventario and admin and not remoto)
         self.nota_telefono.visible = bool(inventario and admin and remoto)
+        self._sync_btn_importar()
 
     # ---------- Crear / editar ----------
     # Flet solo hace await de un handler si el handler mismo es async def.
@@ -1304,6 +1317,93 @@ class ProductosView(ft.Column):
             self._show_message(f"No se pudo guardar la lista: {exc}")
             return
         self._show_message(f"Lista guardada en:\n{path}")
+
+    # ---------- Importar CSV / Excel ----------
+    def _sync_btn_importar(self):
+        """Importar: solo admin en la Caja 1 y con licencia de escritura."""
+        admin = core_session.es_admin()
+        remoto = bool(getattr(self.backend, "is_remote", False))
+        self.btn_importar.visible = bool(admin and not remoto)
+        self.btn_importar.disabled = bool(getattr(self, "read_only", False))
+        self.nota_importar.visible = bool(admin and remoto)
+
+    async def _importar_lista(self, e=None):
+        if self._blocked():
+            return
+        if not core_session.es_admin():
+            self._show_message("Solo un administrador puede importar productos.")
+            return
+        if getattr(self.backend, "is_remote", False):
+            self._show_message("La importación se hace en la Caja 1.")
+            return
+        try:
+            files = await self.picker.pick_files(
+                dialog_title="Importar productos (CSV o Excel)",
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["csv", "xlsx"],
+            )
+        except Exception as exc:
+            self._show_message(f"No se pudo abrir el diálogo: {exc}")
+            return
+        if not files:
+            return
+        path = files[0].path
+        try:
+            plan = self.backend.importar_productos_preview(path)
+        except Exception as exc:
+            self._show_message(f"No se pudo leer el archivo:\n{exc}")
+            return
+        self._confirmar_importacion(path, plan)
+
+    def _confirmar_importacion(self, path, plan):
+        lineas = [
+            f"Productos nuevos: {plan['nuevos']}",
+            f"Productos que se actualizan: {plan['actualizados']}",
+            f"Filas con error (no se aplican): {len(plan['errores'])}",
+        ]
+        lineas += list(plan.get("avisos") or [])
+        for item in plan["items"][:8]:
+            tipo = "actualiza" if item["product_id"] else "nuevo"
+            precio = _fmt_money(item["sale"]) if item["sale"] is not None else "precio sin cambio"
+            lineas.append(f"· Fila {item['fila']}: {item['name']} ({tipo}, {precio})")
+        if len(plan["items"]) > 8:
+            lineas.append(f"· …y {len(plan['items']) - 8} más")
+        for err in plan["errores"][:8]:
+            lineas.append(f"✗ Fila {err['fila']}: {err['motivo']}")
+        if len(plan["errores"]) > 8:
+            lineas.append(f"✗ …y {len(plan['errores']) - 8} errores más")
+        lineas.append("Antes de aplicar se guarda un respaldo automático. "
+                      "Las celdas vacías no pisan los valores actuales.")
+        dlg = ft.AlertDialog(
+            title=ft.Text("Importar productos", color=TEXT),
+            content=ft.Column(
+                [ft.Text(t, color=TEXT, size=13.5) for t in lineas],
+                tight=True, width=460, scroll=ft.ScrollMode.AUTO,
+            ),
+            bgcolor=WHITE,
+        )
+
+        def confirmar(ev):
+            self._close_dialog(dlg)
+            try:
+                res = self.backend.importar_productos_aplicar(path)
+            except Exception as exc:
+                self._show_message(f"No se pudo importar:\n{exc}")
+                return
+            self.load_data()
+            self._notify_changed()
+            self._show_message(
+                f"Importación lista: {res['created']} nuevos, "
+                f"{res['updated']} actualizados, {res['skipped']} filas con error.")
+
+        dlg.actions = [
+            ft.FilledButton("Confirmar importación", on_click=confirmar, height=48,
+                            disabled=not plan["items"],
+                            style=_state_style(PRIMARY, PRIMARY_TEXT)),
+            ft.TextButton("Cancelar", on_click=lambda ev: self._close_dialog(dlg),
+                          height=48, style=ft.ButtonStyle(color=PRIMARY)),
+        ]
+        self._display_dialog(dlg)
 
     # ---------- Telefono (QR) ----------
     def _open_telefono_dialog(self, e=None):
