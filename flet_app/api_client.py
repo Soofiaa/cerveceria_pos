@@ -4,12 +4,13 @@ Expone los mismos metodos que usa el POS de core/ (productos, tickets,
 lineas, cobro), pero llamando a la API en vez de abrir una base local. En
 modo cliente la app no usa ni crea ninguna base: todo pasa por aqui.
 
-Sin conexion: cualquier fallo de red lanza SinConexion. No hay cola de
-ventas offline en esta fase: quien llama debe avisar y no seguir (en
-particular, nunca cobrar).
+Sin conexion: cualquier fallo de red lanza SinConexion. La venta basica
+sigue en flet_app/sin_caja1.py (0.2.12); para todo lo demas, quien llama
+debe avisar y no seguir.
 """
 
 import base64
+import hashlib
 from contextlib import contextmanager
 from contextvars import ContextVar
 from urllib.parse import quote
@@ -75,6 +76,8 @@ class ApiClient:
         self.base_url = base_url.rstrip("/")
         self._session = session or requests.Session()
         self._headers = {"X-Caja-Token": token} if token else {}
+        # Distingue una Caja 1 de otra sin guardar la clave: la copia local lleva esta marca (0.2.12).
+        self.origen = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
         # Token de sesion del usuario (QA 0.2.2): lo emite la Caja 1 al entrar
         # con PIN y vive SOLO en memoria de esta caja; nunca se guarda en disco.
         self._session_token = ""
@@ -141,6 +144,14 @@ class ApiClient:
 
     def config(self):
         return self._request("GET", "/api/config")
+
+    @property
+    def con_sesion(self):
+        return bool(self._session_token)
+
+    def pedir_copia(self, huella=""):
+        """Foto completa para vender sin conexion, o {"sin_cambios": True} si `huella` sigue vigente."""
+        return self._request("GET", "/api/copia", params={"huella": huella})
 
     # ---------- usuarios (Fase W: viven en la Caja 1) ----------
     def list_users(self):
@@ -522,8 +533,9 @@ class ApiClient:
     def abrir_turno(self, fondo):
         return self._request("POST", "/api/turno/abrir", json={"fondo": fondo})["id"]
 
-    def cerrar_turno(self, contado):
-        return self._request("POST", "/api/turno/cerrar", json={"contado": contado})
+    def cerrar_turno(self, contado, **datos):
+        """datos: turno_id y por_enviar (0.2.12), ver turno_service.cerrar_turno_propio."""
+        return self._request("POST", "/api/turno/cerrar", json={"contado": contado, **datos})
 
     # ---------- movimientos de caja (Fase AG: turno de quien opera en esta caja) ----------
     def list_movimientos_caja(self):

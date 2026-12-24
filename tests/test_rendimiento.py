@@ -183,10 +183,15 @@ def test_agregar_reutiliza_tarjetas_y_lineas_que_no_cambian(temp_db, cfg_file):
         asyncio.run(buscador.on_submit(None))
         return next(c for c in _controles(page.controls) if isinstance(c, ft.DataTable)).rows
 
+    def buscar(texto):
+        buscador.value = texto
+        buscador.on_change(None)
+        return _tarjeta(page, "Pan")
+
+    tarjeta = buscar("Pa")
+    assert buscar("Pan") is tarjeta  # mismos resultados: no se rehacen
     f1 = list(agregar("111"))
-    tarjeta = _tarjeta(page, "Pan")
     f2 = list(agregar("222"))
-    assert _tarjeta(page, "Pan") is tarjeta
     assert f2[0] is f1[0] and len(f2) == 2
     f3 = list(agregar("111"))  # suma 1 a la línea de Pan: esa sí se rehace
     assert f3[0] is not f2[0] and f3[1] is f2[1]
@@ -199,6 +204,9 @@ def test_grilla_muestra_precio_nuevo_tras_editar(temp_db, cfg_file):
     pos_main.main(page)
     ps.update_product(pan, sale_price=1700)
     asyncio.run(_pestana(page, "POS").on_click(None))
+    buscador = _search_input(page)
+    buscador.value = "Pan"
+    buscador.on_change(None)
     assert "$1.700" in [t.value for t in _controles(_tarjeta(page, "Pan")) if isinstance(t, ft.Text)]
 
 

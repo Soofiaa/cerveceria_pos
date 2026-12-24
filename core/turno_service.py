@@ -84,30 +84,50 @@ def get_open_turn(user_id: int, caja: str = "Caja 1", caja_id: Optional[str] = N
             "caja_id": row[5]}
 
 
-def open_turn(user_id: int, caja: str, fondo_inicial: int, caja_id: Optional[str] = None) -> int:
+def _insertar_turno(cur, user_id, caja, fondo_inicial, abierto_en, caja_id, op_id):
+    cur.execute("INSERT INTO turnos (user_id, caja, fondo_inicial, abierto_en, caja_id, op_id) VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, caja, fondo_inicial, abierto_en, caja_id, op_id))
+    return cur.lastrowid
+
+
+def open_turn(user_id: int, caja: str, fondo_inicial: int, caja_id: Optional[str] = None,
+              op_id: Optional[str] = None) -> int:
+    """op_id: identificador de esta apertura; repetirla devuelve el mismo turno (0.2.12)."""
     session.exigir_sesion_de(user_id)  # Developer no abre turnos
     exigir_escritura()
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")  # dos aperturas a la vez no dejan dos turnos abiertos
+        previo = op_id and cur.execute("SELECT id FROM turnos WHERE op_id = ?", (op_id,)).fetchone()
+        if previo:
+            return previo[0]
         if caja_service._turno_abierto(cur, user_id, caja, caja_id) is not None:
             raise ValueError("Esta caja ya tiene un turno abierto: se sigue en ese turno.")
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        cur.execute("""
-            INSERT INTO turnos (user_id, caja, fondo_inicial, abierto_en, caja_id)
-            VALUES (?, ?, ?, ?, ?)
-        """, (user_id, caja, fondo_inicial, now, caja_id))
+        tid = _insertar_turno(cur, user_id, caja, fondo_inicial, now, caja_id, op_id)
         con.commit()
-        return cur.lastrowid
+        return tid
 
 def cerrar_turno_propio(user_id: int, efectivo_contado: int, caja: str = "Caja 1",
-                        caja_id: Optional[str] = None) -> Dict[str, Any]:
+                        caja_id: Optional[str] = None, op_id: Optional[str] = None,
+                        turno_id: Optional[int] = None, por_enviar=()) -> Dict[str, Any]:
     """Fase AR: cierra el turno abierto de la caja (conteo ciego), lo haya
-    abierto quien lo haya abierto; queda registrado quien lo cerro."""
+    abierto quien lo haya abierto; queda registrado quien lo cerro.
+
+    0.2.12: op_id identifica este cierre (repetirlo devuelve el mismo); turno_id es el que la caja cree estar
+    cerrando, para que un pedido atrasado no cierre el siguiente; por_enviar, ver close_turn."""
+    if op_id:
+        with get_conn() as con:
+            previo = con.execute("SELECT id FROM turnos WHERE op_cierre = ? AND caja_id IS ?", (op_id, caja_id)).fetchone()
+        if previo:
+            return resumen_cierre(previo[0])
     turno = get_open_turn(user_id, caja, caja_id)
     if not turno:
         raise ValueError("No hay ningún turno abierto en esta caja.")
-    return close_turn(turno["id"], efectivo_contado, user_id)
+    if turno_id is not None and turno["id"] != turno_id:
+        raise ValueError("El turno que se quería cerrar ya no es el turno abierto de esta caja. "
+                         "Cierra esta ventana y vuelve a intentar.")
+    return close_turn(turno["id"], efectivo_contado, user_id, op_id, por_enviar)
 
 
 def get_expected_cash(turno_id: int) -> int:
@@ -145,47 +165,95 @@ def get_expected_cash(turno_id: int) -> int:
         
         return fondo + ventas
 
-def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int) -> Dict[str, Any]:
+def _sumar_por_enviar(cur, por_enviar):
+    """(efectivo, tarjeta, transferencia) de las ventas del turno que la caja cobro y aqui todavia no estan.
+    Las que ya llegaron, aunque la caja no lo sepa, no se cuentan de nuevo."""
+    efectivo = tarjeta = transferencia = 0
+    for v in por_enviar:
+        if cur.execute("SELECT 1 FROM sales WHERE op_id = ?", (v["op_id"],)).fetchone():
+            continue
+        medio = v["pay_method"]
+        if medio == "mixto":
+            efectivo += v["monto_efectivo"]
+            tarjeta += v["monto_tarjeta"]
+        elif medio == "efectivo":
+            efectivo += v["total"]
+        elif medio == "transferencia":
+            transferencia += v["total"]
+        else:
+            tarjeta += v["total"]
+    return efectivo, tarjeta, transferencia
+
+
+def _cerrar(cur, turno_id, efectivo_contado, cerrado_por, cerrado_en, op_id, por_enviar):
+    """El cierre, con la escritura ya tomada: ninguna venta ni movimiento entra entre el calculo y el cierre.
+
+    0.2.12: lo que esta por enviar ya esta en el cajon y en el conteo, asi que entra al esperado ahora. Cuando
+    esas ventas llegan, el cierre no se toca: ni el esperado ni el conteo cambian."""
+    efectivo, tarjeta_pend, transferencia = _sumar_por_enviar(cur, por_enviar)
+    esperado = get_expected_cash(turno_id) + efectivo
+    tarjeta = get_card_total(turno_id) + tarjeta_pend  # Fase AI: queda guardada, el historial no la recalcula
+    medios = medios_del_turno(turno_id)
+    medios["transferencia"] += transferencia
+    marca = json.dumps({"n": len(por_enviar), "total": sum(v["total"] for v in por_enviar),
+                        "op_ids": [v["op_id"] for v in por_enviar]}) if por_enviar else None
+    cur.execute("""
+        UPDATE turnos
+        SET cerrado_en = ?,
+            efectivo_contado = ?,
+            efectivo_esperado = ?,
+            diferencia = ?,
+            cerrado_por = ?,
+            tarjeta_total = ?,
+            medios_cierre = ?,
+            op_cierre = ?,
+            por_enviar_cierre = ?
+        WHERE id = ? AND cerrado_en IS NULL
+    """, (cerrado_en, efectivo_contado, esperado, efectivo_contado - esperado, cerrado_por, tarjeta, json.dumps(medios),
+          op_id, marca, turno_id))
+    if cur.rowcount == 0:
+        raise ValueError("El turno no existe o ya está cerrado.")
+
+
+def _por_enviar_dict(con, marca) -> Optional[Dict[str, int]]:
+    """Con cuantas ventas por enviar se cerro, y cuantas de ellas ya llegaron."""
+    if not marca:
+        return None
+    m = json.loads(marca)
+    llegaron = sum(1 for op in m["op_ids"] if con.execute("SELECT 1 FROM sales WHERE op_id = ?", (op,)).fetchone())
+    return {"n": m["n"], "total": m["total"], "llegaron": llegaron}
+
+
+def resumen_cierre(turno_id: int) -> Dict[str, Any]:
+    """Lo que quedo guardado al cerrar, para mostrarlo a quien cerro."""
+    with get_conn() as con:
+        r = con.execute("SELECT efectivo_esperado, efectivo_contado, diferencia, tarjeta_total, medios_cierre, "
+                        "por_enviar_cierre FROM turnos WHERE id = ?", (turno_id,)).fetchone()
+        por_enviar = _por_enviar_dict(con, r[5])
+    return {"efectivo_esperado": r[0], "efectivo_contado": r[1], "diferencia": r[2], "tarjeta": r[3],
+            **json.loads(r[4]), "movimientos": caja_service.list_turno(turno_id), "por_enviar": por_enviar}
+
+
+def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int, op_id: Optional[str] = None,
+               por_enviar=()) -> Dict[str, Any]:
+    """por_enviar: ventas de este turno cobradas sin conexion que aun no llegan (0.2.12), cada una con
+    op_id, total, pay_method, monto_efectivo y monto_tarjeta."""
     session.exigir_sesion_de(cerrado_por)  # Developer no cierra turnos
     exigir_escritura()
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     with get_conn() as con:
         cur = con.cursor()
-        # Fase AG: el esperado se calcula con la escritura tomada; ninguna venta ni
-        # movimiento de caja entra al turno entre el calculo y el cierre.
-        cur.execute("BEGIN IMMEDIATE")
-        esperado = get_expected_cash(turno_id)
-        tarjeta = get_card_total(turno_id)  # Fase AI: queda guardada, el historial no la recalcula
-        medios = medios_del_turno(turno_id)
-        diferencia = efectivo_contado - esperado
-        cur.execute("""
-            UPDATE turnos
-            SET cerrado_en = ?,
-                efectivo_contado = ?,
-                efectivo_esperado = ?,
-                diferencia = ?,
-                cerrado_por = ?,
-                tarjeta_total = ?,
-                medios_cierre = ?
-            WHERE id = ? AND cerrado_en IS NULL
-        """, (now, efectivo_contado, esperado, diferencia, cerrado_por, tarjeta, json.dumps(medios), turno_id))
-        if cur.rowcount == 0:
-            raise ValueError("El turno no existe o ya está cerrado.")
+        cur.execute("BEGIN IMMEDIATE")  # Fase AG: ver _cerrar
+        _cerrar(cur, turno_id, efectivo_contado, cerrado_por, now, op_id, por_enviar)
         con.commit()
-    
-    return {
-        "efectivo_esperado": esperado,
-        "efectivo_contado": efectivo_contado,
-        "diferencia": diferencia,
-        "tarjeta": tarjeta,
-        **medios,
-        "movimientos": caja_service.list_turno(turno_id),
-    }
+    return resumen_cierre(turno_id)
+
 
 _SELECT_TURNO = """
     SELECT t.id, u.nombre, t.caja, t.fondo_inicial, t.abierto_en, t.cerrado_en,
-           t.efectivo_contado, t.efectivo_esperado, t.diferencia, cp.nombre, t.tarjeta_total, t.medios_cierre
+           t.efectivo_contado, t.efectivo_esperado, t.diferencia, cp.nombre, t.tarjeta_total, t.medios_cierre,
+           t.por_enviar_cierre
     FROM turnos t
     JOIN users u ON u.id = t.user_id
     LEFT JOIN users cp ON cp.id = t.cerrado_por
@@ -223,7 +291,9 @@ def detalle_turno(turno_id: int, user_id: Optional[int] = None) -> Dict[str, Any
             raise ValueError("El turno sigue abierto: su detalle se ve recién al cerrarlo.")
         devs = con.execute("SELECT id, sale_id, creado_en, monto_total, monto_deuda, medio, propina FROM devoluciones "
                            "WHERE turno_id = ? ORDER BY id", (int(turno_id),)).fetchall()
+        por_enviar = _por_enviar_dict(con, r[12])
     d = _turno_dict(r)
+    d["por_enviar"] = por_enviar
     # Turnos cerrados antes de la Fase AI no guardaron la tarjeta: se calcula hoy y se marca.
     d["tarjeta_calculada"] = r[10] is None
     d["tarjeta"] = get_card_total(int(turno_id)) if r[10] is None else r[10]

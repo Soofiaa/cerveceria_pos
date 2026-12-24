@@ -159,6 +159,15 @@ def _inicio_cobro(user_id, turno_id, descuento_tipo, pin_admin):
     return user_id, turno_id, autorizado_por
 
 
+def anotar_operacion(sale_id: int, op_id: Optional[str]) -> None:
+    """Deja en la venta el identificador del cobro (dentro de la misma transaccion). Es unico: si esa
+    operacion ya creo otra venta, falla y se deshace el cobro."""
+    if op_id:
+        with get_conn() as con:
+            con.execute("UPDATE sales SET op_id=? WHERE id=?", (op_id, int(sale_id)))
+            con.commit()
+
+
 def _validar_seleccion(seleccion) -> Dict[int, int]:
     """Fase AM: [{"item_id", "qty"}] -> {item_id: qty}. qty en unidades o gramos (linea por peso)."""
     if not isinstance(seleccion, list) or not seleccion:
@@ -218,9 +227,11 @@ def _abrir_ticket(cur, ticket_id, seleccion):
 def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
     """Inserta la venta y sus lineas y mueve el stock. `venta`: columnas de cabecera de sales.
     envases (Fase AS): {item_id: (tipo_id, por_unidad, cobrados, deposito_unitario)}.
+    `venta` puede traer created_at (venta hecha sin conexion): entonces manda esa hora.
     Devuelve (sale_id, avisos de stock negativo)."""
     envases = envases or {}
-    venta = dict(venta, subtotal=subtotal, descuento=descuento, status="pagada", created_at=now_local_str())
+    fecha = venta.get("created_at")
+    venta = dict(venta, subtotal=subtotal, descuento=descuento, status="pagada", created_at=fecha or now_local_str())
     cols = ", ".join(venta)
     cur.execute(f"INSERT INTO sales ({cols}) VALUES ({', '.join('?' * len(venta))})", tuple(venta.values()))
     sale_id = cur.lastrowid
@@ -280,13 +291,13 @@ def _registrar_venta(cur, lineas, subtotal, descuento, venta, envases=None):
         if product_id != common_product_id and inventario:
             if ps.es_pack(product_id, cur):
                 # Fase AT: se descuentan los componentes del pack (no el pack, que no tiene stock propio).
-                _descontar_componentes_pack(cur, sale_id, sale_item_id, product_id, qty, venta["user_id"])
+                _descontar_componentes_pack(cur, sale_id, sale_item_id, product_id, qty, venta["user_id"], fecha)
             else:
-                mover_stock(cur, product_id, -qty, "venta", venta["user_id"], ref_tipo="venta", ref_id=sale_id)
+                mover_stock(cur, product_id, -qty, "venta", venta["user_id"], ref_tipo="venta", ref_id=sale_id, fecha=fecha)
     return sale_id, warnings
 
 
-def _descontar_componentes_pack(cur, sale_id, sale_item_id, pack_id, qty_packs, user_id):
+def _descontar_componentes_pack(cur, sale_id, sale_item_id, pack_id, qty_packs, user_id, fecha=None):
     """Fase AT: descuenta del stock de cada componente del pack la cantidad necesaria
     para armar qty_packs, registra el movimiento en kardex con ref_tipo='venta_pack'
     y guarda el snapshot en pack_venta_componentes para poder revertir exactamente."""
@@ -295,7 +306,7 @@ def _descontar_componentes_pack(cur, sale_id, sale_item_id, pack_id, qty_packs, 
         comp_id = int(c["componente_id"])
         qty_comp = int(c["qty"]) * int(qty_packs)
         costo = int(c["costo"] or 0)  # por kilo si el componente es por peso
-        mover_stock(cur, comp_id, -qty_comp, "venta", user_id, ref_tipo="venta_pack", ref_id=sale_id)
+        mover_stock(cur, comp_id, -qty_comp, "venta", user_id, ref_tipo="venta_pack", ref_id=sale_id, fecha=fecha)
         cur.execute("""
             INSERT INTO pack_venta_componentes (sale_item_id, componente_id, qty, costo_unitario, line_total, sale_mode)
             VALUES (?, ?, ?, ?, ?, ?)

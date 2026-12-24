@@ -16,6 +16,7 @@ import os
 from core import caja_service as caja
 from core import category_service as cats
 from core import compras_service as cs
+from core import cola_ventas, copia_caja1
 from core import config as core_config
 from core import db_manager
 from core import foto_service as fotos
@@ -31,8 +32,9 @@ from core import ticket_service as ts
 from core import session, turno_service
 from core import user_service as us
 from flet_app import boletas as bol
-from flet_app.api_client import ApiClient, ApiError, SinConexion  # noqa: F401  (re-export)
+from flet_app.api_client import ApiError, SinConexion  # noqa: F401  (re-export)
 from flet_app.multicaja import ensure_caja_id, get_caja_settings
+from flet_app.sin_caja1 import VentaSinCaja1
 
 
 def carpeta_cache_fotos():
@@ -258,20 +260,14 @@ class LocalBackend:
         return etq.asignar_codigos_internos(ids)
 
 
-class RemoteBackend(ApiClient):
-    """Caja cliente: todo por la API de la Caja 1. Sin base local."""
+class RemoteBackend(VentaSinCaja1):
+    """Caja cliente: todo por la API de la Caja 1. Sin base local; si no responde, flet_app/sin_caja1.py."""
 
     is_remote = True
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         self._fotos_sin_archivo = set()
-
-    def start(self):
-        """No hay nada que preparar: ni bootstrap ni base local."""
-
-    def ping(self):
-        return self.is_alive()
 
     def foto(self, h):
         """Fase AL: bytes de la foto desde la cache local; si falta, se baja de la Caja 1 una sola vez.
@@ -307,6 +303,8 @@ class RemoteBackend(ApiClient):
     def receipt(self, sale_id, received=None):
         """Datos de la venta que devuelve el servidor; el recibido y vuelto se calculan aqui
         (no se guardan en la base) y la impresion sigue siendo local a esta caja."""
+        if isinstance(sale_id, str):  # cobrada sin conexion: todo esta en esta caja
+            return bol.receipt_sin_caja1(cola_ventas.get(sale_id)["venta"], copia_caja1.config(), received)
         data = super().receipt(sale_id)
         if data.get("pay_method") == "efectivo" and received is not None and int(received) >= int(data["total"]):
             data["received"] = int(received)

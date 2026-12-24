@@ -172,7 +172,7 @@ def _buscar(page, texto):
     search = _search_card(page).controls[0].controls[0]
     search.value = texto
     search.on_change(None)
-    return _search_card(page).controls[4]                 # grid_empty
+    return _search_card(page).controls[2]                 # grid_empty
 
 
 class SesionCaida:

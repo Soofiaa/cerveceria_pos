@@ -26,7 +26,7 @@ from flet_app.backend import LocalBackend, inventario_enabled
 from flet_app.envases_view import MOSTRAR_ENVASES
 from flet_app.intencion import Intencion
 from flet_app.lista_compras_pdf import build_lista_compras_pdf
-from flet_app.turnos_view import lineas_medios
+from flet_app.turnos_view import linea_por_enviar, lineas_medios
 from core.utils_format import fmt_fecha, fmt_fecha_hora, fmt_money as _fmt_money
 from core.venta_peso import fmt_qty, parse_peso
 
@@ -558,6 +558,7 @@ class ReportesView(ft.Column):
                     color=c),
             *[ft.Text(linea, color=c)
               for linea in lineas_medios(d, " (calculada)" if d.get("medios_calculados") else "")],
+            *[ft.Text(linea, color=c, width=460) for linea in linea_por_enviar(d.get("por_enviar"))],
             ft.Text("Movimientos de caja", weight=ft.FontWeight.BOLD, color=c),
         ]
         lineas += [ft.Text(f'{m["tipo"]} · {_fmt_money(m["monto"])} · {m["motivo"]} · {m.get("usuario") or "—"}'

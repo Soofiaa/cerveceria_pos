@@ -203,7 +203,7 @@ class ClientesView(ft.Column):
         notas = ft.TextField(label="Nota (preferencias, alergias, dirección…)",
                              value=cliente.get("notas") or "", multiline=True,
                              min_lines=2, max_lines=4,
-                             helper="Nota operativa visible para el equipo: no pongas datos sensibles.")
+                             helper_max_lines=4, helper="Nota operativa visible para el equipo: no pongas datos sensibles.")
         error = ft.Text("", color=self.c["danger"])
         op = Intencion()
 
@@ -226,7 +226,8 @@ class ClientesView(ft.Column):
         dlg = ft.AlertDialog(
             modal=True,
             title=ft.Text("Editar cliente" if cliente.get("id") else "Nuevo cliente"),
-            content=ft.Column([nombre, telefono, notas, error], tight=True, width=380),
+            content=ft.Column([nombre, telefono, notas, error], tight=True, width=380,
+                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             actions=[ft.TextButton("Cancelar", on_click=lambda e: (setattr(dlg, "open", False), self._update())),
                      ft.FilledButton("Guardar", on_click=guardar)],
         )

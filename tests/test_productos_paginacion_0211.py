@@ -167,8 +167,9 @@ def _escribir(v, texto):
     asyncio.run(v._buscar_con_espera())
 
 
-def _chip(v, nombre):
-    next(c for c in v.chips_categorias.controls if c.content.value == nombre).on_click(None)
+def _categoria(v, nombre):
+    v.filter_category.value = next(o.key for o in v.filter_category.options if o.text == nombre)
+    v.filter_category.on_select(None)
 
 
 def _selector(v):
@@ -191,11 +192,11 @@ def _buscar_boton(v, texto):
     (lambda v: _buscar_boton(v, "Pan "), "Página 1 de 3"),
     (lambda v: _buscar_boton(v, ""), "Página 1 de 5"),
     (lambda v: (setattr(v.search, "value", "Pan "), v.search.on_submit(None)), "Página 1 de 3"),
-    (lambda v: _chip(v, "Lácteos"), "Página 1 de 3"),
+    (lambda v: _categoria(v, "Lácteos"), "Página 1 de 3"),
     (_selector, "Página 1 de 1"),
     (lambda v: _tocar(v.btn_solo_bajos), "Página 1 de 3"),
     (_inactivos, "Página 1 de 5"),
-], ids=["escribir", "boton-buscar", "buscar-lo-mismo", "enter", "chip", "selector", "stock-bajo", "inactivos"])
+], ids=["escribir", "boton-buscar", "buscar-lo-mismo", "enter", "categoria", "sin-categoria", "stock-bajo", "inactivos"])
 def test_cambiar_un_filtro_vuelve_a_la_pagina_1(filtrable, cambiar, espera):
     cambiar(filtrable)
     assert filtrable.pagina_lbl.value == espera and filtrable.btn_anterior.disabled
@@ -302,7 +303,7 @@ def test_si_se_corta_la_caja_1_no_pierde_ni_pagina_ni_filtro(caja1):  # noqa: F8
     cat = create_category("Lácteos")
     _catalogo(200, category_id=cat)
     v = _vista(backend_mod.RemoteBackend("http://caja1:8780", caja1, TOKEN))
-    _chip(v, "Lácteos")
+    _categoria(v, "Lácteos")
     _tocar(v.btn_siguiente)
     antes = _nombres(v)
     caja1.alive = False

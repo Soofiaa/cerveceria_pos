@@ -42,6 +42,8 @@ from core import fiado_service as fs
 from core import foto_service as fotos
 from core import licencia
 from core import limite_pin
+from core import cola_ventas
+from core import copia_caja1
 from core import operaciones_service as operaciones
 from core import product_backup_service as pbs
 from core import product_service as ps
@@ -49,6 +51,7 @@ from core import report_service as rs
 from core import sales_service as ss
 from core import session
 from core import turno_service
+from core import ventas_sin_caja1
 from core import ticket_service as ts
 from core import user_service
 from flet_app.multicaja import ensure_api_session_secret, ensure_api_token, ensure_inventory_key
@@ -71,7 +74,9 @@ LOGIN_VENTANA_S = 10 * 60
 # Rutas que una caja adicional necesita ANTES de iniciar sesión (siempre con
 # la clave de caja y su cupo): config de arranque, nombres para el login y el
 # login mismo. Todo lo demás es negocio y exige token de sesión.
-_RUTAS_SIN_SESION = ("/api/config", "/api/users", "/api/login")
+_RUTAS_SIN_SESION = ("/api/config", "/api/users", "/api/login", "/api/sesion/renovar")
+# 0.2.12: hasta cuando una sesion que vencio durante un corte se renueva sola. Mas alla, se ingresa de nuevo.
+SESION_RENOVABLE_S = 7 * 24 * 60 * 60
 # Fase AL: la foto viaja en base64 (4/3 del archivo) dentro del JSON.
 MAX_BODY_FOTO = fotos.MAX_BYTES * 4 // 3 + 4096
 
@@ -164,12 +169,13 @@ def _emitir_token_sesion(user_id, caja_id, ahora=None):
     return f"v1.{payload_b64}.{_b64url(_firmar_sesion(payload_b64))}"
 
 
-def _usuario_de_token_sesion(token, caja_id, ahora=None):
+def _usuario_de_token_sesion(token, caja_id, ahora=None, gracia_s=0):
     """Usuario activo dueño del token en ESTA caja, o None si no sirve.
 
     None cubre: sin token, firma mala, vencido, emitido para otra caja,
     usuario borrado/desactivado. El Developer devuelve su usuario para que
     quien llama responda 403 (nunca se le emite token en el login).
+    gracia_s: cuanto despues de vencido se acepta (solo para renovarlo).
     """
     if not token or not isinstance(token, str):
         return None
@@ -195,7 +201,7 @@ def _usuario_de_token_sesion(token, caja_id, ahora=None):
             or isinstance(exp, bool) or not isinstance(exp, int)):
         return None
     ahora = int(time.time() if ahora is None else ahora)
-    if exp <= ahora or iat > ahora + 300 or payload.get("caja") != str(caja_id):
+    if exp + gracia_s <= ahora or iat > ahora + 300 or payload.get("caja") != str(caja_id):
         return None
     user = user_service.get_user(uid)
     if not user or not user.get("activo"):
@@ -323,7 +329,7 @@ def create_app():
             return None  # arranque/login: con clave de caja y cupo alcanza
         if user is None:
             _registrar_intento_fallido(request)
-            return _err(MSG_SESION, 401)
+            return jsonify({"error": MSG_SESION, "codigo": "sesion"}), 401
         return None
 
     @app.teardown_request
@@ -411,8 +417,11 @@ def create_app():
     @app.get("/api/config")
     def config():
         """Datos del negocio para el comprobante (cada caja imprime con los de la Caja 1)."""
+        return jsonify(_config_caja())
+
+    def _config_caja():
         cfg = core_config.load_config()
-        return jsonify({
+        return {
             "operaciones": True,
             "business_name": str(cfg.get("business_name") or "Mi POS"),
             "rut": str(cfg.get("rut") or ""),
@@ -425,6 +434,7 @@ def create_app():
             # Fase AN: la caja cliente esconde compras, stock y avisos igual que la Caja 1.
             "inventario_enabled": core_config.inventario_enabled(cfg),
             "propina_enabled": core_config.propina_enabled(cfg),
+            "envases_enabled": core_config.envases_enabled(cfg),  # sin conexion no se cobra el deposito
             "tables": core_config.get_tables(cfg),
             # Fase AK: la caja cliente abre en la misma pagina y ve el mismo diagrama (no lo edita).
             "pagina_inicial": "mesas" if cfg.get("pagina_inicial") == "mesas" else "productos",
@@ -432,7 +442,13 @@ def create_app():
             # La Caja 1 manda: la caja cliente muestra este aviso (Fase U).
             "licencia_modo": licencia.get_modo(),
             "licencia_aviso": licencia.get_aviso(),
-        })
+        }
+
+    @app.get("/api/copia")
+    def copia():
+        """0.2.12: lo que una caja adicional guarda para seguir vendiendo si esta Caja 1 se cae."""
+        _exigir_usuario()
+        return jsonify(copia_caja1.foto(_config_caja(), request.args.get("huella", "")))
 
     # ---------- Productos ----------
     def _filtros_productos():
@@ -844,6 +860,19 @@ def create_app():
         _limpiar_fallos_login(nombre)
         return jsonify({**user, "session_token": _emitir_token_sesion(user["id"], _caja_id())})
 
+    @app.post("/api/sesion/renovar")
+    def renovar_sesion():
+        """0.2.12: la sesion vencio mientras esta caja no podia hablar con la Caja 1. Con la llave autentica de esa
+        misma caja (firmada aqui, no hace mucho) se entrega otra. La persona tiene que seguir activa y el rol se
+        lee de la base. Una caja con conexion vence a las 12 horas como siempre: no pide esto."""
+        user = _usuario_de_token_sesion(request.headers.get("X-Session-Token", ""), _caja_id(),
+                                        gracia_s=SESION_RENOVABLE_S)
+        if user is None or user.get("rol") == "developer":
+            _registrar_intento_fallido(request)
+            return jsonify({"error": MSG_SESION, "codigo": "sesion"}), 401
+        return jsonify({**{k: user[k] for k in ("id", "nombre", "rol", "activo")},
+                        "session_token": _emitir_token_sesion(user["id"], _caja_id())})
+
     # Con identificador (subcuentas y dividir por monto) un reintento recupera la venta. El cobro
     # completo no lo manda: su proteccion es que el ticket ya no existe.
     @app.post("/api/tickets/<int:ticket_id>/charge")
@@ -902,8 +931,37 @@ def create_app():
                 pin_admin=pin_admin, seleccion=seleccion, propina=propina)
         except (ValueError,) as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
+        ss.anotar_operacion(sale_id, request.headers.get("X-Operacion-Id"))
         operaciones.tras_confirmar(dte.tras_cobro, sale_id)  # emite la Caja 1, nunca la caja cliente
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
+
+    @app.post("/api/ventas/sin-conexion")
+    def venta_sin_conexion():
+        """0.2.12: venta que una caja adicional ya cobro sin esta Caja 1. El identificador va en la venta:
+        repetirla devuelve la original. No revisa licencia, stock ni turno abierto: la plata ya se recibio."""
+        _exigir_usuario()
+        try:
+            res = ventas_sin_caja1.registrar(_json_body().get("venta"))
+        except ventas_sin_caja1.VentaAjena as exc:
+            return _err(str(exc), 409)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        if not res["ya_estaba"]:
+            dte.tras_cobro(res["sale_id"])
+        return jsonify(res), 200 if res["ya_estaba"] else 201
+
+    @app.post("/api/turno/sin-conexion")
+    def turno_sin_conexion():
+        """0.2.12: turno que una caja adicional abrio o cerro sin esta Caja 1. Repetirlo no hace nada. Como la
+        venta, no revisa licencia: ya paso."""
+        _exigir_usuario()
+        try:
+            res = ventas_sin_caja1.registrar_turno(_json_body().get("evento"))
+        except ventas_sin_caja1.VentaAjena as exc:
+            return _err(str(exc), 409)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        return jsonify(res), 200 if res["ya_estaba"] else 201
 
     @app.post("/api/tickets/<int:ticket_id>/charge_por_monto")
     @una_vez()
@@ -945,6 +1003,7 @@ def create_app():
                 pin_admin=pin_admin, propina=propina)
         except ValueError as exc:  # faltan o sobran pesos, ticket cambio, sin items
             return _err(str(exc), 409)
+        ss.anotar_operacion(sale_id, request.headers.get("X-Operacion-Id"))
         operaciones.tras_confirmar(dte.tras_cobro, sale_id)
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
 
@@ -1154,7 +1213,8 @@ def create_app():
             return _err(str(exc), 400)
         cid = _caja_id()
         try:
-            tid = turno_service.open_turn(_uid(), cajas_service.nombre_de(cid), fondo, caja_id=cid)
+            tid = turno_service.open_turn(_uid(), cajas_service.nombre_de(cid), fondo, caja_id=cid,
+                                          op_id=request.headers.get("X-Operacion-Id"))
         except ValueError as exc:
             return _err(str(exc), 409)
         return jsonify({"id": tid}), 201
@@ -1163,12 +1223,19 @@ def create_app():
     @una_vez()
     def turno_cerrar():
         _exigir_usuario()
+        body = _json_body()
+        turno_id, por_enviar = body.get("turno_id"), body.get("por_enviar") or []
         try:
-            contado = _int(_json_body().get("contado"), "contado", 0)
+            contado = _int(body.get("contado"), "contado", 0)
+            if turno_id is not None:
+                _int(turno_id, "turno_id", 1)
+            cola_ventas.validar_por_enviar(por_enviar)  # 0.2.12: cobradas en esta caja y aun no llegan
         except ValueError as exc:
             return _err(str(exc), 400)
         try:
-            return jsonify(turno_service.cerrar_turno_propio(_uid(), contado, caja_id=_caja_id()))
+            return jsonify(turno_service.cerrar_turno_propio(
+                _uid(), contado, caja_id=_caja_id(), op_id=request.headers.get("X-Operacion-Id"), turno_id=turno_id,
+                por_enviar=por_enviar))
         except ValueError as exc:
             return _err(str(exc), 409)
 

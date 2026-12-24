@@ -1,4 +1,4 @@
-"""Venta rápida 0.2.6: lector sin pintar código, frecuentes, chips de
+"""Venta rápida 0.2.6: lector sin pintar código, frecuentes,
 categorías, quitar de un toque (lógica) y stock cero que avisa suave."""
 import types
 
@@ -10,6 +10,8 @@ from core.db_manager import get_conn
 from flet_app.main import (LectorRafaga, low_stock_messages,
                            search_grid_products)
 from flet_app.productos_view import ProductosView
+
+from tests.test_rendimiento import _controles
 
 
 def test_lector_rafaga_oculta_codigo_y_manual_busca():
@@ -40,24 +42,21 @@ def _venta(product_id, status="pagada"):
         con.commit()
 
 
-def test_frecuentes_desde_ventas_reales_y_sin_historial_no_estorba(temp_db):
+def test_frecuentes_salen_de_ventas_reales(temp_db):
     a = ps.create_product("A frecuente", 100)
     b = ps.create_product("B ocasional", 100)
     assert ps.productos_frecuentes() == []
-    assert search_grid_products("") == ([], 0)
     _venta(b); _venta(a); _venta(a)
     _venta(b, status="anulada")
     assert [p["name"] for p in ps.productos_frecuentes()] == ["A frecuente", "B ocasional"]
-    shown, total = search_grid_products("")
-    assert [p["name"] for p in shown] == ["A frecuente", "B ocasional"] and total == 2
+    # 0.2.12: siguen para una caja adicional con version anterior; la grilla sin texto queda vacia.
+    assert search_grid_products("") == ([], 0)
 
 
-def test_chips_categoria_filtra_grilla_y_productos(temp_db):
+def test_la_categoria_se_elige_en_un_solo_lugar(temp_db):
     bebidas = create_category("Bebidas")
     ps.create_product("Coca", 100, category_id=bebidas)
     ps.create_product("Pan", 100)
-    shown, total = search_grid_products("", category_id=bebidas)
-    assert [p["name"] for p in shown] == ["Coca"] and total == 1
 
     class FakePage:
         def __init__(self):
@@ -68,11 +67,12 @@ def test_chips_categoria_filtra_grilla_y_productos(temp_db):
 
     view = ProductosView(FakePage())
     view.load_data()
-    textos = [c.content.value for c in view.chips_categorias.controls]
-    assert textos == ["Todas", "Bebidas"]
-    # Tocar el chip Bebidas filtra la tabla y sincroniza el selector.
-    view.chips_categorias.controls[1].on_click(None)
-    assert view.filter_category.value == str(bebidas)
+    # 0.2.12: solo el selector; antes la misma lista se repetia en una fila de botones debajo.
+    assert not [c for c in _controles(view) if isinstance(c, ft.Container) and isinstance(c.content, ft.Text)
+                and c.content.value in ("Todas", "Bebidas")]
+    assert [o.text for o in view.filter_category.options] == ["Todas", "Sin categoría", "Bebidas"]
+    view.filter_category.value = str(bebidas)
+    view.filter_category.on_select(None)
     assert [r.cells[0].content.value for r in view.table.rows] == ["Coca"]
     assert view.table.rows[0].cells[1].content.value == "Bebidas"
 
