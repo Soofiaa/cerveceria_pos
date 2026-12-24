@@ -1126,7 +1126,7 @@ class ConfigView(ft.Column):
         """Pegar el contenido completo de la licencia (lo que trae el .json)."""
         campo = ft.TextField(label="Contenido de la licencia", multiline=True, min_lines=6, max_lines=10,
                              width=520, autofocus=True,
-                             helper="Pega el código MIPOS1. que te enviaron, o todo el texto de la licencia.")
+                             helper_max_lines=4, helper="Pega el código MIPOS1. que te enviaron, o todo el texto de la licencia.")
         error = ft.Text("", color=self.colors["danger"], size=12)
 
         def verificar(ev):

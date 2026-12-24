@@ -1150,7 +1150,7 @@ def main(page: ft.Page, restore=None, listo=None):
         notas = ft.TextField(label="Nota (preferencias, alergias, dirección…)",
                              value=cliente.get("notas") or "", color=TEXT, bgcolor=WHITE,
                              border=_outline(), multiline=True, min_lines=2, max_lines=4,
-                             helper="Nota operativa visible para el equipo: no pongas datos sensibles.")
+                             helper_max_lines=4, helper="Nota operativa visible para el equipo: no pongas datos sensibles.")
         error = ft.Text("", color=ERROR)
         op = Intencion()
 
@@ -1169,7 +1169,8 @@ def main(page: ft.Page, restore=None, listo=None):
         dlg = ft.AlertDialog(
             modal=True, bgcolor=WHITE,
             title=ft.Text("Nuevo cliente", color=TEXT),
-            content=ft.Column([nombre, telefono, notas, error], tight=True, width=380),
+            content=ft.Column([nombre, telefono, notas, error], tight=True, width=380,
+                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
             actions=[ft.FilledButton("Guardar", on_click=guardar,
                                      style=_state_style(PRIMARY, PRIMARY_TEXT)),
                      ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg),
@@ -2153,7 +2154,7 @@ def main(page: ft.Page, restore=None, listo=None):
         peso_in = ft.TextField(
             label="Peso (en gramos)",
             hint_text="Gramos (350) o kilos (0,350)",
-            helper="Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350.",
+            helper_max_lines=4, helper="Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350.",
             helper_style=ft.TextStyle(color=MUTED),
             # Siempre con 3 decimales: "2" se leeria como 2 gramos, "2,000" son 2 kg.
             value=f'{int(item["qty"]) // 1000},{int(item["qty"]) % 1000:03d}' if item else "",
@@ -2827,7 +2828,7 @@ def main(page: ft.Page, restore=None, listo=None):
                 value=sugerencia_propina(subtotal_productos, tid) if propina_on else "0",
                 color=TEXT, bgcolor=WHITE, label_style=ft.TextStyle(color=MUTED),
                 border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
-                helper="No es venta ni ganancia; va aparte. Déjala en 0 si no quieren dejar.")
+                helper_max_lines=4, helper="No es venta ni ganancia; va aparte. Déjala en 0 si no quieren dejar.")
             total_lbl = ft.Text(fmt_money(total), color=TEXT, size=30, weight=ft.FontWeight.BOLD, font_family=MONO)
 
             def descuento_actual():
@@ -3353,7 +3354,7 @@ def main(page: ft.Page, restore=None, listo=None):
             campo = ft.TextField(
                 label="Peso (en gramos)" if peso else "Cantidad", width=150, color=TEXT, bgcolor=WHITE,
                 label_style=ft.TextStyle(color=MUTED), border=_outline(), keyboard_type=ft.KeyboardType.NUMBER,
-                helper="Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350." if peso else None,
+                helper_max_lines=4, helper="Escribe los gramos, por ejemplo 350. También acepta kilos con coma: 0,350." if peso else None,
                 helper_style=ft.TextStyle(color=MUTED),
             )
             cant_fields.append(campo)
