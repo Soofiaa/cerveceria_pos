@@ -6,7 +6,7 @@ from core.time_utils import now_local_str
 from core import config as core_config
 from core import product_service as ps
 from core import session
-from core.venta_peso import line_total as _line_total, sql_line_total
+from core.venta_peso import line_total as _line_total, sql_line_total, total_parcial
 from core.compras_service import mover_stock
 
 PAY_METHODS = ("efectivo", "credito", "debito", "transferencia", "fiado", "mixto")
@@ -208,7 +208,7 @@ def _abrir_ticket(cur, ticket_id, seleccion):
         # Dividir parcial: el monto fijo se prorratea por gramos.
         monto = None
         if r[8] is not None:
-            monto = r[8] if qty == r[2] else round(r[8] * qty / r[2])
+            monto = total_parcial(qty, {"qty": r[2], "unit_price": r[3], "sale_mode": r[6], "monto_fijo": r[8]})
         lineas.append((r[0], r[1], qty) + tuple(r[3:7]) + (r[2], monto))
     return t[0], t[1], lineas, t[2]
 
@@ -391,11 +391,13 @@ def _registrar_movimientos_envase(cur, sale_id, venta, por_item, devs):
 def _cerrar_lineas(con, cur, ticket_id, lineas, parcial):
     """Saca del ticket lo cobrado. Sin resto el ticket se borra y la mesa queda libre."""
     if parcial:
-        for iid, _pid, qty, _p, _g, _n, _m, en_ticket, *_r in lineas:
+        for iid, _pid, qty, _p, _g, _n, _m, en_ticket, monto in lineas:
             if qty >= int(en_ticket):
                 cur.execute("DELETE FROM open_ticket_items WHERE id=?", (iid,))
             else:
-                cur.execute("UPDATE open_ticket_items SET qty=? WHERE id=?", (int(en_ticket) - qty, iid))
+                # El resto conserva el saldo exacto del monto fijo (NULL si la linea no tiene).
+                cur.execute("UPDATE open_ticket_items SET qty=?, monto_fijo = monto_fijo - ? WHERE id=?",
+                            (int(en_ticket) - qty, monto, iid))
         if cur.execute("SELECT 1 FROM open_ticket_items WHERE ticket_id=? LIMIT 1", (ticket_id,)).fetchone():
             from core.ticket_service import _recalc_ticket_totals
             _recalc_ticket_totals(con, ticket_id)

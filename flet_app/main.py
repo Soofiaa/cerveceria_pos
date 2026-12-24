@@ -48,7 +48,8 @@ from flet_app import turnos_view  # noqa: E402
 from flet_app import ayuda, primer_inicio, usuarios_view  # noqa: E402
 from core.utils_format import fmt_money, parse_money  # noqa: E402
 from core.venta_peso import (  # noqa: E402
-    PASO_GRAMOS, PESO, UNIDAD, fmt_linea, fmt_precio, fmt_qty, parse_peso, resumen_cantidades, total_peso,
+    PASO_GRAMOS, PESO, UNIDAD, fmt_linea, fmt_precio, fmt_qty, parse_peso, resumen_cantidades, total_parcial,
+    total_peso,
 )
 from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, SinConexion  # noqa: E402
@@ -529,7 +530,7 @@ def consumo_preview(items, textos):
         if qty > int(item["qty"]):
             return None, 0, f"De «{nombre}» quedan {fmt_qty(item['qty'], modo)} en la cuenta."
         seleccion.append({"item_id": item["id"], "qty": qty})
-        subtotal += core_sales._line_total(qty, int(item["unit_price"]), modo)
+        subtotal += total_parcial(qty, item)
     if not seleccion:
         return None, 0, "Marca lo que paga esta persona."
     return seleccion, subtotal, f"Subcuenta: {fmt_money(subtotal)}"
