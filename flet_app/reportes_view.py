@@ -365,11 +365,11 @@ class ReportesView(ft.Column):
             self.btn_pdf.visible = False
         else:
             self.btn_pdf.visible = True
-            items = self.backend.shopping_list()
+            items = self.backend.shopping_list(limit=101)
             if not items:
                 self.lista_compras_container.controls = [ft.Text("Nada falta por ahora.")]
             else:
-                for item in items:
+                for item in items[:100]:  # tanda acotada, no miles de tarjetas
                     agotado = item['agotado']
                     card = ft.Container(
                         content=ft.Row(
@@ -395,6 +395,10 @@ class ReportesView(ft.Column):
                         border_radius=10
                     )
                     self.lista_compras_container.controls.append(card)
+                if len(items) > 100:
+                    self.lista_compras_container.controls.append(ft.Text(
+                        "Mostrando 100: exporta el PDF para ver la lista completa.",
+                        color=self.colors["muted"]))
 
         self._page.update()
 

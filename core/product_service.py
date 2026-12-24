@@ -344,7 +344,7 @@ def resumen_stock_bajo() -> Dict[str, Any]:
     return {"n": int(n), "critico": bool(critico), "nombres": nombres}
 
 
-def shopping_list() -> List[Dict[str, Any]]:
+def shopping_list(limit=None) -> List[Dict[str, Any]]:
     session.exigir_no_developer()
     """
     Lista de compras para reabastecer productos con stock crítico (bajo o igual a alerta mínima).
@@ -386,7 +386,7 @@ def shopping_list() -> List[Dict[str, Any]]:
         return (group_index, primary_order_value, x['name'])
 
     items.sort(key=sort_key)
-    return items
+    return items[:int(limit)] if limit is not None else items
 
 
 def inventory_snapshot() -> Dict[str, Any]:

@@ -3562,6 +3562,11 @@ def main(page: ft.Page, restore=None):
                 await show_view(name)
             config_view.confirmar_salida(salir)
             return
+        # Clic responde al tiro: se pinta la pestaña y se cede el control
+        # antes de cargar la vista (ninguna precarga el catálogo completo).
+        paint_tabs(name)
+        page.update()
+        await asyncio.sleep(0.01)
         apply_view(name)
         if name == "productos":
             await productos_view.focus_search()
