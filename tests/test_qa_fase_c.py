@@ -124,7 +124,8 @@ def test_token_alterado_otra_caja_vencido_y_usuario_desactivado(red):
     web = red["web"]
     token = _login(web, "Ana Admin", "1234")["session_token"]
     assert web.get("/api/products", headers=_h(token)).status_code == 200
-    alterado = token[:-1] + ("A" if token[-1] != "A" else "B")
+    # No la ultima letra: sus bits finales no cuentan en base64 y a veces daba la misma firma.
+    alterado = token[:-10] + ("A" if token[-10] != "A" else "B") + token[-9:]
     assert web.get("/api/products", headers=_h(alterado)).status_code == 401
     # El token es de ESTA caja: en otra caja adicional no sirve.
     assert web.get("/api/products", headers=_h(token, caja=OTRA_CAJA)).status_code == 401

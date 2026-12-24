@@ -81,6 +81,7 @@ def test_config_devuelve_datos_del_negocio_para_el_comprobante(client, tmp_path)
     core_config.save_config(cfg)
     body = client.get("/api/config").get_json()
     assert body == {"operaciones": True, "business_name": "Cervecería Ñandú", "rut": "76.1-7", "address": "Calle 1",
+                    "comprobante_rut": True,  # 0.2.10: el RUT en el comprobante es opcional
                     "phone": "56912345678", "ticket_prefix": "Mesa",
                     "tables_enabled": False, "fiados_enabled": True, "tables": [f"Mesa {i}" for i in range(1, 7)],
                     "inventario_enabled": True,  # Fase AN
