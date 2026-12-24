@@ -23,6 +23,7 @@ import flet as ft
 from core import cajas_service
 from core import config as core_config
 from core import licencia as core_licencia
+from core import llave_soporte
 from core import respaldo_service
 from core import session as core_session
 from core import user_service as us
@@ -91,7 +92,7 @@ def _caps(text, colors):
 
 class ConfigView(ft.Column):
     def __init__(self, page, colors, on_theme_change, on_saved, backend=None, licencia=None,
-                 on_licencia_change=None, on_restaurado=None):
+                 on_licencia_change=None, on_restaurado=None, on_llave=lambda: None):
         super().__init__(expand=True, spacing=12, scroll=ft.ScrollMode.AUTO)
         self._on_restaurado = on_restaurado
         self._page = page
@@ -263,11 +264,18 @@ class ConfigView(ft.Column):
              self.dte_sim_note, self.of_box, self.dte_warning, self.btn_cambiar_pin_dev],
             tight=True, visible=False,
         )
+        # 0.2.10: soporte abre el candado con su archivo llave firmado (solo en la Caja 1).
+        self._on_llave = on_llave
+        self.llave_picker = ft.FilePicker()
+        self.btn_llave = ft.OutlinedButton("Abrir con archivo llave", icon=ft.Icons.KEY, height=44,
+                                           on_click=self._pick_llave, visible=not self.is_remote)
+        self.llave_msg = ft.Text("", size=12, color=colors["danger"])
         self.dte_locked_box = ft.Column(
             [_caps("Boleta electrónica", colors),
              ft.Row([ft.Icon(ft.Icons.LOCK_OUTLINE, size=20, color=colors["secondary"]),
                      ft.Text("Bloqueado. Esta configuración la hace el soporte de Mi POS.",
-                             size=13, color=colors["secondary"])], spacing=8)],
+                             size=13, color=colors["secondary"])], spacing=8),
+             self.btn_llave, self.llave_msg],
             tight=True,
         )
         self._sync_dte_warning()
@@ -611,6 +619,9 @@ class ConfigView(ft.Column):
             self._boleta_cargada_para = None
         self.dte_box.visible = dev
         self.dte_locked_box.visible = not dev
+        self.llave_msg.value = ""
+        # Abierto con la llave no hay PIN que cambiar.
+        self.btn_cambiar_pin_dev.visible = dev and not us.developer_pin_pendiente()
         for nombre, btn in self._tab_btns.items():
             btn.visible = (nombre == "Boleta electrónica") if dev else True
             if nombre == "Boleta electrónica":
@@ -621,6 +632,32 @@ class ConfigView(ft.Column):
                 seccion.visible = n == "Boleta electrónica"
         self._sync_dte_warning()
         self._pintar_tabs()
+
+    async def _pick_llave(self, e=None):
+        def error(texto):
+            self.llave_msg.value = texto
+            self._page.update()
+
+        error("")
+        if self.hay_cambios_pendientes():
+            error("Guarda o descarta primero los cambios de Configuración.")
+            return
+        try:
+            files = await self.llave_picker.pick_files(
+                dialog_title="Elegir archivo llave", file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["llave"])
+        except Exception as exc:
+            error(f"No se pudo abrir el diálogo: {exc}")
+            return
+        if not files or not files[0].path:
+            return
+        try:
+            llave_soporte.abrir(files[0].path)
+        except (ValueError, PermissionError) as exc:
+            error(getattr(exc, "mensaje", None) or str(exc))
+            return
+        self.refresh_boleta_session()
+        self._on_llave()
 
     def _cambiar_pin_developer(self, e=None):
         if not self._es_developer():

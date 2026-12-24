@@ -40,3 +40,7 @@ Thumbs.db
 # los binarios se extraen en runtime a ~/MiPOS/manual-ayuda
 assets/manual/*.webp
 assets/manual/*.pdf
+
+# Claves y llaves de soporte: nunca al repositorio
+*.pem
+*.llave

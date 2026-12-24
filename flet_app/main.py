@@ -4016,7 +4016,8 @@ def main(page: ft.Page, restore=None, listo=None):
         elif nombre == "config":
             v = ConfigView(page, _colors(), on_theme_change=change_theme, on_saved=on_config_saved,
                            backend=backend, licencia=licencia_state["r"],
-                           on_licencia_change=on_licencia_change, on_restaurado=on_restaurado)
+                           on_licencia_change=on_licencia_change, on_restaurado=on_restaurado,
+                           on_llave=lambda: after_login())
             if restore:
                 v.restore(restore.get("cfg_fields"))
         elif nombre == "clientes":
