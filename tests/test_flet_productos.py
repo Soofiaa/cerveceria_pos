@@ -89,7 +89,7 @@ def test_view_lists_products_and_marks_low_stock(temp_db):
     rows = view.table.rows
     # Producto comun (lo crea bootstrap) + Normal + Bajo.
     assert len(rows) == 3
-    assert "Mostrando 3 de 3 producto(s)." in view.count_lbl.value
+    assert view.count_lbl.value == "Mostrando 1–3 de 3 productos"
     by_name = {r.cells[0].content.value: r for r in rows}
     assert _cell_text(by_name["Bajo"], 5).value == "1"
     assert _cell_text(by_name["Bajo"], 5).color == ERROR

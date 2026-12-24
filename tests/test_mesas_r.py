@@ -131,7 +131,7 @@ def test_tables_state_refleja_total_y_created_at_y_mostrador_va_al_final(temp_db
     assert m4["ticket_id"] == t and m4["total"] == 4500
     assert m4["created_at"] == ts.get_ticket(t)["created_at"]
     libre = _libre(estado, "Mesa 1")
-    assert libre == {"name": "Mesa 1", "ticket_id": None, "total": 0, "created_at": None}
+    assert libre == {"name": "Mesa 1", "ticket_id": None, "total": 0, "created_at": None, "vacia": True}
 
 
 def test_mostrador_se_comporta_como_una_mesa_mas(temp_db, cfg_file):
@@ -324,6 +324,7 @@ def test_tocar_una_mesa_libre_la_crea_y_la_deja_activa_y_se_ve_ocupada(temp_db, 
 def test_mesa_de_otro_dia_muestra_la_fecha_chilena(temp_db, cfg_file, monkeypatch):
     _config(tables_enabled=True)
     t = ts.ticket_for_table("Mesa 1")
+    ts.add_item(t, ps.create_product("Rubia", 1500, stock=10), 1, 1500)
     ayer = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d 10:00:00")
     with db_manager.get_conn() as con:
         con.execute("UPDATE open_tickets SET created_at=? WHERE id=?", (ayer, t))

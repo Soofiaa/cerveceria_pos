@@ -168,6 +168,6 @@ def test_productos_inventario_apagado_sin_banner_ni_columnas(temp_db, tmp_path,
     assert view.stock_bajo_text.value == ""
     columnas = [getattr(c.label, "controls", [c.label])[0].value for c in view.table.columns]
     assert "Stock" not in columnas and "Stock mín." not in columnas
-    assert len(view.table.rows) == 50  # primera tanda, nunca miles
+    assert len(view.table.rows) == 50  # una página, nunca miles
     assert "de 301" in view.count_lbl.value
-    assert view.btn_mostrar_mas.visible is True
+    assert view.pagina_lbl.value == "Página 1 de 7" and not view.btn_siguiente.disabled

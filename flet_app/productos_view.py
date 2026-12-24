@@ -124,7 +124,11 @@ def _state_style(bg, fg, radius=10):
 
 
 COSTO_TAPADO = "••••"
-TANDA = 50  # filas que muestra Productos al entrar y que suma cada «Mostrar más»
+POR_PAGINA = 50  # filas de cada página: con el catálogo real, mostrar más filas a la vez era lento
+
+
+def _miles(n):
+    return f"{n:,}".replace(",", ".")
 
 
 class ProductosView(ft.Column):
@@ -136,7 +140,8 @@ class ProductosView(ft.Column):
         self.on_products_changed = on_products_changed
         self.backend = backend or LocalBackend()
         self.read_only = False  # Fase U: lo fija main() segun la licencia
-        self._limite = TANDA  # tandas: no renderizar miles de filas de una vez
+        self._pagina = 1  # la pedida
+        self._vista = (1, None)  # (página, filtros) de lo que esta en pantalla
         self._busqueda_seq = 0
         self._filas = {}  # {id: (firma, DataRow)} de la ultima carga: lo que no cambia se reutiliza
 
@@ -155,7 +160,7 @@ class ProductosView(ft.Column):
                     side=ft.BorderSide(width=2, color=PRIMARY), border_radius=10
                 ),
             },
-            on_submit=lambda e: self.load_data(),
+            on_submit=lambda e: self._recargar_desde_cero(),
             on_change=self._buscar_con_espera,
             expand=True,
         )
@@ -187,9 +192,17 @@ class ProductosView(ft.Column):
                             self.stock_bajo_text, self.btn_solo_bajos], spacing=8, wrap=True),
             bgcolor=WARN_BG, padding=10, border_radius=10, visible=False)
         self.count_lbl = ft.Text("", color=MUTED, size=12)
-        self.btn_mostrar_mas = ft.TextButton(
-            "Mostrar más", on_click=lambda e: self._mostrar_mas(),
-            style=ft.ButtonStyle(color=PRIMARY), visible=False)
+        self.pagina_lbl = ft.Text("", color=TEXT, size=13.5)
+        # Desactivado se tiene que notar: con un solo color se veia igual que activo.
+        estilo_pagina = ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=10),
+            color={ft.ControlState.DISABLED: ft.Colors.with_opacity(0.45, MUTED), ft.ControlState.DEFAULT: PRIMARY},
+            side={ft.ControlState.DISABLED: ft.BorderSide(1, ft.Colors.with_opacity(0.45, BORDER)),
+                  ft.ControlState.DEFAULT: ft.BorderSide(1, PRIMARY)})
+        self.btn_anterior = ft.OutlinedButton("Anterior", on_click=lambda e: self._ir_a(self._pagina - 1),
+                                              style=estilo_pagina, height=44, disabled=True)
+        self.btn_siguiente = ft.OutlinedButton("Siguiente", on_click=lambda e: self._ir_a(self._pagina + 1),
+                                               style=estilo_pagina, height=44, disabled=True)
         self.empty_lbl = ft.Text(
             "No hay productos. Agrega uno con el botón de abajo.",
             color=MUTED,
@@ -263,6 +276,14 @@ class ProductosView(ft.Column):
             height=48,
         )
 
+        # Scroll horizontal (Acciones nunca queda cortada) y vertical; la
+        # tabla queda arriba, no centrada con un hueco encima.
+        self.zona_tabla = ft.Column(
+            [ft.Row([self.table], scroll=ft.ScrollMode.AUTO)],
+            scroll=ft.ScrollMode.AUTO,
+            expand=True,
+        )
+
         self.controls = [
             ft.Row(
                 [
@@ -270,7 +291,7 @@ class ProductosView(ft.Column):
                     self.filter_category,
                     ft.FilledButton(
                         "Buscar",
-                        on_click=lambda e: self.load_data(),
+                        on_click=lambda e: self._recargar_desde_cero(),
                         style=_state_style(PRIMARY, PRIMARY_TEXT),
                         height=44,
                     ),
@@ -298,16 +319,11 @@ class ProductosView(ft.Column):
                 ]
             ),
             self.stock_bajo_bar,
-            ft.Row([self.count_lbl, self.btn_mostrar_mas], spacing=8),
-
             self.empty_lbl,
-            # Scroll horizontal (Acciones nunca queda cortada) y vertical; la
-            # tabla queda arriba, no centrada con un hueco encima.
-            ft.Column(
-                [ft.Row([self.table], scroll=ft.ScrollMode.AUTO)],
-                scroll=ft.ScrollMode.AUTO,
-                expand=True,
-            ),
+            self.zona_tabla,
+            # Fuera del scroll: siempre a la vista, debajo de la tabla.
+            ft.Row([ft.Container(self.count_lbl, expand=True),
+                    self.btn_anterior, self.pagina_lbl, self.btn_siguiente], spacing=8),
         ]
 
     async def focus_search(self):
@@ -418,7 +434,7 @@ class ProductosView(ft.Column):
         try:
             cats = self.backend.list_categories()
         except (SinConexion, ApiError):
-            cats = []
+            return  # sin respuesta se conservan las que habia y la elegida
         opts = [
             ft.DropdownOption(key="all", text="Todas"),
             ft.DropdownOption(key="", text="Sin categoría"),
@@ -459,14 +475,31 @@ class ProductosView(ft.Column):
             self._recargar_desde_cero()
 
     def _recargar_desde_cero(self):
-        self._limite = TANDA
-        self.load_data()
+        """La persona cambio un filtro o toco Buscar: pagina 1, desde arriba."""
+        self._pagina = 1
+        if self.load_data():
+            self._subir_tabla()
 
-    def _mostrar_mas(self):
-        self._limite += TANDA
-        self.load_data()
+    def _ir_a(self, pagina):
+        self._pagina = max(1, pagina)
+        if self.load_data():
+            self._subir_tabla()
+
+    def _subir_tabla(self):
+        async def subir():
+            try:
+                await self.zona_tabla.scroll_to(offset=0)
+            except Exception:
+                pass  # la vista ya no esta en pantalla
+
+        run_task = getattr(self._page, "run_task", None)
+        if run_task is not None:
+            run_task(subir)
 
     def load_data(self, e=None):
+        """Carga la pagina pedida; las filas de la anterior se reemplazan. True si se pudo cargar.
+
+        Si cambio algun filtro vuelve a la 1; si la pagina quedo vacia, retrocede a la ultima que existe."""
         self._sync_btn_etiquetas()
         self._cargar_categorias()
         q = (self.search.value or "").strip()
@@ -482,8 +515,10 @@ class ProductosView(ft.Column):
             try:
                 resumen = self.backend.resumen_stock_bajo()
             except Exception:
-                pass
-        if resumen["n"]:
+                resumen = None
+        if resumen is None:
+            pass  # sin respuesta: el aviso y su filtro quedan como estaban
+        elif resumen["n"]:
             nombres = ", ".join(resumen["nombres"])
             if resumen["n"] > len(resumen["nombres"]):
                 nombres += f" y {resumen['n'] - len(resumen['nombres'])} más"
@@ -492,21 +527,36 @@ class ProductosView(ft.Column):
         else:
             self.stock_bajo_text.value = ""
             self.solo_stock_bajo = False
-        self.stock_bajo_bar.visible = bool(resumen["n"])
+        if resumen is not None:
+            self.stock_bajo_bar.visible = bool(resumen["n"])
         self.btn_solo_bajos.content = "Quitar filtro" if self.solo_stock_bajo else "Ver solo estos"
-        # Tanda acotada: la consulta y el render van con límite en SQL.
+        self.sync_telefono(inventario)
+        filtros = {"incluir_inactivos": bool(self.chk_inactivos.value), "category_id": category_id,
+                   "solo_stock_bajo": bool(self.solo_stock_bajo and inventario)}
+        clave = (q, *filtros.values())
+        pagina_vista, clave_vista = self._vista
+        if clave_vista is not None and clave != clave_vista:
+            self._pagina = 1
+        # Pagina acotada en SQL. Primero el total, para no pedir una pagina que ya no existe.
         try:
-            prods = self.backend.list_products(
-                q, incluir_inactivos=self.chk_inactivos.value,
-                limit=self._limite, category_id=category_id,
-                solo_stock_bajo=bool(self.solo_stock_bajo and inventario))
-            total = self.backend.count_products(
-                q, incluir_inactivos=self.chk_inactivos.value,
-                category_id=category_id,
-                solo_stock_bajo=bool(self.solo_stock_bajo and inventario))
+            total = self.backend.count_products(q, **filtros)
+            paginas = max(1, -(-total // POR_PAGINA))
+            pagina = min(self._pagina, paginas)
+            desde = (pagina - 1) * POR_PAGINA
+            prods = self.backend.list_products(q, limit=POR_PAGINA, offset=desde, **filtros)
         except (SinConexion, ApiError):
-            prods, total = [], 0
-        self._total_productos = total
+            # Lo que se ve sigue siendo esa pagina; de otro filtro no se deja nada en pantalla.
+            self._pagina = pagina_vista
+            self.count_lbl.value = "No se pudo cargar la lista de productos. Inténtalo de nuevo."
+            self.count_lbl.color = ERROR
+            self.empty_lbl.visible = False
+            if clave != clave_vista:
+                self.table.rows, self._filas = [], {}
+                self.pagina_lbl.value = ""
+                self.btn_anterior.disabled = self.btn_siguiente.disabled = True
+            self._page.update()
+            return False
+        self._pagina, self._vista = pagina, (pagina, clave)
         sin_stock = (lambda xs: xs) if inventario else (lambda xs: xs[:5] + xs[7:])
         # Fase AS: columna Envase solo con envases visibles y (tipos activos o
         # algun producto con uno). Escondidos, una asignacion vieja no la hace
@@ -515,7 +565,6 @@ class ProductosView(ft.Column):
                                           or any(p.get("envase_tipo_id") for p in prods))
         self.table.columns = sin_stock(list(self._columnas)) + (
             [ft.DataColumn(ft.Text("Envase", color=TEXT, weight=ft.FontWeight.BOLD))] if con_envase else [])
-        self.sync_telefono(inventario)
         rows, filas = [], {}
         for p in prods:
             pid = p["id"]
@@ -593,10 +642,15 @@ class ProductosView(ft.Column):
                 filas[pid] = (firma, rows[-1])
         self._filas = filas
         self.table.rows = rows
-        self.count_lbl.value = f"Mostrando {len(prods)} de {total} producto(s)."
-        self.btn_mostrar_mas.visible = len(prods) < total
+        rango = f"{_miles(desde + 1)}–{_miles(desde + len(prods))}" if prods else "0"
+        self.count_lbl.value = f"Mostrando {rango} de {_miles(total)} producto{'' if total == 1 else 's'}"
+        self.count_lbl.color = MUTED
+        self.pagina_lbl.value = f"Página {pagina} de {paginas}"
+        self.btn_anterior.disabled = pagina == 1
+        self.btn_siguiente.disabled = pagina == paginas
         self.empty_lbl.visible = not prods
         self._page.update()
+        return True
 
     def sync_telefono(self, inventario=None):
         """QR de inventario: solo admin en la Caja 1 (QA 0.2.2 punto 11).
