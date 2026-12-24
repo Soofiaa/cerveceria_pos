@@ -48,8 +48,8 @@ DEFAULT_CONFIG = {
     "dte_acteco": "",
     "dte_comuna": "",
     "dte_cdg_sii_sucur": "",
-    # Fase AU: ultima plantilla de etiquetas usada en esta maquina (preferencia local).
-    "etiquetas_plantilla": "a4_3x7",
+    # Ultima hoja o rollo de etiquetas elegido en esta maquina (preferencia local). None: nunca se eligio.
+    "etiquetas_plantilla": None,
 }
 
 MOSTRADOR = "Mostrador"
@@ -263,10 +263,12 @@ def guardar_mesas_layout(layout):
 
 
 def plantilla_etiquetas(cfg=None):
-    """Fase AU: ultima plantilla de etiquetas de esta maquina (A4 por defecto)."""
-    from core.etiquetas_service import plantilla_valida
+    """Ultima hoja o rollo elegido en esta maquina, o None. La A4 que guardaba sola la version
+    anterior («a4_3x7») no cuenta como elegida."""
+    from core.etiquetas_service import PLANTILLAS
     cfg = load_config() if cfg is None else cfg
-    return plantilla_valida(cfg.get("etiquetas_plantilla"))
+    clave = cfg.get("etiquetas_plantilla")
+    return clave if clave in PLANTILLAS else None
 
 
 def guardar_plantilla_etiquetas(clave):

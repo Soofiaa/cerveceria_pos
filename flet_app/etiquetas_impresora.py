@@ -1,105 +1,125 @@
-"""0.2.10: etiquetas de precio directo a la impresora de etiquetas, por su driver de Windows.
+"""Etiquetas de precio directo a la impresora, por su driver de Windows (cualquier marca).
 
-Sirve con cualquier marca. El tamaño de la etiqueta es el papel que la impresora tenga elegido en
-Windows, asi no hay que mantener una lista de rollos. Las barras se dibujan en puntos enteros: un
-ancho a medio punto sale borroso y el lector no lo lee.
+El papel es el que la impresora tenga elegido en Windows. Con carta, oficio o A4 sale la hoja completa de
+etiquetas; con un rollo, una etiqueta por página. Si lo elegido no calza, se explica antes de gastar papel.
 """
 
-from core.etiquetas_service import code128_anchos
-
-MAX_MM = 115  # mas ancho que esto no es una impresora de etiquetas
-ALTO_ROLLO_CONTINUO = 40  # rollo sin troquel (la termica del comprobante): alto de cada etiqueta
-_BLANCO_BARRAS = 5  # modulos a cada lado; el resto del blanco lo pone el borde de la etiqueta
+from core.etiquetas_service import PLANTILLAS, plantilla_valida
+from flet_app.etiquetas_diseno import ASCENSO, BORDE_MM, MAX_ROLLO_MM, disenar, medidas_de, paginar
 
 
-def _modulo(et, ancho):
-    """Puntos por modulo del codigo de barras, o error claro si no cabe."""
-    if not et.get("barcode"):
-        return 0
-    modulo = ancho // (sum(code128_anchos(et["barcode"])) + 2 * _BLANCO_BARRAS)
-    if modulo < 1:
-        raise ValueError(f"El código de barras de «{et['nombre']}» no cabe en esta etiqueta.")
-    return modulo
+def _parecido(a, b):
+    return abs(a - b) <= 3
 
 
-def _dibujar(dc, et, ancho, alto, dpi, crear_fuente):
-    mm = dpi / 25.4
-    k = max(0.6, min(2.0, ancho / mm / 50, alto / mm / 30))  # 1 = etiqueta de 50 x 30 mm
-    pad = int(1.5 * mm * min(k, 1))
-    util = ancho - 2 * pad
-    y = pad
-
-    def linea(texto, alto_mm, negrita=False, cortar=False):
-        nonlocal y
-        alto_linea = int(alto_mm * k * mm)
-        letra = alto_linea
-        dc.SelectObject(crear_fuente(letra, negrita))
-        w = dc.GetTextExtent(texto)[0]
-        if w > util:
-            letra = max(int(letra * (0.65 if cortar else 0)), int(letra * util / w), 6)
-            dc.SelectObject(crear_fuente(letra, negrita))
-            if dc.GetTextExtent(texto)[0] > util and cortar:
-                while texto and dc.GetTextExtent(texto + "...")[0] > util:
-                    texto = texto[:-1]
-                texto = texto.rstrip() + "..."
-        w = dc.GetTextExtent(texto)[0]
-        dc.TextOut(max(0, (ancho - w) // 2), y + (alto_linea - letra) // 2, texto)
-        y += alto_linea
-
-    linea(et["nombre"], 4, negrita=True, cortar=True)
-    linea(et["precio"], 7.5, negrita=True)
-    if et.get("deposito"):
-        linea(et["deposito"], 3)
-    modulo = _modulo(et, ancho)
-    if not modulo:
-        return
-    anchos = code128_anchos(et["barcode"])
-    abajo = max(alto - pad - int(3 * k * mm), y + int(4 * mm))
-    arriba = y + int(0.5 * mm)
-    x = (ancho - sum(anchos) * modulo) // 2
-    for i, n in enumerate(anchos):
-        if i % 2 == 0:
-            dc.FillSolidRect((x, arriba, x + n * modulo, abajo), 0)
-        x += n * modulo
-    y = abajo
-    linea(et["barcode"], 3)
+def _tipo_de_papel(ancho, alto):
+    if ancho <= MAX_ROLLO_MM:
+        return "rollo"
+    if _parecido(ancho, 210) and _parecido(alto, 297):
+        return "a4"
+    if _parecido(ancho, 216):
+        if _parecido(alto, 279):
+            return "carta"
+        if 327 <= alto <= 359:  # 330 (Folio), 340 y 356 (Legal): según la marca, todos dicen «Oficio»
+            return "oficio"
+    return None
 
 
-def imprimir(etiquetas, impresora):
-    """Imprime las etiquetas ya expandidas por copias, una por pagina. ValueError con el motivo."""
+def _leer_papel(dc):
+    dpi = dc.GetDeviceCaps(88), dc.GetDeviceCaps(90)                        # LOGPIXELSX/Y
+    ancho, alto = (dc.GetDeviceCaps(n) * 25.4 / d for n, d in zip((110, 111), dpi))  # PHYSICALWIDTH/HEIGHT
+    util = tuple(dc.GetDeviceCaps(n) * 25.4 / d for n, d in zip((8, 10), dpi))       # HORZRES, VERTRES
+    return {"tipo": _tipo_de_papel(ancho, alto), "ancho": round(ancho), "alto": round(alto), "util": util,
+            "horizontal": ancho > MAX_ROLLO_MM and ancho > alto}
+
+
+def _abrir(impresora):
     try:
         import win32ui  # pywin32
     except ImportError as exc:
-        raise ValueError("Imprimir etiquetas directo solo funciona en Windows. Usa «Generar PDF».") from exc
+        raise ValueError("Imprimir directo solo funciona en Windows. Usa «Guardar PDF».") from exc
+    dc = win32ui.CreateDC()
+    try:
+        dc.CreatePrinterDC(impresora)
+    except Exception as exc:  # win32ui.error: apagada, desinstalada
+        raise ValueError(f"No se pudo usar «{impresora}»: {exc}") from exc
+    return win32ui, dc
+
+
+def papel_de(impresora):
+    """{tipo: carta | oficio | a4 | rollo | None, ancho, alto, util, horizontal}: lo que tiene puesto en Windows."""
+    _win, dc = _abrir(impresora)
+    try:
+        return _leer_papel(dc)
+    finally:
+        dc.DeleteDC()
+
+
+def no_calza(impresora, papel, plantilla):
+    """Qué cambiar si la impresora no sirve para lo elegido, en palabras simples; None si calza."""
+    clave = plantilla_valida(plantilla)
+    es_rollo = PLANTILLAS[clave]["tipo"] == "rollo"
+    medida = f"{papel['ancho']} × {papel['alto']} mm"
+    if papel["tipo"] == "rollo":
+        return None if es_rollo else (
+            f"«{impresora}» es de rollo ({medida}) y elegiste {PLANTILLAS[clave]['corto']}. "
+            "En «Hoja o rollo» elige un rollo, o elige una impresora de hojas.")
+    if papel["horizontal"]:
+        return (f"«{impresora}» tiene la hoja en horizontal. Ponla en vertical en las preferencias de la "
+                "impresora en Windows, o usa «Guardar PDF».")
+    if papel["tipo"] is None:
+        return (f"«{impresora}» tiene puesto papel de {medida}. Ponle carta, oficio o A4 en las preferencias de "
+                "la impresora en Windows, o usa «Guardar PDF».")
+    puesto = PLANTILLAS[papel["tipo"]]["corto"]
+    if es_rollo:
+        return (f"«{impresora}» usa hojas ({medida}) y elegiste un rollo. En «Hoja o rollo» elige {puesto}, "
+                "o elige tu impresora de etiquetas.")
+    if papel["tipo"] != clave:
+        return (f"«{impresora}» tiene puesto papel {puesto} en Windows y elegiste {PLANTILLAS[clave]['corto']}. "
+                f"Elige {puesto} aquí, o cambia el papel de la impresora en Windows.")
+    return None
+
+
+def imprimir(etiquetas, impresora, plantilla):
+    """Imprime las etiquetas ya expandidas por copias. ValueError con el motivo."""
+    win32ui, dc = _abrir(impresora)
     fuentes = {}
 
-    def crear_fuente(alto, negrita):
+    def fuente(alto, negrita):
         if (alto, negrita) not in fuentes:
             fuentes[alto, negrita] = win32ui.CreateFont(
                 {"name": "Arial", "height": -alto, "weight": 700 if negrita else 400})
         return fuentes[alto, negrita]
 
-    dc = win32ui.CreateDC()
     iniciado = False
     try:
-        dc.CreatePrinterDC(impresora)
-        dpi = dc.GetDeviceCaps(88)  # LOGPIXELSX; en estas impresoras es igual a lo alto
-        papel = [round(dc.GetDeviceCaps(n) * 25.4 / dpi) for n in (110, 111)]  # PHYSICALWIDTH/HEIGHT
-        ancho, alto = dc.GetDeviceCaps(8), dc.GetDeviceCaps(10)  # HORZRES, VERTRES: lo imprimible
-        if papel[0] > MAX_MM:
-            raise ValueError(
-                f"«{impresora}» tiene elegido papel de {papel[0]} × {papel[1]} mm y gastaría una hoja por "
-                "etiqueta. Elige el tamaño de tu etiqueta en las preferencias de la impresora en Windows, "
-                "o usa «Generar PDF» con la plantilla A4.")
-        if papel[1] > MAX_MM:
-            alto = min(alto, int(ALTO_ROLLO_CONTINUO * dpi / 25.4))
-        for et in etiquetas:  # antes de gastar papel
-            _modulo(et, ancho)
+        papel = _leer_papel(dc)
+        problema = no_calza(impresora, papel, plantilla)
+        if problema:
+            raise ValueError(problema)
+        m = medidas_de(plantilla, papel)
+        ex, ey = dc.GetDeviceCaps(88) / 25.4, dc.GetDeviceCaps(90) / 25.4  # puntos por mm
+        # En hoja se mide desde el borde del papel; en rollo, desde donde la impresora empieza a imprimir.
+        ox, oy = (dc.GetDeviceCaps(112), dc.GetDeviceCaps(113)) if m["tipo"] == "hoja" else (0, 0)
+        grosor = max(1, round(BORDE_MM * ex))
+        ancho_util, alto_util = dc.GetDeviceCaps(8), dc.GetDeviceCaps(10)  # con mas margen, el borde se entra
         dc.StartDoc("Etiquetas de precio")
         iniciado = True
-        for et in etiquetas:
+        for hoja in paginar(etiquetas, m):
             dc.StartPage()
-            _dibujar(dc, et, ancho, alto, dpi, crear_fuente)
+            dc.SetBkMode(1)  # letras sin fondo: FillSolidRect deja el fondo negro
+            for i, et in enumerate(hoja):
+                x, y = m["posicion"](i)
+                for ln in disenar(et, m["ancho"], m["alto"]):
+                    dc.SelectObject(fuente(int(ln["mm"] * ey), ln["negrita"]))
+                    w = dc.GetTextExtent(ln["texto"])[0]
+                    dc.TextOut(round((x + ln["x"] + ln["ancho"] / 2) * ex - ox - w / 2),
+                               round((y + ln["base"] - ASCENSO * ln["mm"]) * ey - oy), ln["texto"])
+                izq, der = max(0, round(x * ex) - ox), min(ancho_util, round((x + m["ancho"]) * ex) - ox)
+                sup, inf = max(0, round(y * ey) - oy), min(alto_util, round((y + m["alto"]) * ey) - oy)
+                for r in ((izq, sup, der, sup + grosor), (izq, inf - grosor, der, inf),
+                          (izq, sup, izq + grosor, inf), (der - grosor, sup, der, inf)):
+                    dc.FillSolidRect(r, 0)
             dc.EndPage()
         dc.EndDoc()
         iniciado = False
