@@ -1047,7 +1047,15 @@ class ConfigView(ft.Column):
     # ---------- Licencia ----------
     def _show_licencia(self, resultado):
         lineas, _aviso = core_licencia.describir(resultado)
+        r = None if self.is_remote else core_licencia.ultima_recuperacion_reloj()
+        if r:
+            dia = lambda f: "-".join(reversed(str(f)[:10].split("-")))
+            lineas = [*lineas, f"Fecha del equipo confirmada por {r['usuario']} el {dia(r['cuando'])}: era "
+                               f"{dia(r['fecha_equipo'])} y la última registrada, {dia(r['ultima_fecha_vista'])}."]
         self.lic_info.controls = [ft.Text(t, size=13, color=self.colors["text"]) for t in lineas]
+
+    def refrescar_licencia(self):
+        self._show_licencia(core_licencia.leer_licencia_archivo())
 
     async def _pick_licencia(self, e=None):
         try:
@@ -1072,7 +1080,7 @@ class ConfigView(ft.Column):
         def verificar(ev):
             r = core_licencia.cargar_licencia_texto(campo.value)
             if not r["valida"]:
-                error.value = f"Licencia rechazada: {r['motivo']} No se guardó nada."
+                error.value = self._rechazo(r)
                 self._page.update()
                 return
             dlg.open = False
@@ -1095,9 +1103,19 @@ class ConfigView(ft.Column):
         r = core_licencia.cargar_licencia(origen)
         self._licencia_resultado(r)
 
+    @staticmethod
+    def _rechazo(r):
+        fin = " No se guardó"
+        if r.get("vencida"):
+            fin += (": sigue la licencia anterior." if core_licencia.leer_licencia_archivo()["valida"]
+                    else ". Pide una licencia vigente.")
+        else:
+            fin += " nada."
+        return f"Licencia rechazada: {r['motivo']}{fin}"
+
     def _licencia_resultado(self, r):
         if not r["valida"]:
-            self._licencia_msg(f"Licencia rechazada: {r['motivo']} No se guardó nada.", ok=False)
+            self._licencia_msg(self._rechazo(r), ok=False)
             return
         self._licencia_cargada(r)
 
@@ -1107,8 +1125,12 @@ class ConfigView(ft.Column):
             self._listar_cajas()  # Fase AQ: los cupos siguen a la licencia nueva
         p = r.get("payload") or {}
         plan = core_licencia.PLANES.get(p.get("plan"), p.get("plan") or "")
-        self._licencia_msg(f"Licencia válida y guardada: {plan}, {p.get('cajas', '')} cajas"
-                           f"{', no vence' if p.get('plan') == 'perpetua' else ''}.", ok=True)
+        if core_licencia.estado_licencia(p)["estado"] == "gracia":
+            self._licencia_msg("Licencia guardada, pero está vencida: funciona solo por su período de gracia. "
+                               "Pide una vigente.", ok=False)
+        else:
+            self._licencia_msg(f"Licencia válida y guardada: {plan}, {p.get('cajas', '')} cajas"
+                               f"{', no vence' if p.get('plan') == 'perpetua' else ''}.", ok=True)
         if self._on_licencia_change:
             # main() decide si la licencia nueva desbloquea (Fase U).
             self._on_licencia_change(r)

@@ -13,12 +13,16 @@ from core import licencia as core_licencia
 from core.compras_service import TIPOS, aviso_costo, url_sitio
 from core.utils_format import fmt_fecha, fmt_money, parse_money
 from core.venta_peso import PESO, fmt_precio, fmt_qty, line_total, parse_peso
-from flet_app.api_client import ApiError, SinConexion
+from flet_app.api_client import ApiError, RespuestaPerdida, SinConexion
+from flet_app.intencion import Intencion
 
 _ERRORES = (ValueError, ApiError, SinConexion, core_licencia.SoloLecturaError, PermissionError)
 
 
 def _msg(exc):
+    if isinstance(exc, RespuestaPerdida):  # editar una ficha: repetirlo deja lo mismo
+        return ("No se supo si el cambio quedó guardado: la Caja 1 no alcanzó a responder. "
+                "Puedes guardar de nuevo sin riesgo.")
     if isinstance(exc, SinConexion):
         return "Sin conexión con la Caja 1: no se guardó nada."
     return getattr(exc, "mensaje", None) or str(exc)
@@ -38,6 +42,7 @@ class ComprasView(ft.Column):
         self._page, self.c, self.backend = page, colors, backend
         self.on_stock_changed = on_stock_changed
         self.read_only = False
+        self._op_anular = {}  # {compra_id: Intencion}: una compra se anula una sola vez
         self.lineas = []  # [(producto, campo_qty, campo_costo)] de la compra nueva
 
         self.msg = ft.Text("", color=colors["danger"])
@@ -125,10 +130,11 @@ class ComprasView(ft.Column):
     def _confirmar_anular(self, compra_id):
         def anular(e):
             dlg.open = False
+            op = self._op_anular.setdefault(compra_id, Intencion())
             try:
-                self.backend.anular_compra(compra_id)
+                op.ejecutar(self.backend.anular_compra, compra_id)
             except _ERRORES as exc:
-                self.msg.value = _msg(exc)
+                self.msg.value = op.mensaje(exc, "la compra quedó anulada", "la compra no se anuló")
                 self._update()
                 return
             self.load_data()
@@ -194,6 +200,7 @@ class ComprasView(ft.Column):
                 self._update()
                 return
         prov = prov or {}
+        self._op_ficha = Intencion()
         def campo(clave, etiqueta, **kw):
             return ft.TextField(label=etiqueta, value=prov.get(clave) or "", dense=True,
                                 width=kw.pop("width", 320), disabled=self.read_only, **kw)
@@ -260,11 +267,12 @@ class ComprasView(ft.Column):
         datos = {k: (campo.value or "").strip() or None for k, campo in self.prov_campos.items()}
         try:
             if proveedor_id is None:
-                proveedor_id = self.backend.create_proveedor(**datos)
+                proveedor_id = self._op_ficha.ejecutar(self.backend.create_proveedor, **datos)
             else:
                 self.backend.update_proveedor(proveedor_id, activo=bool(self.prov_activo.value), **datos)
         except _ERRORES as exc:
-            self.prov_error.value = _msg(exc)
+            self.prov_error.value = _msg(exc) if proveedor_id is not None else self._op_ficha.mensaje(
+                exc, "el proveedor quedó guardado", "el proveedor no se guardó")
             self._update()
             return
         self.show_proveedor(proveedor_id)
@@ -272,6 +280,8 @@ class ComprasView(ft.Column):
     # ---------- compra nueva ----------
     def show_nueva(self, proveedor_id=None):
         self.lineas = []
+        self._op_compra = Intencion()
+        self._op_prov = {}  # {nombre: Intencion}: el proveedor nuevo es otra operacion que la compra
         self.msg.value = ""
         try:
             proveedores = self.backend.list_proveedores()
@@ -368,14 +378,18 @@ class ComprasView(ft.Column):
                 self._update()
                 return
             lineas.append({"product_id": p["id"], "qty": q, "costo_unitario": c})
+        op, hecho, no_hecho = self._op_compra, "la compra quedó guardada", "la compra no se guardó"
         try:
             prov = int(self.in_prov.value) if self.in_prov.value else None
             nuevo = (self.in_nuevo_prov.value or "").strip()
             if nuevo:
-                prov = self.backend.create_proveedor(nuevo)
-            res = self.backend.registrar_compra(lineas, prov, self.in_doc.value or None)
+                op_prov = self._op_prov.setdefault(nuevo, Intencion())
+                op, hecho = op_prov, f"el proveedor «{nuevo}» quedó guardado (la compra todavía no se envía)"
+                prov = op_prov.ejecutar(self.backend.create_proveedor, nuevo)
+                op, hecho = self._op_compra, "la compra quedó guardada"
+            res = op.ejecutar(self.backend.registrar_compra, lineas, prov, self.in_doc.value or None)
         except _ERRORES as exc:
-            self.error.value = _msg(exc)
+            self.error.value = op.mensaje(exc, hecho, no_hecho)
             self._update()
             return
         self.lineas = []
@@ -438,6 +452,15 @@ class ComprasView(ft.Column):
                            autofocus=True)
         motivo = ft.TextField(label="Motivo (obligatorio)")
         error = ft.Text("", color=self.c["danger"])
+        op = Intencion()
+        que = "la merma" if merma else "el ajuste"
+
+        def cancelar(e):
+            dlg.open = False
+            if op.pudo_quedar:
+                self.show_kardex(p["id"])
+            else:
+                self._update()
 
         def guardar(e):
             txt = (qty.value or "").strip()
@@ -447,11 +470,11 @@ class ComprasView(ft.Column):
                 if not n:
                     raise ValueError("Escribe la cantidad.")
                 if merma:
-                    self.backend.registrar_merma(p["id"], n, motivo.value)
+                    op.ejecutar(self.backend.registrar_merma, p["id"], n, motivo.value)
                 else:
-                    self.backend.ajustar_stock(p["id"], signo * n, motivo.value)
+                    op.ejecutar(self.backend.ajustar_stock, p["id"], signo * n, motivo.value)
             except _ERRORES as exc:
-                error.value = _msg(exc)
+                error.value = op.mensaje(exc, f"{que} quedó registrad{'a' if merma else 'o'}", f"{que} no se registró")
                 self._update()
                 return
             dlg.open = False
@@ -462,7 +485,7 @@ class ComprasView(ft.Column):
         dlg = ft.AlertDialog(
             modal=True, title=self._t(f'{"Merma" if merma else "Ajuste"} de {p["name"]}'),
             content=ft.Column([qty, motivo, error], tight=True),
-            actions=[ft.TextButton("Cancelar", on_click=lambda e: (setattr(dlg, "open", False), self._update())),
+            actions=[ft.TextButton("Cancelar", on_click=cancelar),
                      ft.FilledButton("Guardar", on_click=guardar)],
         )
         self._page.overlay.append(dlg)

@@ -14,6 +14,7 @@ local, agregar TLS si deja de ser de confianza).
 
 import base64
 import binascii
+import functools
 import hashlib
 import hmac
 import json
@@ -40,6 +41,8 @@ from core import etiquetas_service as etiquetas
 from core import fiado_service as fs
 from core import foto_service as fotos
 from core import licencia
+from core import limite_pin
+from core import operaciones_service as operaciones
 from core import product_backup_service as pbs
 from core import product_service as ps
 from core import report_service as rs
@@ -274,6 +277,8 @@ def create_app():
              X-User-Id solo no basta para actuar como nadie (QA 0.2.2).
         """
         g.api_user = None
+        # Quien llama no es quien esta en la pantalla de la Caja 1 (p. ej. Developer abierto ahi).
+        session.sesion_remota(None)
         if request.path in ("/api/inventory", "/inventario") and not core_config.inventario_enabled():
             # Fase AN: misma respuesta con o sin clave; la clave guardada no se borra.
             return _err(MSG_INVENTARIO_TELEFONO_APAGADO, 403)
@@ -313,12 +318,17 @@ def create_app():
         if user is not None and user.get("rol") == "developer":
             return _err("El usuario Developer solo puede configurar la boleta electrónica en la Caja 1.", 403)
         g.api_user = user
+        session.sesion_remota(user)
         if request.path in _RUTAS_SIN_SESION:
             return None  # arranque/login: con clave de caja y cupo alcanza
         if user is None:
             _registrar_intento_fallido(request)
             return _err(MSG_SESION, 401)
         return None
+
+    @app.teardown_request
+    def _fin_sesion(_exc):
+        session.fin_sesion_remota()
 
     @app.errorhandler(404)
     def _not_found(_e):
@@ -344,11 +354,47 @@ def create_app():
         # Fase W: sin usuario valido o rol insuficiente (anular como cajero) -> 403.
         return _err(exc.mensaje, 403)
 
+    @app.errorhandler(limite_pin.PinBloqueado)
+    def _pin_bloqueado(exc):
+        return jsonify({"error": exc.mensaje}), 429, {"Retry-After": str(exc.espera_s)}
+
     @app.errorhandler(Exception)
     def _unexpected(exc):
         # Un error inesperado nunca debe devolver el traceback a la red.
         app.logger.exception("Error en la API")
         return _err("Error interno del servidor.", 500)
+
+    # ---------- Operaciones que se aplican una sola vez (QA fase 2) ----------
+    def una_vez(admin=False, acumula=False):
+        """Ruta que mueve plata, stock o crea fichas. Con X-Operacion-Id, repetirla devuelve el
+        resultado original sin aplicar nada. Sin la cabecera es una caja con version anterior.
+
+        admin: el mismo rol que exige el servicio, para revisarlo tambien antes de contestar un
+        duplicado. acumula: repetirla suma plata o stock otra vez (no hay un estado que la frene),
+        asi que tambien se cuida cuando llega sin identificador."""
+        def decorar(ruta):
+            @functools.wraps(ruta)
+            def envuelta(**kw):
+                op_id = request.headers.get("X-Operacion-Id")
+                if op_id is None and not acumula:
+                    return ruta(**kw)
+                user = (session.exigir_admin_de if admin else session.exigir_sesion_de)(_uid())
+                if op_id is not None and not operaciones.ID_RE.fullmatch(op_id):
+                    return _err("Identificador de operación inválido.", 400)
+
+                def hacer():
+                    resp = app.make_response(ruta(**kw))
+                    return resp.status_code, resp.get_json()
+
+                try:
+                    status, cuerpo = operaciones.aplicar_una_vez(
+                        op_id, operaciones.huella(request.method, request.path, _json_body()),
+                        user["id"], _caja_id(), hacer)
+                except (operaciones.OperacionEnConflicto, operaciones.PosibleRepeticion) as exc:
+                    return jsonify({"error": str(exc), "codigo": exc.codigo}), 409
+                return jsonify(cuerpo), status
+            return envuelta
+        return decorar
 
     # ---------- Estado ----------
     @app.get("/api/health")
@@ -357,6 +403,7 @@ def create_app():
         return jsonify({
             "ok": True,
             "api_version": API_VERSION,
+            "operaciones": True,  # QA fase 2: reconoce X-Operacion-Id
             "business_name": cfg.get("business_name") or "Mi POS",
             "uptime_s": int(time.time() - _STARTED),
         })
@@ -366,6 +413,7 @@ def create_app():
         """Datos del negocio para el comprobante (cada caja imprime con los de la Caja 1)."""
         cfg = core_config.load_config()
         return jsonify({
+            "operaciones": True,
             "business_name": str(cfg.get("business_name") or "Mi POS"),
             "rut": str(cfg.get("rut") or ""),
             "address": str(cfg.get("address") or ""),
@@ -795,7 +843,10 @@ def create_app():
         _limpiar_fallos_login(nombre)
         return jsonify({**user, "session_token": _emitir_token_sesion(user["id"], _caja_id())})
 
+    # Con identificador (subcuentas y dividir por monto) un reintento recupera la venta. El cobro
+    # completo no lo manda: su proteccion es que el ticket ya no existe.
     @app.post("/api/tickets/<int:ticket_id>/charge")
+    @una_vez()
     def charge(ticket_id):
         body = _json_body()
         method = body.get("pay_method")
@@ -850,10 +901,11 @@ def create_app():
                 pin_admin=pin_admin, seleccion=seleccion, propina=propina)
         except (ValueError,) as exc:  # ticket vacio, total no calza, metodo invalido
             return _err(str(exc), 409)
-        dte.tras_cobro(sale_id)  # emite la Caja 1, nunca la caja cliente
+        operaciones.tras_confirmar(dte.tras_cobro, sale_id)  # emite la Caja 1, nunca la caja cliente
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
 
     @app.post("/api/tickets/<int:ticket_id>/charge_por_monto")
+    @una_vez()
     def charge_por_monto(ticket_id):
         """Fase AM: una venta pagada por varios; misma validacion que en la Caja 1 (servicio)."""
         body = _json_body()
@@ -892,10 +944,11 @@ def create_app():
                 pin_admin=pin_admin, propina=propina)
         except ValueError as exc:  # faltan o sobran pesos, ticket cambio, sin items
             return _err(str(exc), 409)
-        dte.tras_cobro(sale_id)
+        operaciones.tras_confirmar(dte.tras_cobro, sale_id)
         return jsonify({"sale_id": sale_id, "warnings": warnings}), 201
 
     @app.post("/api/sales/<int:sale_id>/annul")
+    @una_vez(admin=True)
     def annul_sale(sale_id):
         # Anular es solo de admin: lo valida el servicio con la sesion autenticada.
         uid = _uid()
@@ -906,7 +959,7 @@ def create_app():
             if "no existe" in msg:
                 return _err(msg, 404)
             return _err(msg, 409)
-        dte.tras_anulacion(sale_id)
+        operaciones.tras_confirmar(dte.tras_anulacion, sale_id)
         return jsonify(sale), 200
 
     # ---------- Devoluciones (Fase AF) ----------
@@ -919,6 +972,7 @@ def create_app():
             return _err(str(exc), 404)
 
     @app.post("/api/sales/<int:sale_id>/devoluciones")
+    @una_vez(admin=True, acumula=True)
     def sale_devolver(sale_id):
         uid = _uid()
         body = _json_body()
@@ -931,7 +985,7 @@ def create_app():
         except ValueError as exc:
             msg = str(exc)
             return _err(msg, 404 if "no existe" in msg else 409)
-        dte.tras_devolucion(sale_id)  # la nota parcial la emite la Caja 1
+        operaciones.tras_confirmar(dte.tras_devolucion, sale_id)  # la nota parcial la emite la Caja 1
         return jsonify(dev), 201
 
     # ---------- Compras y kardex (Fase AD): solo admin, lo valida el servicio ----------
@@ -959,6 +1013,7 @@ def create_app():
             user_id=_uid()))
 
     @app.post("/api/proveedores")
+    @una_vez(admin=True)
     def proveedores_create():
         body = _body_proveedor()
         if body is None:
@@ -993,6 +1048,7 @@ def create_app():
         return jsonify(compras.list_compras(user_id=_uid()))
 
     @app.post("/api/compras")
+    @una_vez(admin=True, acumula=True)
     def compras_create():
         body = _json_body()
         prov, doc = body.get("proveedor_id"), body.get("documento")
@@ -1013,6 +1069,7 @@ def create_app():
             return _err_valor(exc)
 
     @app.post("/api/compras/<int:compra_id>/anular")
+    @una_vez(admin=True)
     def compras_anular(compra_id):
         try:
             return jsonify(compras.anular_compra(compra_id, user_id=_uid()))
@@ -1027,6 +1084,7 @@ def create_app():
             return _err_valor(exc)
 
     @app.post("/api/products/<int:product_id>/ajuste")
+    @una_vez(admin=True, acumula=True)
     def product_ajuste(product_id):
         body = _json_body()
         try:
@@ -1035,6 +1093,7 @@ def create_app():
             return _err_valor(exc)
 
     @app.post("/api/products/<int:product_id>/merma")
+    @una_vez(admin=True, acumula=True)
     def product_merma(product_id):
         body = _json_body()
         try:
@@ -1085,6 +1144,7 @@ def create_app():
         return jsonify({"turno": {k: t[k] for k in ("id", "caja", "fondo_inicial", "abierto_en")} if t else None})
 
     @app.post("/api/turno/abrir")
+    @una_vez()
     def turno_abrir():
         _exigir_usuario()
         try:
@@ -1099,6 +1159,7 @@ def create_app():
         return jsonify({"id": tid}), 201
 
     @app.post("/api/turno/cerrar")
+    @una_vez()
     def turno_cerrar():
         _exigir_usuario()
         try:
@@ -1116,6 +1177,7 @@ def create_app():
         return jsonify(caja.list_movimientos(user_id=_uid(), caja_id=_caja_id()))
 
     @app.post("/api/caja/movimientos")
+    @una_vez(acumula=True)
     def caja_registrar():
         body = _json_body()
         if not isinstance(body.get("tipo"), str) or not isinstance(body.get("motivo"), str):
@@ -1131,6 +1193,7 @@ def create_app():
         return jsonify(mov), 201
 
     @app.post("/api/caja/movimientos/<int:mov_id>/anular")
+    @una_vez(admin=True)
     def caja_anular(mov_id):
         try:
             return jsonify(caja.anular_movimiento(mov_id, user_id=_uid()))
@@ -1178,6 +1241,7 @@ def create_app():
         return jsonify({"ok": True})
 
     @app.post("/api/tickets/<int:ticket_id>/devoluciones_envase")
+    @una_vez(acumula=True)
     def ticket_devolver_envases(ticket_id):
         uid = _exigir_usuario()
         body = _json_body()
@@ -1197,6 +1261,7 @@ def create_app():
         return jsonify({"ok": True})
 
     @app.post("/api/envases/devolucion_sola")
+    @una_vez(acumula=True)
     def devolver_envases_solo():
         """Efectivo que sale del turno de quien llama, en SU caja (Fase AR)."""
         uid = _exigir_usuario()
@@ -1232,6 +1297,7 @@ def create_app():
                                         solo_con_deuda=request.args.get("deuda") == "1"))
 
     @app.post("/api/fiados/clientes")
+    @una_vez()
     def fiados_create():
         uid = _exigir_usuario()
         body = _json_body()
@@ -1276,6 +1342,7 @@ def create_app():
             return _err(str(exc), 404)
 
     @app.post("/api/fiados/clientes/<int:cliente_id>/abonos")
+    @una_vez(acumula=True)
     def fiados_abono(cliente_id):
         uid = _exigir_usuario()
         body = _json_body()

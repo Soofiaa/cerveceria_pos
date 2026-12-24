@@ -10,9 +10,12 @@ particular, nunca cobrar).
 """
 
 import base64
+from contextlib import contextmanager
+from contextvars import ContextVar
 from urllib.parse import quote
 
 import requests
+from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
 
 CONNECT_TIMEOUT = 2.0   # s: detectar rapido que la Caja 1 no esta
 READ_TIMEOUT = 6.0      # s: una venta no debe quedar colgada
@@ -22,12 +25,49 @@ class SinConexion(Exception):
     """La Caja 1 no responde (apagada, fuera de la red o sin servicio)."""
 
 
+class RespuestaPerdida(SinConexion):
+    """El cambio se envio y no llego una respuesta clara: la Caja 1 pudo haberlo aplicado o no."""
+
+
 class ApiError(Exception):
     """La Caja 1 respondio, pero rechazo la operacion (datos invalidos, no existe...)."""
 
-    def __init__(self, message, status):
+    def __init__(self, message, status, codigo=None):
         super().__init__(message)
         self.status = status
+        self.codigo = codigo
+
+
+class ReintentoInseguro(ApiError):
+    """Hay un envio dudoso y la Caja 1 no reconoce identificadores: reenviar podria duplicar."""
+
+    def __init__(self):
+        super().__init__(
+            "La Caja 1 tiene una versión anterior de Mi POS y no puede reconocer un reintento, así que no se envió "
+            "de nuevo para no duplicar. Revisa en la Caja 1 si quedó registrado. Actualiza Mi POS en todas las cajas.",
+            409, "caja1_antigua")
+
+
+# QA fase 2: la Intencion (flet_app/intencion.py) cuyo identificador viaja en la escritura en curso.
+_intencion = ContextVar("intencion", default=None)
+
+
+@contextmanager
+def con_intencion(intencion):
+    marca = _intencion.set(intencion)
+    try:
+        yield
+    finally:
+        _intencion.reset(marca)
+
+
+def _nunca_salio(exc):
+    """True solo si es seguro que la Caja 1 no recibio nada: no hubo ni conexion."""
+    if isinstance(exc, (requests.ConnectTimeout, requests.exceptions.InvalidURL,
+                        requests.exceptions.MissingSchema, requests.exceptions.InvalidSchema)):
+        return True
+    causa = getattr(exc.args[0], "reason", None) if exc.args else None
+    return isinstance(causa, (NewConnectionError, ConnectTimeoutError))
 
 
 class ApiClient:
@@ -38,6 +78,7 @@ class ApiClient:
         # Token de sesion del usuario (QA 0.2.2): lo emite la Caja 1 al entrar
         # con PIN y vive SOLO en memoria de esta caja; nunca se guarda en disco.
         self._session_token = ""
+        self._reconoce_operaciones = None  # lo dice la Caja 1 en /api/config y /api/health
         if caja_id:  # Fase AQ: la Caja 1 cuenta los cupos de la licencia por este id
             self._headers["X-Caja-Id"] = caja_id
             self._headers["X-Caja-Equipo"] = quote(caja_nombre or "")  # cabecera solo admite latin-1
@@ -48,23 +89,45 @@ class ApiClient:
         if self._session_token:
             # La identidad sale de este token firmado, no de un id suelto.
             headers["X-Session-Token"] = self._session_token
+        escribe = method != "GET"
+        intencion = _intencion.get() if escribe else None
+        if intencion is not None:
+            if intencion.dudosa and (intencion.caja1_antigua or not self._confirmar_operaciones()):
+                raise ReintentoInseguro()
+            headers["X-Operacion-Id"] = intencion.id
+
+        def cortada(mensaje, perdida):
+            if not (escribe and perdida):
+                return SinConexion(mensaje)
+            if intencion is not None and self._reconoce_operaciones is False:
+                intencion.caja1_antigua = True
+            return RespuestaPerdida(f"{mensaje}: no se supo si alcanzó a guardar el cambio")
+
         try:
             r = self._session.request(
                 method, self.base_url + path, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT),
                 headers=headers, **kwargs
             )
         except requests.RequestException as exc:  # sin red, timeout, rechazo, DNS
-            raise SinConexion(f"sin conexión con la Caja 1 ({self.base_url})") from exc
+            raise cortada(f"sin conexión con la Caja 1 ({self.base_url})", not _nunca_salio(exc)) from exc
         try:
             body = r.json()
         except ValueError:
             # No es JSON: no es nuestro servidor (otro programa en ese puerto, proxy...).
-            raise SinConexion(f"la dirección {self.base_url} no responde como la Caja 1") from None
+            raise cortada(f"la dirección {self.base_url} no responde como la Caja 1", True) from None
         if r.status_code >= 500:
-            raise SinConexion(f"la Caja 1 tuvo un error interno ({r.status_code})")
+            raise cortada(f"la Caja 1 tuvo un error interno ({r.status_code})", True)
         if r.status_code >= 400:
-            raise ApiError((body or {}).get("error") or f"Error {r.status_code}", r.status_code)
+            raise ApiError((body or {}).get("error") or f"Error {r.status_code}", r.status_code,
+                           (body or {}).get("codigo"))
+        if path in ("/api/config", "/api/health"):
+            self._reconoce_operaciones = bool(body.get("operaciones"))
         return body
+
+    def _confirmar_operaciones(self):
+        """Antes de reenviar algo dudoso: ¿la Caja 1 que contesta AHORA reconoce identificadores?"""
+        self.health()
+        return self._reconoce_operaciones
 
     # ---------- estado ----------
     def health(self):

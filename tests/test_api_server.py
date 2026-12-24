@@ -80,7 +80,7 @@ def test_config_devuelve_datos_del_negocio_para_el_comprobante(client, tmp_path)
                address="Calle 1", phone=56912345678, ticket_prefix="Mesa", api_token=TOKEN)
     core_config.save_config(cfg)
     body = client.get("/api/config").get_json()
-    assert body == {"business_name": "Cervecería Ñandú", "rut": "76.1-7", "address": "Calle 1",
+    assert body == {"operaciones": True, "business_name": "Cervecería Ñandú", "rut": "76.1-7", "address": "Calle 1",
                     "phone": "56912345678", "ticket_prefix": "Mesa",
                     "tables_enabled": False, "fiados_enabled": True, "tables": [f"Mesa {i}" for i in range(1, 7)],
                     "inventario_enabled": True,  # Fase AN

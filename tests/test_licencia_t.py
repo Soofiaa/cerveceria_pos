@@ -143,7 +143,7 @@ def test_guardar_y_leer(tmp_path, monkeypatch):
 def test_cargar_valida_guarda_copia(tmp_path, monkeypatch):
     monkeypatch.setattr(licencia, "CLAVE_PUBLICA_PEM", PEM)
     origen = tmp_path / "descarga.json"
-    origen.write_text(json.dumps(_firmar(_payload()), ensure_ascii=False), encoding="utf-8")
+    origen.write_text(json.dumps(_firmar(_payload(vence_en="2099-01-01")), ensure_ascii=False), encoding="utf-8")
     destino = tmp_path / "MiPOS" / "licencia.json"
     r = licencia.cargar_licencia(str(origen), str(destino))
     assert r["valida"] is True
@@ -358,7 +358,7 @@ def test_codigo_mipos1_alterado_no_guarda(tmp_path, monkeypatch):
 def test_cargar_archivo_txt_con_codigo(tmp_path, monkeypatch):
     monkeypatch.setattr(licencia, "CLAVE_PUBLICA_PEM", PEM)
     origen = tmp_path / "codigo.txt"
-    origen.write_text(licencia.codificar_codigo(_firmar(_payload())), encoding="utf-8")
+    origen.write_text(licencia.codificar_codigo(_firmar(_payload(vence_en="2099-01-01"))), encoding="utf-8")
     destino = tmp_path / "licencia.json"
     r = licencia.cargar_licencia(str(origen), str(destino))
     assert r["valida"] is True and destino.exists()

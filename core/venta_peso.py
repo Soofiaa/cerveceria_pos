@@ -48,6 +48,20 @@ def line_total(qty: int, unit_price: int, sale_mode=UNIDAD) -> int:
     return int(qty) * int(unit_price)
 
 
+def total_parcial(qty: int, linea) -> int:
+    """Lo que vale llevarse `qty` de una linea del ticket al dividir por consumo.
+
+    `linea`: dict con qty, unit_price, sale_mode y monto_fijo. Con monto fijo (granel
+    «por monto») se prorratea por gramos, la mitad sube, y la linea completa vale el
+    monto exacto. El resto de la linea se queda con monto_fijo menos esto, nunca con
+    otro redondeo: asi las partes siempre suman el original."""
+    monto = linea.get("monto_fijo")
+    if monto is None:
+        return line_total(qty, linea["unit_price"], linea.get("sale_mode") or UNIDAD)
+    en_ticket = int(linea["qty"])
+    return (2 * int(monto) * int(qty) + en_ticket) // (2 * en_ticket)
+
+
 def line_profit(qty: int, unit_price: int, gain_per_unit: int, sale_mode=UNIDAD) -> int:
     """Ganancia de una linea vendida.
 

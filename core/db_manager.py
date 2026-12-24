@@ -1,7 +1,9 @@
 # core/db_manager.py
+import functools
 import sqlite3
 import os
 import threading
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime
 
@@ -193,7 +195,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 13  # 13: monto fijo por peso; 12: inventario por producto; 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente; 11: reembolsos de anulacion en movimientos_caja
+SCHEMA_VERSION = 14  # 14: operaciones_api (identificador por operacion); 13: monto fijo por peso; 12: inventario por producto; 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente; 11: reembolsos de anulacion en movimientos_caja
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -211,14 +213,87 @@ def usar_base(path):
         _hilo.path = anterior
 
 
+class _CursorCompartido(sqlite3.Cursor):
+    def execute(self, sql, *args):
+        if sql.lstrip()[:5].upper() == "BEGIN":
+            return self  # la transaccion ya esta tomada
+        return super().execute(sql, *args)
+
+
+class _ConexionCompartida(sqlite3.Connection):
+    """Conexion de transaccion_compartida(): los servicios la usan como siempre, pero su
+    commit() no confirma todavia y su `with` deshace solo lo suyo (SAVEPOINT) si falla."""
+
+    def cursor(self, factory=_CursorCompartido):
+        return super().cursor(factory)
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        super().execute("ROLLBACK TO servicio")
+
+    def __enter__(self):
+        super().execute("SAVEPOINT servicio")
+        return self
+
+    def __exit__(self, tipo, *_):
+        if tipo is not None:
+            super().execute("ROLLBACK TO servicio")
+        super().execute("RELEASE servicio")
+        return False
+
+    def deshacer(self):
+        super().rollback()
+
+
+@contextmanager
+def transaccion_compartida():
+    """QA fase 2: todo get_conn() de ESTE hilo comparte una sola transaccion de escritura.
+
+    Lo que hagan los servicios dentro se confirma junto al salir, o se deshace completo si algo
+    falla. Los demas hilos (otras cajas) no la ven hasta que se confirma.
+    """
+    con = _abrir(getattr(_hilo, "path", None) or DB_PATH, isolation_level=None, factory=_ConexionCompartida)
+    try:
+        sqlite3.Cursor.execute(con.cursor(), "BEGIN IMMEDIATE")
+        _hilo.compartida = con
+        try:
+            yield con
+        except BaseException:
+            con.deshacer()
+            raise
+        finally:
+            _hilo.compartida = None
+        sqlite3.Connection.commit(con)
+    finally:
+        con.close()
+
+
 def get_conn():
-    path = getattr(_hilo, "path", None) or DB_PATH
+    compartida = getattr(_hilo, "compartida", None)
+    if compartida is not None:
+        return compartida
+    return _abrir(getattr(_hilo, "path", None) or DB_PATH)
+
+
+def _abrir(path, **opciones):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    con = sqlite3.connect(path)
+    con = sqlite3.connect(path, **opciones)
     con.execute("PRAGMA journal_mode=WAL;")
     con.execute("PRAGMA synchronous=NORMAL;")
     con.execute("PRAGMA foreign_keys=ON;")
+    con.create_function("sin_tildes", 1, sin_tildes, deterministic=True)
     return con
+
+
+@functools.lru_cache(maxsize=16384)
+def sin_tildes(texto):
+    """«PIÑA» y «piña» -> «pina», para buscar por nombre. NFD y no NFKD: «5²» no pasa a ser «52»."""
+    if texto is None:
+        return None
+    return "".join(c for c in unicodedata.normalize("NFD", str(texto)) if not unicodedata.combining(c)).lower()
+
 
 def _table_has_column(con, table, column) -> bool:
     cur = con.execute(f"PRAGMA table_info({table})")
@@ -788,6 +863,25 @@ def migrate_monto_fijo_peso():
         con.commit()
 
 
+def migrate_operaciones_api():
+    """QA fase 2: identificadores de operaciones ya aplicadas por la API, con su resultado. Idempotente.
+    AUTOINCREMENT: el orden de llegada decide que se poda, y un id no se reutiliza."""
+    with get_conn() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS operaciones_api (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              op_id TEXT NOT NULL UNIQUE,
+              huella TEXT NOT NULL,
+              user_id INTEGER NOT NULL,
+              caja_id TEXT NOT NULL,
+              status INTEGER NOT NULL,
+              resultado TEXT NOT NULL,
+              creado_en INTEGER NOT NULL
+            )
+        """)
+        con.commit()
+
+
 def migrate_propina():
     """Propina opcional: sales.propina aparte del total de productos. Idempotente."""
     with get_conn() as con:
@@ -1234,6 +1328,7 @@ def migrar():
     migrate_developer_oculto()
     migrate_inventario_por_producto()
     migrate_monto_fijo_peso()
+    migrate_operaciones_api()
 
     ensure_common_product_exists()
     with get_conn() as con:

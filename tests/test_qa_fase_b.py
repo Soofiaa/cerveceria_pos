@@ -209,7 +209,7 @@ def test_ui_pack_con_componente_repetido_no_deja_producto_creado(temp_db):
     switch.on_change(None)
     add_btn.on_click(None)
     add_btn.on_click(None)
-    (c1, q1, _b1), (c2, q2, _b2) = [fila.controls for fila in editor.controls]
+    (c1, q1, _b1), (c2, q2, _b2) = [fila.controls[1].controls for fila in editor.controls]
     c1.value, q1.value = str(queso), "1"
     c2.value, q2.value = str(queso), "2"  # repetido
     dlg.actions[0].on_click(None)

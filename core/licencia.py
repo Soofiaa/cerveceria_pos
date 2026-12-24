@@ -42,8 +42,19 @@ MENSAJE_SIN_LICENCIA = ("Sin licencia: la app abre en solo lectura. "
                         "Carga una licencia vigente en Configuración para operar.")
 MENSAJE_SOLO_LECTURA = ("La licencia no permite escribir: la app está en solo lectura. "
                         "Carga una licencia vigente en Configuración.")
-MENSAJE_RELOJ_ATRASADO = ("El reloj del equipo está atrasado: la fecha es anterior a la última vez que se abrió la app. "
-                          "Ajusta la fecha y hora del sistema; mientras tanto la app queda en solo lectura.")
+# QA fase 3 (B3). Junto a RELOJ_PATH: hasta que venta llega lo ya confirmado, y quien lo confirmo.
+SUFIJO_CONFIRMADA = ".confirmada"
+REGISTRO_RELOJ = "reloj_recuperaciones.log"
+
+
+def _dmy(d):
+    return d.strftime("%d-%m-%Y")
+
+
+def mensaje_reloj(hoy, ultima):
+    return (f"La fecha de la Caja 1 es {_dmy(hoy)}, pero Mi POS ya registró el {_dmy(ultima)}: el reloj está "
+            "atrasado ahora o estuvo adelantado antes. Corrige la fecha del equipo si está mal; cuando sea la "
+            "correcta, un administrador debe confirmarla con su PIN en la Caja 1.")
 
 
 class SoloLecturaError(PermissionError):
@@ -71,6 +82,7 @@ def set_modo(modo, aviso=None):
     _estado["modo"] = modo if modo in MODOS else SOLO_LECTURA
     _estado["aviso"] = aviso
     _estado["reiniciar"] = False
+    _estado["reloj"] = False
     return _estado["modo"]
 
 
@@ -78,6 +90,16 @@ def bloquear_hasta_reiniciar(aviso):
     """Fase AO: solo lectura hasta cerrar la app; cargar una licencia no lo quita."""
     set_modo(SOLO_LECTURA, aviso)
     _estado["reiniciar"] = True
+
+
+def _bloquear_por_reloj(hoy, reloj_path=None):
+    set_modo(SOLO_LECTURA, mensaje_reloj(hoy, ultima_fecha_conocida(reloj_path)))
+    _estado["reloj"] = True
+
+
+def bloqueada_por_reloj():
+    """True si la app quedo en solo lectura por la fecha del equipo (un admin puede confirmarla)."""
+    return bool(_estado.get("reloj"))
 
 
 def get_modo():
@@ -99,7 +121,7 @@ def decidir_modo_al_abrir(resultado=None, hoy=None, reloj_path=None):
     """
     atrasado, hoy = verificar_reloj(hoy, reloj_path)
     if atrasado:
-        set_modo(SOLO_LECTURA, MENSAJE_RELOJ_ATRASADO)
+        _bloquear_por_reloj(hoy, reloj_path)
     else:
         if resultado is None:
             resultado = leer_licencia_archivo()
@@ -111,15 +133,14 @@ def decidir_modo_al_abrir(resultado=None, hoy=None, reloj_path=None):
 def aplicar_licencia_cargada(resultado, hoy=None, reloj_path=None):
     """Única vía para cambiar el modo con la app abierta: la persona cargó una
     licencia en Configuración. Si la licencia permite operar, desbloquea sin
-    reiniciar. Nunca baja el modo a solo lectura a mitad de una sesión (una
-    licencia vencida cargada rige en el próximo arranque). Con el reloj
+    reiniciar. Nunca baja el modo a solo lectura a mitad de una sesión. Con el reloj
     atrasado sigue en solo lectura. Devuelve {"modo", "aviso"}.
     """
     if _estado.get("reiniciar"):
         return {"modo": get_modo(), "aviso": get_aviso()}  # Fase AO: se restauro un respaldo
     atrasado, hoy = verificar_reloj(hoy, reloj_path)
     if atrasado:
-        set_modo(SOLO_LECTURA, MENSAJE_RELOJ_ATRASADO)
+        _bloquear_por_reloj(hoy, reloj_path)
     else:
         m = modo_licencia(resultado, hoy)
         if m["modo"] != SOLO_LECTURA:
@@ -188,9 +209,9 @@ def _leer_ultima_fecha(path):
         return None
 
 
-def _max_venta_fecha(db_path=None):
-    """Fecha (date) de la venta más reciente según MAX(created_at) de sales.
-    None si no hay ventas, no hay base o la columna no existe."""
+def _max_venta_fecha(db_path=None, desde_id=0):
+    """Fecha (date) de la venta más reciente según MAX(created_at) de sales, entre las de id mayor
+    a desde_id. None si no hay ventas, no hay base o la columna no existe."""
     if db_path is None:
         from core import db_manager as _dbm
         db_path = _dbm.DB_PATH
@@ -200,7 +221,7 @@ def _max_venta_fecha(db_path=None):
         con = sqlite3.connect(db_path)
         try:
             cur = con.cursor()
-            cur.execute("SELECT MAX(created_at) FROM sales")
+            cur.execute("SELECT MAX(created_at) FROM sales WHERE id > ?", (desde_id,))
             r = cur.fetchone()
             if r and r[0]:
                 return _parse_fecha_dia(r[0])
@@ -209,6 +230,78 @@ def _max_venta_fecha(db_path=None):
     except (sqlite3.Error, OSError):
         return None
     return None
+
+
+def _escribir(path, texto):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(texto)
+    os.replace(tmp, path)
+
+
+def _venta_confirmada(path):
+    """Id de la ultima venta que habia al confirmar la fecha: las de antes ya no cuentan (pueden
+    haber quedado con la fecha adelantada). 0 si nunca se confirmo."""
+    try:
+        with open(path + SUFIJO_CONFIRMADA, "r", encoding="utf-8") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def ultima_fecha_conocida(path=None, db_path=None):
+    """Ultima fecha que vio la app: al abrir o en una venta. None si no hay ninguna."""
+    path = path or RELOJ_PATH
+    fechas = [_leer_ultima_fecha(path), _max_venta_fecha(db_path, _venta_confirmada(path))]
+    return max((f for f in fechas if f), default=None)
+
+
+def recuperar_reloj(pin, hoy=None, reloj_path=None):
+    """Un administrador confirma con su PIN que la fecha del equipo ya es la correcta (QA B3).
+
+    Queda registrado y despues se decide el modo como al abrir la app: la fecha confirmada pasa por
+    la misma escalera de la licencia. Devuelve {"modo", "aviso"}. Lanza PermissionError (rol o PIN)
+    o ValueError (no se puede confirmar); en ambos casos no cambia nada.
+    """
+    from core import db_manager, limite_pin, session, user_service
+    if _estado.get("reiniciar"):
+        raise ValueError(get_aviso())
+    admin = session.exigir_admin()
+    limite_pin.reloj.comprobar(
+        lambda: (user_service.authenticate(admin["nombre"], pin) or {}).get("id") == admin["id"],
+        "PIN incorrecto: no se cambió nada.")
+    hoy = hoy or date.today()
+    path = reloj_path or RELOJ_PATH
+    lic = leer_licencia_archivo()
+    emitida = _parse_fecha_dia((lic["payload"] or {}).get("emitida_en")) if lic["valida"] else None
+    if emitida and hoy < emitida:
+        raise ValueError(f"La fecha del equipo ({_dmy(hoy)}) no puede ser la correcta: la licencia se emitió el "
+                         f"{_dmy(emitida)}. Corrige la fecha del equipo.")
+    ultima = ultima_fecha_conocida(path)
+    registro = {"cuando": datetime.now().isoformat(sep=" ", timespec="seconds"), "usuario": admin["nombre"],
+                "usuario_id": admin["id"], "fecha_equipo": hoy.isoformat(),
+                "ultima_fecha_vista": ultima.isoformat() if ultima else None}
+    try:
+        with db_manager.get_conn() as con:
+            venta = con.execute("SELECT COALESCE(MAX(id), 0) FROM sales").fetchone()[0]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(os.path.join(os.path.dirname(path), REGISTRO_RELOJ), "a", encoding="utf-8") as f:
+            f.write(json.dumps(registro, ensure_ascii=False) + "\n")
+        _escribir(path + SUFIJO_CONFIRMADA, str(venta))
+        _escribir(path, hoy.isoformat())
+    except (OSError, sqlite3.Error) as exc:
+        raise ValueError(f"No se pudo registrar la confirmación, así que la app sigue en solo lectura: {exc}") from exc
+    return decidir_modo_al_abrir(lic, hoy, path)
+
+
+def ultima_recuperacion_reloj():
+    """La ultima confirmacion de fecha registrada (dict), o None. Se muestra en Configuracion."""
+    try:
+        with open(os.path.join(os.path.dirname(RELOJ_PATH), REGISTRO_RELOJ), "r", encoding="utf-8") as f:
+            return json.loads(f.read().splitlines()[-1])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def verificar_reloj(hoy=None, path=None, db_path=None):
@@ -227,16 +320,12 @@ def verificar_reloj(hoy=None, path=None, db_path=None):
     if ultima is not None and hoy < ultima:
         return True, hoy
     # Comparar contra la última venta: no permitir reloj atrasado respecto a ventas.
-    max_venta = _max_venta_fecha(db_path)
+    max_venta = _max_venta_fecha(db_path, _venta_confirmada(path))
     if max_venta is not None and hoy < max_venta:
         return True, hoy
     if ultima is None or hoy > ultima:
         try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmp = f"{path}.tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(hoy.isoformat())
-            os.replace(tmp, path)
+            _escribir(path, hoy.isoformat())
         except OSError:
             pass
     return False, hoy
@@ -391,10 +480,30 @@ def _texto_a_datos(texto):
     return json.loads(texto)
 
 
+def _motivo_vencida(payload, destino):
+    """Por que una licencia firmada pero ya vencida no se guarda, o None si se puede guardar.
+
+    Vencida del todo nunca se guarda: al reiniciar dejaria la app en solo lectura. En su periodo de
+    gracia todavia deja operar: se guarda solo si la actual no esta mejor."""
+    est = estado_licencia(payload)
+    if est["estado"] not in ("gracia", "vencida"):
+        return None
+    vence = _parse_fecha_dia(payload.get("vence_en"))
+    motivo = (f"está vencida desde el {_dmy(vence)} (hoy es {_dmy(date.today())} en este equipo)."
+              if vence else "está vencida: no trae una fecha de vencimiento válida.")
+    if est["estado"] == "vencida":
+        return motivo
+    actual = leer_licencia_archivo(destino)
+    if modo_licencia(actual)["modo"] == SOLO_LECTURA:
+        return None
+    dias = estado_licencia(actual["payload"])["dias_restantes"]
+    return motivo if dias is None or dias > est["dias_restantes"] else None
+
+
 def cargar_licencia_texto(texto, destino=None):
     """Igual que cargar_licencia pero desde texto pegado en la app: el contenido
-    completo del archivo .json o el código MIPOS1. Verifica la firma antes de
-    guardar; si no vale no escribe nada. Nunca lanza."""
+    completo del archivo .json o el código MIPOS1. Verifica la firma y que no esté
+    vencida antes de guardar; si no vale no escribe nada. Nunca lanza."""
     texto = (texto or "").strip()
     if not texto:
         return {"valida": False, "motivo": "No pegaste ninguna licencia.", "payload": None, "existe": False}
@@ -405,6 +514,9 @@ def cargar_licencia_texto(texto, destino=None):
                 "payload": None, "existe": False}
     resultado = verificar_licencia(datos)
     if resultado["valida"]:
+        vencida = _motivo_vencida(resultado["payload"], destino)
+        if vencida:
+            return {"valida": False, "vencida": True, "motivo": vencida, "payload": None, "existe": False}
         try:
             guardar_licencia(datos, destino)
         except OSError as exc:

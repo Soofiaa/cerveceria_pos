@@ -1,6 +1,7 @@
 # core/product_service.py
 import sqlite3
 from typing import List, Dict, Optional, Any, Tuple
+from core import db_manager
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
@@ -205,9 +206,22 @@ def _where_productos(q, incluir_inactivos, category_id, solo_stock_bajo, excluir
                      "AND COALESCE(p.lleva_inventario, 1)=1 AND p.name != 'Producto común'")
     q = (q or "").strip()
     if q:
-        where.append("(p.name LIKE '%'||?||'%' OR IFNULL(p.barcode,'') LIKE '%'||?||'%')")
-        params.extend([q, q])
+        # El nombre se busca sin tildes ni ñ; el codigo de barras tal cual, para no confundir codigos.
+        where.append("(sin_tildes(p.name) LIKE '%'||?||'%' OR IFNULL(p.barcode,'') LIKE '%'||?||'%')")
+        params.extend([db_manager.sin_tildes(q), q])
     return ("WHERE " + " AND ".join(where)) if where else "", params
+
+
+def buscar_componentes(q: str = "", excluir_id=None, limit: int = 30) -> Tuple[List[Dict[str, Any]], int]:
+    """Productos que pueden ir dentro de un pack, por nombre o codigo: (los primeros `limit`, cuantos hay)."""
+    session.exigir_no_developer()
+    where_sql, params = _where_productos(q, False, None, False, True)
+    where_sql += " AND p.es_pack=0 AND p.id != ?"
+    params.append(int(excluir_id or 0))
+    with get_conn() as con:
+        total = con.execute(f"SELECT COUNT(*) FROM products p {where_sql}", params).fetchone()[0]
+        filas = con.execute(f"{_SQL_PRODUCTO} {where_sql} ORDER BY p.name LIMIT ?", params + [int(limit)]).fetchall()
+    return [_producto(r) for r in filas], total
 
 
 def count_products(q: str = "", incluir_inactivos: bool = False, category_id=None,

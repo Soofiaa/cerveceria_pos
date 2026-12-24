@@ -27,6 +27,7 @@ import flet as ft
 import base64
 from core import foto_service as fotos
 from core import product_service as ps
+from core.db_manager import sin_tildes
 from core import category_service as cs
 from core import config as core_config
 from core import licencia as core_licencia
@@ -35,7 +36,7 @@ from core import session as core_session
 from core.utils_format import fmt_money as _fmt_money, parse_money
 from core.venta_peso import PESO, UNIDAD, fmt_kg_input, fmt_precio, fmt_qty, parse_kilos
 from flet_app import multicaja
-from flet_app.api_client import ApiError, SinConexion
+from flet_app.api_client import ApiError, RespuestaPerdida, SinConexion
 from flet_app.backend import LocalBackend, inventario_enabled as backend_inventario_enabled
 from flet_app.config_view import _ip_local, _qr_svg, INVENTARIO_PUERTO
 from flet_app.envases_view import MOSTRAR_ENVASES
@@ -772,21 +773,42 @@ class ProductosView(ft.Column):
                                      style=ft.ButtonStyle(color=PRIMARY), visible=False)
         pack_err = ft.Text("", color=ERROR)
 
-        def recargar_opciones(excluir_id=None):
-            opts = [ft.DropdownOption(key="", text="Seleccionar producto")]
-            for p in ps.list_products("", limit=200):
-                if p["name"].strip().lower() == COMMON_PRODUCT_NAME.lower() or p.get("es_pack"):
-                    continue
-                if p["id"] == (excluir_id or 0):
-                    continue
-                opts.append(ft.DropdownOption(key=str(p["id"]), text=p["name"]))
-            return opts
-
-        def armar_fila(comp_id=None, qty=1):
-            in_comp = ft.Dropdown(label="Producto", options=recargar_opciones(product_id if is_edit else 0),
-                                  value=str(comp_id) if comp_id else "",
+        def armar_fila(comp_id=None, qty=1, nombre=""):
+            """Busca en todo el catalogo y ofrece pocos resultados; lo elegido siempre queda en la lista."""
+            in_comp = ft.Dropdown(label="Producto", value=str(comp_id) if comp_id else "",
                                   width=240, color=TEXT, bgcolor=WHITE,
                                   label_style=ft.TextStyle(color=MUTED))
+            in_buscar = ft.TextField(label="Buscar por nombre o código", width=340, color=TEXT, bgcolor=WHITE,
+                                     prefix_icon=ft.Icons.SEARCH, label_style=ft.TextStyle(color=MUTED))
+            pista = ft.Text("", size=12, color=MUTED)
+            nombres = {str(comp_id): nombre} if comp_id else {}
+
+            def buscar(e=None):
+                hallados, total = ps.buscar_componentes(in_buscar.value, product_id if is_edit else None)
+                nombres.update((str(p["id"]), p["name"]) for p in hallados)
+                claves = [str(p["id"]) for p in hallados]
+                if in_comp.value and in_comp.value not in claves:
+                    claves.insert(0, in_comp.value)
+                in_comp.options = [ft.DropdownOption(key="", text="Seleccionar producto")] + [
+                    ft.DropdownOption(key=k, text=nombres[k]) for k in claves]
+                if not hallados:
+                    pista.value = "Ningún producto calza con esa búsqueda."
+                elif total > len(hallados):
+                    pista.value = f"Se muestran {len(hallados)} de {total}: escribe más para acotar."
+                else:
+                    pista.value = f"{total} resultado{'' if total == 1 else 's'}."
+                self._page.update()
+                return hallados
+
+            def elegir_unico(e=None):
+                hallados = buscar()
+                if len(hallados) == 1:  # Enter o la pistola lectora con un solo resultado
+                    in_comp.value = str(hallados[0]["id"])
+                    self._page.update()
+
+            in_buscar.on_change = buscar
+            in_buscar.on_submit = elegir_unico
+            buscar()
             in_qty = ft.TextField(label="Unidades o gramos", value=str(qty), width=100,
                                   keyboard_type=ft.KeyboardType.NUMBER,
                                   color=TEXT, bgcolor=WHITE, label_style=ft.TextStyle(color=MUTED))
@@ -800,8 +822,10 @@ class ProductosView(ft.Column):
                 self._page.update()
 
             btn_quitar.on_click = quitar
-            fila = ft.Row([in_comp, in_qty, btn_quitar], alignment=ft.MainAxisAlignment.START,
-                          vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            fila = ft.Column([in_buscar,
+                              ft.Row([in_comp, in_qty, btn_quitar], alignment=ft.MainAxisAlignment.START,
+                                     vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                              pista], tight=True, spacing=12)
             pack_component_rows.append((in_comp, in_qty, fila))
             return fila
 
@@ -824,7 +848,7 @@ class ProductosView(ft.Column):
             pack_add_btn.visible = es_pack_val and not es_comun
             if es_pack_val and not es_comun and is_edit and not pack_component_rows:
                 for c in self.backend.get_receta_pack(product_id):
-                    pack_editor_box.controls.append(armar_fila(c["componente_id"], c["qty"]))
+                    pack_editor_box.controls.append(armar_fila(c["componente_id"], c["qty"], c["nombre"]))
             self._page.update()
 
         in_pack.on_change = sync_pack
@@ -1213,10 +1237,11 @@ class ProductosView(ft.Column):
 
         def visibles():
             q = (in_buscar.value or "").strip().lower()
+            q_nombre = sin_tildes(q)
             cat = in_categoria.value
             out = []
             for p in productos:
-                if q and q not in p["name"].lower() and q not in (p.get("barcode") or "").lower():
+                if q and q_nombre not in sin_tildes(p["name"]) and q not in (p.get("barcode") or "").lower():
                     continue
                 if cat == "" and p.get("category_id") is not None:
                     continue
@@ -1512,10 +1537,16 @@ class ProductosView(ft.Column):
                     progreso=progreso)
             except Exception as exc:
                 progreso_dlg.title = ft.Text("No se pudo importar", color=ERROR)
-                avance.value = (
-                    f"{exc}\n\nLa importación se deshizo completa: no quedó "
-                    "aplicado ningún cambio. El respaldo previo quedó "
-                    "guardado en Respaldos.")
+                if isinstance(exc, RespuestaPerdida):  # la Caja 1 pudo terminar igual
+                    progreso_dlg.title = ft.Text("No se supo si se importó", color=ERROR)
+                    avance.value = (
+                        "La Caja 1 no alcanzó a responder. Revisa allá si los productos "
+                        "quedaron. Importar el mismo archivo otra vez no los repite.")
+                else:
+                    avance.value = (
+                        f"{exc}\n\nLa importación se deshizo completa: no quedó "
+                        "aplicado ningún cambio. El respaldo previo quedó "
+                        "guardado en Respaldos.")
                 barra.visible = False
                 progreso_dlg.actions = [
                     ft.FilledButton(
