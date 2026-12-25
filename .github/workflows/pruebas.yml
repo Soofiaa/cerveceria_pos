@@ -28,9 +28,9 @@ jobs:
     runs-on: ${{ matrix.imagen }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -43,5 +43,9 @@ jobs:
 
       # Lo unico que no corre: pruebas que necesitan la pantalla Qt, una por linea en tests/excluidas_qt.txt.
       - name: Correr todas las pruebas
-        timeout-minutes: 12
+        timeout-minutes: 20
+        env:
+          # Las bases temporales, en el disco rapido: en el otro, Windows demora media hora.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: python -m pytest -v --tb=short -n auto --dist loadfile -o faulthandler_timeout=60 "@tests/excluidas_qt.txt"
