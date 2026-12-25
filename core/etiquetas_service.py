@@ -15,7 +15,7 @@ from core import product_service as ps
 from core import session
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
-from core.utils_format import fmt_money
+from core.utils_format import fmt_money, parse_money
 from core.venta_peso import PESO
 
 PRODUCTO_COMUN = "Producto común"
@@ -79,7 +79,15 @@ def _ids_validos(ids):
 
 
 def _es_comun(nombre):
-    return (nombre or "").strip().lower() == PRODUCTO_COMUN.lower()
+    # Sin tildes ni mayúsculas: «Producto comun» también es el común y no
+    # debe colarse en etiquetas (Sofia lo vio con precio $10.000).
+    from core.db_manager import sin_tildes
+    return sin_tildes((nombre or "").strip()) == sin_tildes(PRODUCTO_COMUN)
+
+
+def es_producto_comun(nombre):
+    """El producto común (con o sin tilde) nunca lleva etiqueta."""
+    return _es_comun(nombre)
 
 
 def _etiqueta_de(p):
@@ -101,6 +109,27 @@ def _etiqueta_de(p):
         "es_pack": bool(p.get("es_pack")),
         "sale_mode": modo,
     }
+
+
+MAX_NOMBRE_MANUAL = 120
+
+
+def etiqueta_manual(nombre, precio):
+    """0.2.20: etiqueta escrita a mano, sin producto en el catálogo.
+
+    Mismo dict que una etiqueta de producto (id/barcode/deposito en None),
+    para imprimir con el mismo formato y tamaños. No crea ni modifica nada.
+    """
+    nombre = " ".join(str(nombre or "").split())
+    if not nombre:
+        raise ValueError("Escribe el nombre de la etiqueta manual.")
+    if len(nombre) > MAX_NOMBRE_MANUAL:
+        raise ValueError(f"El nombre de la etiqueta manual es muy largo (máximo {MAX_NOMBRE_MANUAL} letras).")
+    monto = precio if isinstance(precio, int) and not isinstance(precio, bool) else parse_money(precio)
+    if monto is None or monto <= 0:
+        raise ValueError("Escribe el precio de la etiqueta manual, por ejemplo 2500.")
+    return {"id": None, "nombre": nombre, "precio": fmt_money(monto), "deposito": None,
+            "barcode": None, "es_pack": False, "sale_mode": "unidad", "manual": True}
 
 
 def datos_etiquetas(ids, user_id=None):

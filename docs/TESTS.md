@@ -4,7 +4,7 @@
 
 Generado el 25-12-2026.
 
-**2759 pruebas** en 130 archivos. Son las que corren en Linux y en Windows en cada pull request y en `main`.
+**2772 pruebas** en 132 archivos. Son las que corren en Linux y en Windows en cada pull request y en `main`.
 
 ```bash
 python -m pytest -q "@tests/excluidas_qt.txt"
@@ -42,6 +42,7 @@ Fuera de esa cuenta, y declaradas en `tests/excluidas_qt.txt`, quedan 3 archivos
 | `tests/test_concurrencia_5_1c.py` | 14 | Concurrencia multi-caja: Fase 5.1c. |
 | `tests/test_config_respaldo_m.py` | 7 | Tests para la configuración atómica y el respaldo automático de la base de datos. |
 | `tests/test_config_sin_guardar.py` | 9 | Pantalla completa al partir y aviso de cambios sin guardar en Configuración. |
+| `tests/test_consultar_precio_0220.py` | 8 | 0.2.20: «Consultar precio» — ver cuánto cuesta sin agregar al ticket ni modificar nada. |
 | `tests/test_copia_caja1_0212.py` | 25 | 0.2.12 fase 1: copia local de productos y configuracion en la caja adicional. |
 | `tests/test_corte_luz_0216.py` | 2 | 0.2.16: lo cobrado en la Caja 1 queda escrito en el disco antes de darse por cobrado. |
 | `tests/test_descuento_visible.py` | 11 | Tarjeta Descuento bajo el total: visible antes de cobrar, estado por ticket. |
@@ -55,6 +56,7 @@ Fuera de esa cuenta, y declaradas en `tests/excluidas_qt.txt`, quedan 3 archivos
 | `tests/test_envases_as.py` | 29 | Fase AS: envases retornables (tipos, deposito en producto/ticket, devoluciones). |
 | `tests/test_envases_as_ui.py` | 25 | Fase AS: tests de interfaz (pagina falsa). Abren controles y simulan toques. |
 | `tests/test_envases_montos_as.py` | 7 | Fase AS: montos de punta a punta. Lo que muestra la pantalla (cobro y dividir) contra lo que queda guardado en la venta. Una sola fuente: productos - descuento + depositos - devoluciones. |
+| `tests/test_etiqueta_manual_0220.py` | 5 | 0.2.20: etiqueta manual en Etiquetas de precio. |
 | `tests/test_etiquetas_au.py` | 19 | Fase AU: etiquetas de precio. |
 | `tests/test_etiquetas_hoja.py` | 333 | Etiquetas grandes sin código, en carta, oficio o A4, con vista previa. Nunca imprime de verdad. |
 | `tests/test_fase3_servicios.py` | 34 | QA 0.2.8 fase 3, servicios y API: subcuenta con identificador, reloj, PIN del descuento, packs, Developer abierto en la Caja 1, busqueda sin tildes y licencia vencida. |
