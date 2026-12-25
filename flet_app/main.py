@@ -47,7 +47,6 @@ from core import dte_service as core_dte  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
 from core import session as core_session  # noqa: E402
 from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logica pura, sin base)
-from core import product_service as core_products  # noqa: E402
 from flet_app import copia_auto, turnos_view  # noqa: E402
 from flet_app import arranque, ayuda, primer_inicio, usuarios_view  # noqa: E402
 from core import version  # noqa: E402
@@ -421,14 +420,6 @@ def mesa_sin_uso(t):
     return bool(t.get("table_name") and t.get("vacio"))
 
 
-def find_empty_ticket(exclude_id=None):
-    """Id del ticket abierto vacio mas reciente, o None."""
-    for t in backend.list_open_tickets():
-        if t["id"] != exclude_id and not backend.list_items(t["id"]):
-            return t["id"]
-    return None
-
-
 def cash_status(total, text):
     """Estado del pago en efectivo: (puede_confirmar, mensaje).
 
@@ -517,18 +508,6 @@ def propina_sugerida(neto_productos):
     """10% sugerido, redondeado a la decena; editable y puede quedar en $0."""
     neto = max(0, int(neto_productos or 0))
     return int(round(neto * 0.10 / 10.0)) * 10
-
-
-def aviso_stock_bajo(productos, limite=5):
-    """Texto simple del aviso al entrar; None si no hay nada que avisar."""
-    if not productos:
-        return None
-    nombres = ", ".join(str(p.get("name", "")) for p in productos[:limite])
-    resto = len(productos) - limite
-    if resto > 0:
-        nombres += f" y {resto} más"
-    plural = "producto está" if len(productos) == 1 else "productos están"
-    return f"{len(productos)} {plural} con stock bajo: {nombres}. Revisa la lista de compras."
 
 
 def deposito_seleccion(lineas, seleccion):
@@ -3277,6 +3256,8 @@ def main(page: ft.Page, restore=None, listo=None):
                     # el total nuevo antes de reintentar.
                     refresh_ui()
                     return
+                if method == "efectivo" or (method == "mixto" and envio["monto_efectivo"]):
+                    bol.abrir_cajon_al_cobrar()
                 close_dialog(dlg)
                 if op is not None and not conn["online"]:
                     set_online()
@@ -3774,6 +3755,8 @@ def main(page: ft.Page, restore=None, listo=None):
                     show_message(read_only_message(exc) if _is_read_only_error(exc) else str(exc))
                 refresh_ui()
                 return
+            if any(p["medio"] == "efectivo" for p in envio["pagos"]):
+                bol.abrir_cajon_al_cobrar()
             close_dialog(dlg)
             if not conn["online"]:
                 set_online()

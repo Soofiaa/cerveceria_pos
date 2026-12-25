@@ -1,5 +1,3 @@
-import os
-
 from core.venta_peso import fmt_qty
 
 def build_lista_compras_pdf(items, business_name, generado_el, path):

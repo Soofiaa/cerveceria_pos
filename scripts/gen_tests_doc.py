@@ -1,77 +1,61 @@
 #!/usr/bin/env python
 """Genera docs/TESTS.md desde la suite real.
 
-Recorre los tests con la propia recoleccion de pytest (`--collect-only -q`), asi
-el documento siempre refleja lo que de verdad existe: nada se escribe a mano.
-Volver a correr este script tras cambiar la suite regenera el archivo.
+Cuenta con la propia recoleccion de pytest y con las mismas exclusiones que usa GitHub
+(tests/excluidas_qt.txt): nada se escribe a mano. Volver a correrlo tras cambiar la suite.
 
     python scripts/gen_tests_doc.py
 """
+import ast
 import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 SALIDA = RAIZ / "docs" / "TESTS.md"
-COMANDO = "python scripts/gen_tests_doc.py"
+EXCLUIDAS = "tests/excluidas_qt.txt"
 
 
 def recolectar():
-    """node ids de la suite, p. ej. 'tests/test_x.py::test_algo'. Lanza si pytest falla."""
+    """{archivo: cantidad de pruebas}. Lanza si pytest falla."""
     r = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", "--no-header", "-p", "no:cacheprovider"],
-        cwd=RAIZ, capture_output=True, text=True,
-    )
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "--no-header", "-p", "no:cacheprovider",
+         f"@{EXCLUIDAS}"], cwd=RAIZ, capture_output=True, text=True, encoding="utf-8")
     if r.returncode != 0:
         sys.stderr.write(r.stdout + r.stderr)
         raise SystemExit("pytest no pudo recolectar los tests.")
-    ids = []
-    for linea in r.stdout.splitlines():
-        linea = linea.strip()
-        if "::" in linea and linea.endswith(")") is False and ".py::" in linea:
-            ids.append(linea)
-    return ids
+    return Counter(x.split("::", 1)[0] for x in r.stdout.splitlines() if x.startswith("tests/") and ".py::" in x)
 
 
-def agrupar(ids):
-    """{archivo: [nombres de test...]} conservando el orden de recoleccion."""
-    por_archivo = defaultdict(list)
-    for node in ids:
-        archivo, _, resto = node.partition("::")
-        por_archivo[archivo].append(resto)
-    return por_archivo
+def que_prueba(archivo):
+    """Primera frase del encabezado del archivo."""
+    doc = ast.get_docstring(ast.parse((RAIZ / archivo).read_text(encoding="utf-8"))) or ""
+    return " ".join(doc.split("\n\n")[0].split()).replace("|", "/")
 
 
-def render(por_archivo, total):
-    lineas = [
-        "# Tests de Mi POS",
-        "",
-        "> Archivo generado automaticamente. No lo edites a mano.",
-        f"> Para regenerarlo tras cambiar la suite, corre: `{COMANDO}`",
-        "",
-        f"Generado el {date.today().isoformat()}.",
-        "",
-        f"**Total de tests: {total}** en {len(por_archivo)} archivos.",
-        "",
-    ]
-    for archivo in sorted(por_archivo):
-        tests = por_archivo[archivo]
-        lineas.append(f"## {archivo} ({len(tests)})")
-        lineas.append("")
-        for nombre in tests:
-            lineas.append(f"- {nombre}")
-        lineas.append("")
-    return "\n".join(lineas).rstrip() + "\n"
+def render(por_archivo):
+    lineas = (RAIZ / EXCLUIDAS).read_text(encoding="utf-8").split()
+    archivos = [x.split("=", 1)[1] for x in lineas if x.startswith("--ignore=")]
+    sueltas = [x for x in lineas if x.startswith("--deselect=")]
+    return "\n".join([
+        "# Tests de Mi POS", "",
+        "> Archivo generado: no lo edites a mano. Para regenerarlo: `python scripts/gen_tests_doc.py`", "",
+        f"Generado el {date.today():%d-%m-%Y}.", "",
+        f"**{sum(por_archivo.values())} pruebas** en {len(por_archivo)} archivos. Son las que corren en Linux y en "
+        "Windows en cada pull request y en `main`.", "",
+        "```bash", f'python -m pytest -q "@{EXCLUIDAS}"', "```", "",
+        f"Fuera de esa cuenta, y declaradas en `{EXCLUIDAS}`, quedan {len(archivos)} archivos completos y "
+        f"{len(sueltas)} pruebas sueltas de la interfaz antigua, que ya no se usa.", "",
+        "| Archivo | Pruebas | Qué revisa |", "|---|---:|---|",
+        *(f"| `{a}` | {por_archivo[a]} | {que_prueba(a)} |" for a in sorted(por_archivo)), ""])
 
 
 def main():
-    ids = recolectar()
-    por_archivo = agrupar(ids)
-    SALIDA.parent.mkdir(parents=True, exist_ok=True)
-    SALIDA.write_text(render(por_archivo, len(ids)), encoding="utf-8")
-    print(f"{SALIDA.relative_to(RAIZ)}: {len(ids)} tests en {len(por_archivo)} archivos.")
+    por_archivo = recolectar()
+    SALIDA.write_text(render(por_archivo), encoding="utf-8", newline="\n")
+    print(f"{SALIDA.relative_to(RAIZ)}: {sum(por_archivo.values())} pruebas en {len(por_archivo)} archivos.")
 
 
 if __name__ == "__main__":

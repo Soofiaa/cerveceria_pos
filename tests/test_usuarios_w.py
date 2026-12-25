@@ -351,7 +351,7 @@ def test_sin_sesion_el_resto_de_configuracion_sigue_bloqueado(api, tmp_path, mon
     with pytest.raises(SinSesionError):
         core_config.save_config(dict(core_config.load_config(), business_name="Hackeado"))
     with pytest.raises(SinSesionError):
-        multicaja.save_caja_settings(mode="server")
+        core_config.save_config(dict(core_config.load_config(), mode="server"))
 
 
 def test_caja_1_no_ofrece_ni_acepta_cambiar_conexion_sin_sesion(temp_db, tmp_path, monkeypatch):

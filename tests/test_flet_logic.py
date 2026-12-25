@@ -9,7 +9,6 @@ from flet_app.main import (
     PAY_METHODS,
     cash_status,
     charge_summary,
-    find_empty_ticket,
     find_product,
     hoy_label,
     fmt_money,
@@ -97,15 +96,12 @@ def test_find_product_excluye_producto_comun(temp_db):
     assert find_product("com") == ("none", None)
 
 
-def test_items_total_y_find_empty_ticket(temp_db):
+def test_items_total(temp_db):
     _productos()
     rubia = ps.find_product_by_exact_code_or_name("7801")
     t1 = ts.create_ticket("Ticket 1")
-    t2 = ts.create_ticket("Ticket 2")
     ts.add_item(t1, rubia["id"], 2, rubia["sale_price"])
     assert items_total(ts.list_items(t1)) == 3000
-    assert find_empty_ticket() == t2
-    assert find_empty_ticket(exclude_id=t2) is None
 
 
 def test_low_stock_remaining(temp_db):

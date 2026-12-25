@@ -25,6 +25,7 @@ import re
 import smtplib
 import socket
 import ssl
+import threading
 import textwrap
 from email.message import EmailMessage
 from urllib.parse import quote
@@ -70,6 +71,7 @@ DEFAULT_BOLETA_CFG = {
     "host": "",
     "port": 9100,
     "paper_mm": 80,
+    "abrir_cajon": False,  # 0.2.19: por caja, junto a su impresora
 }
 
 # El correo es opcional y viene apagado: solo se ofrece si se activa en
@@ -513,6 +515,42 @@ def escpos_bytes(data, cols=42):
     return bytes(buf)
 
 
+# Una sola conexion a la vez: muchas termicas de red no atienden el comprobante mientras reciben el pulso.
+_impresora = threading.Lock()
+
+# ESC p m t1 t2: pulso de 50 ms, primero en la conexion 2 del cajon y luego en la 5 (segun la marca usa una u otra).
+PULSO_CAJON = ESC + b"p" + bytes([0, 25, 250]) + ESC + b"p" + bytes([1, 25, 250])
+
+
+def abrir_cajon(boleta_cfg):
+    """Pulso al cajon enchufado a la termica (ESC/POS). Va directo, sin el driver, aunque se imprima con el driver.
+    Lanza si no se pudo mandar; que el cajon exista o se abra no se puede saber: la impresora no lo contesta."""
+    with _impresora:
+        if boleta_cfg.get("print_mode") == "escpos_red":
+            send_escpos_network(PULSO_CAJON, boleta_cfg.get("host"), boleta_cfg.get("port") or 9100, timeout=3)
+        else:
+            send_raw_windows(PULSO_CAJON, boleta_cfg.get("printer") or default_windows_printer(), "Abrir cajón")
+
+
+def abrir_cajon_al_cobrar():
+    """Tras una venta con efectivo ya guardada. Vuelve de inmediato: si falla queda en el registro de errores."""
+    try:
+        cfg = load_settings()[1]
+        if not cfg.get("abrir_cajon"):
+            return
+    except Exception as exc:
+        registro_errores.registrar("Abrir el cajón de dinero", exc)
+        return
+
+    def mandar():
+        try:
+            abrir_cajon(cfg)
+        except Exception as exc:
+            registro_errores.registrar("Abrir el cajón de dinero", exc)
+
+    threading.Thread(target=mandar, name="cajon", daemon=True).start()
+
+
 def send_escpos_network(payload, host, port=9100, timeout=6):
     if not (host or "").strip():
         raise BoletaError("Falta la IP de la impresora térmica. Configúrala en Configuración.")
@@ -653,7 +691,8 @@ def print_windows_gdi(data, printer_name, cols=42):
 def print_receipt(data, boleta_cfg):
     """Imprime segun el modo configurado. Lanza BoletaError con el motivo."""
     try:
-        _imprimir(data, boleta_cfg)
+        with _impresora:
+            _imprimir(data, boleta_cfg)
     except Exception as exc:
         registro_errores.registrar("Imprimir comprobante", exc)
         raise

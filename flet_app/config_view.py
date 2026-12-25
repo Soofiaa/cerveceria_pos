@@ -12,6 +12,7 @@ boletas y correo SMTP opcional, con la misma persistencia de flet_app.boletas).
 Flet 1.1.2: Dropdown usa on_select (no on_change).
 """
 
+import asyncio
 import base64
 import os
 import socket
@@ -353,6 +354,18 @@ class ConfigView(ft.Column):
             color=colors["danger"], size=12, visible=not printers,
         )
 
+        # 0.2.19: cajon de dinero. De esta caja, como la impresora a la que va enchufado.
+        self.sw_cajon = ft.Switch(label="Abrir el cajón al cobrar en efectivo", value=bool(boleta_cfg.get("abrir_cajon")))
+        self.btn_cajon = ft.OutlinedButton("Probar cajón", on_click=self._probar_cajon)
+        self.cajon_msg = ft.Text("", size=12, visible=False)
+        self.cajon_box = ft.Column([
+            _caps("Cajón de dinero", colors),
+            self.sw_cajon,
+            ft.Text("Solo si tienes un cajón enchufado a la impresora térmica de boletas de esta caja. Si no se abre, la "
+                    "venta se cobra igual y el error queda en Registro de errores.", size=12, color=colors["secondary"]),
+            ft.Row([self.btn_cajon, self.cajon_msg], wrap=True, spacing=12),
+        ], tight=True, spacing=8)
+
         self.chk_email = ft.Checkbox(
             label="Enviar comprobantes por correo (opcional)",
             value=bol.email_enabled(smtp_cfg),
@@ -583,7 +596,7 @@ class ConfigView(ft.Column):
                 ft.Text("Si no sabes cuál es, deja «Impresora de Windows».",
                         size=12, color=colors["secondary"]),
                 self.dd_mode, self.dd_printer, self.no_printers, self.net_row, self.dd_paper,
-                ft.Divider(), self.chk_email, self.email_box,
+                ft.Divider(), self.cajon_box, ft.Divider(), self.chk_email, self.email_box,
             ], tight=True, spacing=10, visible=False),
             "Licencia": ft.Column([
                 self.lic_box, ft.Divider(), self.cajas_box, self.resp_box, self.registro_box,
@@ -763,7 +776,7 @@ class ConfigView(ft.Column):
                    "sw_inventario", "sw_propina", "sw_conteo_cierre", "sw_cajero_pin",
                    "dd_caja_mode", "in_caja_name", "in_caja_number",
                    "in_server_url", "in_api_token",
-                   "dd_mode", "dd_printer", "dd_paper", "in_host", "in_port",
+                   "dd_mode", "dd_printer", "dd_paper", "in_host", "in_port", "sw_cajon",
                    "chk_email", "in_smtp_host", "in_smtp_port", "dd_smtp_sec",
                    "in_smtp_user", "in_smtp_pass")
 
@@ -1409,6 +1422,31 @@ class ConfigView(ft.Column):
         self._page.update()
 
     # ---------- Impresora / correo ----------
+    def _boleta_escrita(self):
+        return {
+            "print_mode": self.dd_mode.value or "windows",
+            "printer": self.dd_printer.value or "",
+            "host": (self.in_host.value or "").strip(),
+            "port": int(self.in_port.value or 9100) if (self.in_port.value or "").isdigit() else 9100,
+            "paper_mm": int(self.dd_paper.value or 80),
+            "abrir_cajon": bool(self.sw_cajon.value),
+        }
+
+    async def _probar_cajon(self, e=None):
+        """Con lo escrito, aunque no se haya guardado. Aqui si se dice el error: nadie esta cobrando."""
+        self.btn_cajon.disabled = True
+        self._page.update()
+        try:
+            await asyncio.to_thread(bol.abrir_cajon, self._boleta_escrita())
+            texto, ok = "Orden enviada. Si no se abrió, revisa el cable del cajón o si tu impresora lo permite.", True
+        except Exception as exc:  # noqa: BLE001 - impresora, red o driver
+            registro_errores.registrar("Probar el cajón de dinero", exc)
+            texto, ok = (str(exc) if isinstance(exc, bol.BoletaError) else "No se pudo usar la impresora."), False
+        self.cajon_msg.value, self.cajon_msg.visible = texto, True
+        self.cajon_msg.color = self.colors["secondary"] if ok else self.colors["danger"]
+        self.btn_cajon.disabled = False
+        self._page.update()
+
     def _sync_printer_visibility(self, e=None):
         self.net_row.visible = self.dd_mode.value == "escpos_red"
         self.dd_printer.visible = self.dd_mode.value != "escpos_red"
@@ -1580,13 +1618,7 @@ class ConfigView(ft.Column):
         core_config.save_config(cfg)
         self._sync_caja_visibility()
 
-        new_boleta = {
-            "print_mode": self.dd_mode.value or "windows",
-            "printer": self.dd_printer.value or "",
-            "host": (self.in_host.value or "").strip(),
-            "port": int(self.in_port.value or 9100) if (self.in_port.value or "").isdigit() else 9100,
-            "paper_mm": int(self.dd_paper.value or 80),
-        }
+        new_boleta = self._boleta_escrita()
         new_smtp = {
             "enabled": bool(self.chk_email.value),
             "host": (self.in_smtp_host.value or "").strip(),
@@ -1627,6 +1659,7 @@ class ConfigView(ft.Column):
             data.update({n: getattr(self, n).value for n in self._DTE_FIELDS + self._DTE_DROPS})
             data["sw_dte"] = self.sw_dte.value
         data["chk_email"] = self.chk_email.value
+        data["sw_cajon"] = self.sw_cajon.value
         data["sw_tables"] = self.sw_tables.value
         data["sw_fiados"] = self.sw_fiados.value
         data["sw_inventario"] = self.sw_inventario.value
@@ -1648,6 +1681,7 @@ class ConfigView(ft.Column):
                     getattr(self, n).value = data[n]
             self.sw_dte.value = data.get("sw_dte", self.sw_dte.value)
         self.chk_email.value = data.get("chk_email", self.chk_email.value)
+        self.sw_cajon.value = data.get("sw_cajon", self.sw_cajon.value)
         self.sw_tables.value = data.get("sw_tables", self.sw_tables.value)
         self.sw_fiados.value = data.get("sw_fiados", self.sw_fiados.value)
         self.sw_inventario.value = data.get("sw_inventario", self.sw_inventario.value)

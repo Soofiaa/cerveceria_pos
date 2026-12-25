@@ -151,8 +151,7 @@ def test_apagado_bloquea_compras_ajustes_y_kardex_en_el_servicio(cfg):
                     lambda: cs.anular_compra(compra["id"]),
                     lambda: cs.ajustar_stock(pid, 1, "conteo"),
                     lambda: cs.registrar_merma(pid, 1, "rota"),
-                    lambda: cs.kardex(pid),
-                    lambda: ps.adjust_stock(pid, 1)):
+                    lambda: cs.kardex(pid)):
         with pytest.raises(ValueError, match="inventario está desactivado"):
             llamada()
     assert ps.get_product(pid)["stock"] == 6

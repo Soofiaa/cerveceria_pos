@@ -194,11 +194,11 @@ def test_merma_que_dejaria_negativo_se_rechaza(temp_db):
     assert _tipos(pid) == ["ajuste"]
 
 
-def test_edicion_manual_y_adjust_stock_dejan_ajuste(temp_db):
+def test_edicion_manual_y_ajuste_dejan_su_movimiento(temp_db):
     pid = ps.create_product("Rubia", 1500, stock=5)
     ps.update_product(pid, stock=9)
     ps.update_product(pid, name="Rubia 330")  # sin cambio de stock no hay movimiento
-    ps.adjust_stock(pid, -3)
+    cs.ajustar_stock(pid, -3, "conteo")
     movs = _kardex_cuadra(pid)
     assert [m["qty"] for m in movs] == [5, 4, -3]
     assert movs[1]["motivo"] == ps.MOTIVO_EDICION

@@ -1,5 +1,5 @@
 # core/time_utils.py
-from datetime import datetime, timezone
+from datetime import datetime
 
 def now_local_str():
     """

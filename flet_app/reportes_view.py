@@ -24,6 +24,7 @@ import flet as ft
 from core import config as core_config
 from core import licencia
 from flet_app import boletas as bol
+from flet_app import horas_dias
 from flet_app.api_client import ApiError, SinConexion
 from flet_app.backend import LocalBackend, inventario_enabled
 from flet_app.envases_view import MOSTRAR_ENVASES
@@ -157,6 +158,9 @@ class ReportesView(ft.Column):
             ft.Column([ft.Row([self.borrados_table], scroll=ft.ScrollMode.AUTO)], scroll=ft.ScrollMode.AUTO, expand=True),
         ], expand=True, visible=False)
 
+        self.horas_box = ft.Column([], expand=True, visible=False, spacing=10)  # 0.2.19: horas y dias
+        self._horas = None  # lo leido para estas fechas; se lee al abrir la seccion
+
         self.envases_table = ft.DataTable(
             column_spacing=18, horizontal_margin=8, heading_row_height=36,
             columns=[ft.DataColumn(ft.Text("Tipo"), numeric=False),
@@ -199,7 +203,8 @@ class ReportesView(ft.Column):
         self.btn_secciones = {
             clave: ft.FilledButton(
                 etiqueta, on_click=lambda e, c=clave: self._mostrar_seccion(c))
-            for clave, etiqueta in (("resumen", "Resumen"), ("ventas", "Ventas"), ("turnos", "Turnos"),
+            for clave, etiqueta in (("resumen", "Resumen"), ("ventas", "Ventas"),
+                                    ("horas", "Horas y días"), ("turnos", "Turnos"),
                                     ("borrados", "Borrados"),
                                     ("lista", "Lista de compras"),
                                     ("envases", "Envases retornables"))
@@ -242,6 +247,7 @@ class ReportesView(ft.Column):
             self.msg,
             self.resumen_box,
             self.ventas_box,
+            self.horas_box,
             self.turnos_box,
             self.borrados_box,
             self.lista_compras_box,
@@ -254,15 +260,17 @@ class ReportesView(ft.Column):
     def _mostrar_seccion(self, clave):
         self._seccion = clave
         self._aplicar_seccion()
+        self._cargar_horas()
         self._page.update()
 
     def _aplicar_seccion(self):
-        disponible = {"resumen": True, "ventas": True, "turnos": True, "borrados": True,
+        disponible = {"resumen": True, "ventas": True, "horas": True, "turnos": True, "borrados": True,
                       "lista": self._lista_disponible, "envases": self._envases_disponible}
         if not disponible.get(self._seccion, False):
             self._seccion = "resumen"
         self.resumen_box.visible = self._seccion == "resumen"
         self.ventas_box.visible = self._seccion == "ventas"
+        self.horas_box.visible = self._seccion == "horas"
         self.turnos_box.visible = self._seccion == "turnos"
         self.borrados_box.visible = self._seccion == "borrados"
         self.lista_compras_box.visible = self._seccion == "lista"
@@ -301,6 +309,8 @@ class ReportesView(ft.Column):
             tf.color = colors["text"]
         if hasattr(self, "btn_secciones"):
             self._aplicar_seccion()
+            if self._horas:
+                self.horas_box.controls = horas_dias.pintar(self._horas, colors)
 
     def _card(self, title, value, color=None):
         return ft.Container(
@@ -347,6 +357,7 @@ class ReportesView(ft.Column):
         return parse_range(self.in_desde.value, self.in_hasta.value)
 
     def load_data(self, e=None):
+        self._horas, self.horas_box.controls = None, []  # eran de las fechas anteriores
         try:
             d1, d2 = self._rango()
         except ValueError as exc:
@@ -480,6 +491,7 @@ class ReportesView(ft.Column):
                         color=self.colors["secondary"]))
 
         self._aplicar_seccion()
+        self._cargar_horas()
         self._pintar()
 
     def _pintar(self):
@@ -794,6 +806,26 @@ class ReportesView(ft.Column):
             self._detalle_aviso(f"No se pudo guardar el comprobante en {path}.", error=True)
             return
         self._detalle_aviso(f"Comprobante guardado en {saved}")
+
+    # ---------- Horas y dias (0.2.19) ----------
+    def _cargar_horas(self):
+        """Solo con la seccion a la vista: el resto de Reportes no espera este calculo."""
+        if self._seccion != "horas" or self._horas is not None:
+            return
+        try:
+            d1, d2 = self._rango()
+        except ValueError:
+            return  # load_data ya lo dijo
+        try:
+            r = self.backend.report_horas_dias(d1, d2)
+        except (SinConexion, ApiError) as exc:
+            texto = ("Sin conexión con la Caja 1: no se pueden leer las horas y los días." if isinstance(exc, SinConexion)
+                     else "Actualiza Mi POS en la Caja 1 para ver las horas y los días." if exc.status == 404
+                     else "No se pudo leer lo vendido por hora y por día.")
+            self.horas_box.controls = [ft.Text(texto, color=self.colors["danger"])]
+            return
+        self._horas = horas_dias.analizar(r, d1, d2)
+        self.horas_box.controls = horas_dias.pintar(self._horas, self.colors)
 
     # ---------- Borrados (0.2.17) ----------
     _BORRADO_LABEL = {"linea": "Producto quitado", "rebaja": "Cantidad rebajada", "limpiar": "Ticket limpiado", "ticket": "Ticket eliminado",

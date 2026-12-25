@@ -208,14 +208,6 @@ class ApiClient:
                                         solo_stock_bajo, excluir_comun)
         return self._request("GET", "/api/products/count", params=params)["n"]
 
-    def list_low_stock_products(self, limit=None):
-        params = {"limit": int(limit)} if limit is not None else {}
-        return self._request("GET", "/api/products/low-stock", params=params)
-
-    def productos_frecuentes(self, limit=12):
-        return self._request("GET", "/api/products/frecuentes",
-                             params={"limit": int(limit)})
-
     def list_categories(self):
         return self._request("GET", "/api/categories")
 
@@ -640,6 +632,9 @@ class ApiClient:
 
     def report_borrados(self, date_from, date_to):
         return self._request("GET", "/api/reports/borrados", params={"from": date_from, "to": date_to})
+
+    def report_horas_dias(self, date_from, date_to):
+        return self._request("GET", "/api/reports/horas-dias", params={"from": date_from, "to": date_to})
 
     def report_top_products(self, date_from, date_to, limit=10):
         return self._request("GET", "/api/reports/top-products", params={"from": date_from, "to": date_to, "limit": limit})

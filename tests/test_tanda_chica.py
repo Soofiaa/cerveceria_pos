@@ -57,15 +57,6 @@ def test_atajos_de_caja():
     assert atajo_accion("F2", vista="config") is None
 
 
-def test_aviso_stock_bajo_texto():
-    from flet_app.main import aviso_stock_bajo
-    assert aviso_stock_bajo([]) is None
-    texto = aviso_stock_bajo([{"name": "Pan"}, {"name": "Leche"}])
-    assert "2 productos están con stock bajo: Pan, Leche" in texto
-    muchos = aviso_stock_bajo([{"name": f"P{i}"} for i in range(8)])
-    assert "y 3 más" in muchos
-
-
 def _activar_propina():
     cfg = core_config.load_config()
     cfg["propina_enabled"] = True

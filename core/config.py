@@ -75,12 +75,6 @@ PERFILES_NEGOCIO = {
                  "theme": "cafe"},
     "otro": {},
 }
-ETIQUETAS_NEGOCIO = {
-    "almacen": "Supermercado, almacén o minimarket",
-    "cerveceria": "Cervecería o botillería",
-    "restoran": "Restorán o cafetería",
-    "otro": "Otro (configuro yo)",
-}
 
 
 def aplicar_perfil_negocio(cfg, tipo):

@@ -15,7 +15,7 @@ Punto de venta (POS) genérico de escritorio para locales en Chile, desarrollado
 - **Usuarios y roles:** control de acceso con roles de administrador y cajero, autenticación por PIN e historial de operaciones.
 - **Licencia:** verificación offline de licencia firmada con Ed25519 y control de reloj atrasado.
 - **Boleta electrónica:** emisión de boletas (y notas de crédito) electrónicas mediante integración con OpenFactura.
-- **Reportes:** resumen de ingresos, ganancia, margen, ventas por rango y productos más vendidos, desglosados por medio de pago.
+- **Reportes:** resumen de ingresos, ganancia, margen, ventas por rango y productos más vendidos, desglosados por medio de pago, y horas punta y días más fuertes.
 - **Inventario en el teléfono:** visualización del inventario desde el celular mediante un código QR servido por la Caja 1.
 - **Respaldo automático:** respaldo diario de la base de datos en `~/MiPOS/respaldos/` con retención de los 14 más recientes.
 - **Fotos de productos (opcional):** solo el admin las pone o quita. Se guardan en `~/MiPOS/fotos/<hash>.jpg` (máx. 800 px), y la base guarda solo el hash en `products.foto`. El respaldo automático las copia a `~/MiPOS/respaldos/fotos/<hash>.jpg` sin repetir las ya copiadas y sin podarlas. Al restaurar un respaldo desde la app se agregan las fotos que falten.
@@ -61,10 +61,10 @@ El script borra `build\`, ejecuta `flet build windows` con `PYTHONUTF8=1` y `--n
 ## Tests
 
 ```bash
-python -m pytest -q
+python -m pytest -q "@tests/excluidas_qt.txt"
 ```
 
-Los tests se ejecutan con bases temporales aisladas sin tocar `~/MiPOS`. La lista completa de tests se encuentra en [docs/TESTS.md](docs/TESTS.md) (para regenerarla, ejecuta `python scripts/gen_tests_doc.py`).
+Los tests se ejecutan con bases temporales aisladas sin tocar `~/MiPOS`. Cuántas pruebas hay y qué revisa cada archivo está en [docs/TESTS.md](docs/TESTS.md) (para regenerarlo, ejecuta `python scripts/gen_tests_doc.py`).
 
 ## Autora
 

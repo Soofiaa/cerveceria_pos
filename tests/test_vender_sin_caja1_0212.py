@@ -512,9 +512,9 @@ def test_vuelve_sin_cambios_y_el_ticket_sigue_en_la_caja1(b, red, prods):
     tid = b.create_ticket("Ticket 1")
     b.add_item(tid, prods["bebida"], 1, 0)
     _cortar(b, red)
-    assert b.list_items(tid) and b.es_ticket_local(tid)
+    assert b.list_items(tid) and tid in b._locales
     _volver(b, red)
-    assert not b.es_ticket_local(tid)
+    assert tid not in b._locales
     b.add_item(tid, prods["bebida"], 1, 0)
     assert ts.list_items(tid)[0]["qty"] == 2
 
@@ -528,7 +528,7 @@ def test_vuelve_con_cambios_y_el_ticket_se_termina_en_esta_caja(b, red, prods):
     vacio = b.create_ticket("Ticket 3")
     b.add_item(nuevo, prods["pan"], 500, 0)
     _volver(b, red)
-    assert b.es_ticket_local(tid) and b.es_ticket_local(nuevo) and b.get_ticket(vacio) is None
+    assert tid in b._locales and nuevo in b._locales and b.get_ticket(vacio) is None
     ids = [t["id"] for t in b.list_open_tickets()]
     assert sorted(ids) == sorted([tid, nuevo])  # una sola vez, con lo de esta caja
     assert {t["id"]: t["pending_total"] for t in b.list_open_tickets()}[tid] == 2000
@@ -753,7 +753,7 @@ def test_pantalla_modo_restoran_sigue_con_tickets_normales(pantalla, red, prods)
     red.alive = True
     envio_ventas.vuelta(b)
     # Lo armado sin conexion no desaparece detras de la grilla de mesas.
-    assert any(b.es_ticket_local(t["id"]) for t in b.list_open_tickets())
+    assert any(t["id"] in b._locales for t in b.list_open_tickets())
     _cobrar(page)
     envio_ventas.vuelta(b)
     assert _q("SELECT total FROM sales") == [(2000,)]

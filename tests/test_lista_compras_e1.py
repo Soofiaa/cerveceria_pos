@@ -100,7 +100,9 @@ def test_shopping_list_logic(temp_db):
 
 def test_shopping_list_stock_negativo(temp_db):
     p_id = ps.create_product("Negativo", sale_price=100, stock=5, min_stock=5)
-    ps.adjust_stock(p_id, -8) # 5 - 8 = -3
+    with db_manager.get_conn() as con:  # una venta sin stock suficiente lo deja asi
+        con.execute("UPDATE products SET stock=-3 WHERE id=?", (p_id,))
+        con.commit()
     
     items = ps.shopping_list()
     item_neg = next(i for i in items if i['name'] == "Negativo")

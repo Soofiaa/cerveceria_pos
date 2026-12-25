@@ -219,7 +219,7 @@ def test_caja_adicional_login_vender_turnos_productos_e_insignia(red):
     assert remoto.receipt(sale_id)["total"] == 1500
     # Productos solo lectura + datos de la insignia de stock bajo.
     assert [p["name"] for p in remoto.list_products("rub")] == ["Rubia"]
-    assert [p["name"] for p in remoto.list_low_stock_products()] == ["Rubia"]
+    assert [p["name"] for p in remoto._request("GET", "/api/products/low-stock")] == ["Rubia"]
     view = ProductosView(FakePage(), backend=remoto)
     view.set_read_only(True)  # como lo deja main() en caja adicional
     view.load_data()

@@ -734,7 +734,7 @@ def create_app():
 
     @app.put("/api/tickets/<int:ticket_id>/cliente")
     def ticket_cliente(ticket_id):
-        uid = _exigir_usuario()
+        _exigir_usuario()
         cliente_id = _json_body().get("cliente_id")
         try:
             if cliente_id is not None:
@@ -1082,7 +1082,7 @@ def create_app():
     # ---------- Devoluciones (Fase AF) ----------
     @app.get("/api/sales/<int:sale_id>/devolucion")
     def sale_devolucion(sale_id):
-        uid = _exigir_usuario()
+        _exigir_usuario()
         try:
             return jsonify(ss.detalle_devolucion(sale_id))
         except ValueError as exc:
@@ -1559,6 +1559,13 @@ def create_app():
         if err:
             return _err(err, 400)
         return jsonify(borrados_service.listar(d1, d2))
+
+    @app.get("/api/reports/horas-dias")
+    def reports_horas_dias():
+        d1, d2, err = _validate_range_args()
+        if err:
+            return _err(err, 400)
+        return jsonify(rs.horas_y_dias(d1, d2, user_id=_uid()))
 
     @app.get("/api/reports/top-products")
     def reports_top_products():

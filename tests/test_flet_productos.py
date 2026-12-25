@@ -21,7 +21,6 @@ from flet_app.productos_view import (
     ERROR,
     TEXT,
     ProductosView,
-    _parse_money,
     _parse_money_or_none,
     is_common_product,
 )
@@ -49,12 +48,9 @@ def _cell_text(row, index):
 
 
 def test_parse_money():
-    assert _parse_money("$10.500") == 10500
-    assert _parse_money("1.000") == 1000
-    assert _parse_money("10,500") == 10500
-    assert _parse_money("") == 0
-    assert _parse_money("abc") == 0
-    assert _parse_money(None) == 0
+    assert _parse_money_or_none("$10.500") == 10500
+    assert _parse_money_or_none("10,500") == 10500
+    assert _parse_money_or_none(None) is None
     assert _parse_money_or_none("$1.000") == 1000
     assert _parse_money_or_none("") is None
     assert _parse_money_or_none("abc") is None

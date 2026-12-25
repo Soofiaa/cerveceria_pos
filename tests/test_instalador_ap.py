@@ -38,7 +38,7 @@ def test_version_una_sola_fuente_y_paquete_sin_desarrollo():
     assert re.fullmatch(r"\d+\.\d+\.\d+", py["project"]["version"])
     assert "AppVersion=" not in _leer("installer", "MiPOS.iss").replace("AppVersion={#AppVersion}", "")
     excl = py["tool"]["flet"]["app"]["exclude"]
-    for x in ("tests", "ui", "docs", "scripts", "installer", "fail_list.txt", "AGENTS.md"):
+    for x in ("tests", "ui", "docs", "scripts", "installer", "AGENTS.md"):
         assert x in excl, x
 
 
