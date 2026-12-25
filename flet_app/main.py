@@ -41,7 +41,7 @@ import flet as ft
 # Reutilizar core/ del repo (el padre de flet_app/).
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core import cola_ventas, copia_caja1, registro_errores, respaldo_externo  # noqa: E402
+from core import cola_ventas, copia_caja1, db_manager, registro_errores, respaldo_externo  # noqa: E402
 from core import config as core_config  # noqa: E402
 from core import dte_service as core_dte  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
@@ -198,7 +198,9 @@ def new_ticket_name():
 
 
 def is_common_product(product):
-    return (product.get("name") or "").strip().lower() == COMMON_PRODUCT_NAME.lower()
+    # Sin tildes ni mayúsculas, igual que en etiquetas: «Producto comun»
+    # también es el común y no se consulta ni se agrega por búsqueda.
+    return db_manager.sin_tildes((product.get("name") or "").strip()) == db_manager.sin_tildes(COMMON_PRODUCT_NAME)
 
 
 def find_product(query):

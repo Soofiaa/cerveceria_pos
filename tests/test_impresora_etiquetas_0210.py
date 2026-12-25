@@ -110,7 +110,7 @@ def _textos(ft, dlg):
 
 def test_imprimir_manda_las_copias_y_recuerda_la_impresora(pantalla):
     salida = []
-    ft, _page, dlg, combo, boton, marcar = pantalla(["Caja", "Zebra"], lambda ets, imp, _hoja: salida.append((ets, imp)))
+    ft, _page, dlg, combo, boton, marcar = pantalla(["Caja", "Zebra"], lambda ets, imp, _hoja, _alto: salida.append((ets, imp)))
     marcar("3")
     boton.on_click(None)
     assert not salida and "Elige la impresora" in _textos(ft, dlg)

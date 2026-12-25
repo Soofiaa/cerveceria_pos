@@ -148,11 +148,11 @@ def _etiquetas(n, **kw):
     return [dict(base, id=i + 1) for i in range(n)]
 
 
-def test_pdf_a4_21_por_hoja():
-    pdf = generar_pdf_etiquetas(_etiquetas(21), "a4")
+def test_pdf_a4_24_por_hoja():  # 0.2.21: etiquetas de hoja 5,8 x 3,4 cm
+    pdf = generar_pdf_etiquetas(_etiquetas(24), "a4")
     assert _paginas(pdf) == 1
     assert _mediabox(pdf) == pytest.approx([0, 0, 595.28, 841.89], abs=1)
-    assert _paginas(generar_pdf_etiquetas(_etiquetas(22), "a4")) == 2
+    assert _paginas(generar_pdf_etiquetas(_etiquetas(25), "a4")) == 2
 
 
 def test_pdf_rollos_una_por_pagina():

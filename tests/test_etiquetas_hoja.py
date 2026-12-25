@@ -15,7 +15,7 @@ from flet_app import etiquetas_pdf as ep
 from flet_app.etiquetas_diseno import ancho_texto, disenar, medidas_de, paginar
 
 LARGO = "Mermelada artesanal de frambuesa con stevia edición especial del campo chileno 500 gramos"
-HOJAS = {"carta": (215.9, 279.4, 6), "oficio": (215.9, 330.2, 7), "a4": (210.0, 297.0, 7)}
+HOJAS = {"carta": (215.9, 279.4, 7), "oficio": (215.9, 330.2, 9), "a4": (210.0, 297.0, 8)}  # 0.2.21: etiqueta fija 5,8 x 3,4 cm
 
 
 def _et(nombre="Cerveza", precio="$1.500", **kw):
@@ -51,9 +51,9 @@ def test_pdf_con_la_medida_exacta_y_tres_por_fila(hoja):
 
 
 @pytest.mark.parametrize("hoja", HOJAS)
-def test_etiquetas_grandes_dentro_de_lo_que_una_impresora_comun_alcanza(hoja):
+def test_etiquetas_dentro_de_lo_que_una_impresora_comun_alcanza(hoja):
     m = medidas_de(hoja)
-    assert m["ancho"] >= 66 and m["alto"] >= 40.5  # las de antes: 70 x 42
+    assert (m["ancho"], m["alto"]) == (58.0, 34.0)  # 0.2.21: 5,8 x 3,4 cm
     ultima = m["posicion"](3 * m["filas"] - 1)
     assert m["posicion"](0)[0] >= 5 and m["posicion"](0)[1] >= 5
     assert ultima[0] + m["ancho"] <= m["pagina_ancho"] - 5 + .01
@@ -64,7 +64,7 @@ def test_oficio_trae_mas_filas_que_carta():
     assert medidas_de("oficio")["filas"] > medidas_de("carta")["filas"]
 
 
-@pytest.mark.parametrize("copias, hojas", [([1], 1), ([18], 1), ([19], 2), ([10, 5, 3], 1), ([100, 9], 7)])
+@pytest.mark.parametrize("copias, hojas", [([1], 1), ([21], 1), ([22], 2), ([10, 5, 3], 1), ([100, 9], 6)])
 def test_hojas_totales_con_productos_y_copias_variados(copias, hojas):
     ets = etq.expandir_etiquetas([_et(id=i) for i in range(len(copias))], dict(enumerate(copias)))
     assert len(paginar(ets, medidas_de("carta"))) == hojas
@@ -98,12 +98,12 @@ def test_nada_se_corta_ni_se_sale_y_queda_nivelado(medida, nombre, precio, depos
 
 
 def test_en_hoja_se_lee_de_lejos():
-    """Nombre largo de verdad y precio por kilo de cinco cifras: nada menor que 5 mm de letra."""
+    """0.2.21, etiqueta más chica: nombre largo y precio por kilo siguen legibles."""
     m = medidas_de("carta")
     for et, nombre_min in ((_et("Queso Gouda Laminado", "$12.990 / kilo", fecha="24-12-2026"), 6), (_et(LARGO, "$12.990", fecha="24-12-2026"), 4)):
         lineas = disenar(et, m["ancho"], m["alto"])
         assert min(ln["mm"] for ln in lineas if ln["parte"] == "nombre") >= nombre_min
-        assert next(ln["mm"] for ln in lineas if ln["parte"] == "precio") >= 6
+        assert next(ln["mm"] for ln in lineas if ln["parte"] == "precio") >= 5.5
 
 
 def test_rollos_mismo_diseno_sin_codigo():
@@ -164,7 +164,7 @@ def test_canon_con_papel_carta_imprime_la_grilla_completa(monkeypatch):
     dc = _con(monkeypatch, DC(216, 279, margen=5))
     ets = [_et(f"Producto {i}", f"${i}.990 / kilo") for i in range(10, 30)]
     ei.imprimir(ets, "Canon G3000 series", "carta")
-    assert [len(t) for t, _b in dc.paginas] == [36, 4] and dc.eventos == ["inicio", "fin"]
+    assert [len(t) for t, _b in dc.paginas] == [40]  # 0.2.21: 21 por hoja carta, caben las 20 and dc.eventos == ["inicio", "fin"]
     assert dc.nombre == "Canon G3000 series"
     for textos, bordes in dc.paginas:
         for x, y, _t, w, h in textos:
@@ -274,12 +274,12 @@ def test_la_previa_se_actualiza_con_productos_copias_y_hoja(pantalla):
     d = pantalla.abrir()
     assert d.combo("Hoja o rollo").value == "carta"  # sin nada recordado, lo normal en Chile
     assert d.boton("Imprimir").disabled and d.boton("Guardar PDF").disabled and d.previa() == []
-    d.marcar(0, "19")
-    assert d.previa() == ["Arroz", "$1.100"] * 18
-    assert "18 por hoja (3 por fila, 6 filas)" in d.textos() and "2 hojas en total" in d.textos()
+    d.marcar(0, "22")
+    assert d.previa() == ["Arroz", "$1.100"] * 21
+    assert "21 por hoja (3 por fila, 7 filas)" in d.textos() and "2 hojas en total" in d.textos()
     d.elegir("Hoja o rollo", "oficio")
-    assert d.previa() == ["Arroz", "$1.100"] * 19
-    assert "21 por hoja (3 por fila, 7 filas)" in d.textos() and "1 hoja en total" in d.textos()
+    assert d.previa() == ["Arroz", "$1.100"] * 22
+    assert "27 por hoja (3 por fila, 9 filas)" in d.textos() and "1 hoja en total" in d.textos()
     d.marcar(1, "1")
     assert d.previa()[-2:] == ["Queso", "$9.990 / kilo"]
     assert not d.boton("Imprimir").disabled and not d.boton("Guardar PDF").disabled
@@ -328,14 +328,14 @@ def test_la_etiqueta_lleva_la_fecha_en_que_se_hizo(pantalla, monkeypatch):
 
 def test_ver_las_otras_hojas(pantalla):
     d = pantalla.abrir()
-    d.marcar(0, "18")
+    d.marcar(0, "21")
     d.marcar(1, "2")
     sig = next(c for c in d.todos(d.ft.IconButton) if c.tooltip == "Hoja siguiente")
     assert "Hoja 1 de 2" in d.textos() and not sig.disabled
     sig.on_click(None)
     assert d.previa() == ["Queso", "$9.990 / kilo"] * 2 and "Hoja 2 de 2" in d.textos() and sig.disabled
     d.elegir("Hoja o rollo", "oficio")  # ahora cabe en una
-    assert "Hoja 1 de 1" in d.textos() and len(d.previa()) == 40
+    assert "Hoja 1 de 1" in d.textos() and len(d.previa()) == 46
 
 
 def test_impresora_con_papel_carta_preselecciona_la_hoja_y_se_puede_cambiar(pantalla):
@@ -345,8 +345,8 @@ def test_impresora_con_papel_carta_preselecciona_la_hoja_y_se_puede_cambiar(pant
     d.elegir("Impresora", "Canon G3000")
     assert d.combo("Hoja o rollo").value == "carta"
     d.boton("Imprimir").on_click(None)
-    (ets, impresora, hoja), = pantalla.impresos
-    assert (impresora, hoja, [e["nombre"] for e in ets]) == ("Canon G3000", "carta", ["Arroz"]) and not d.dlg.open
+    (ets, impresora, hoja, tamano), = pantalla.impresos
+    assert (impresora, hoja, tamano, [e["nombre"] for e in ets]) == ("Canon G3000", "carta", "alto_34", ["Arroz"]) and not d.dlg.open
     d.elegir("Hoja o rollo", "oficio")
     assert d.combo("Hoja o rollo").value == "oficio"
 

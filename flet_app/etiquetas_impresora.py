@@ -81,7 +81,7 @@ def no_calza(impresora, papel, plantilla):
     return None
 
 
-def imprimir(etiquetas, impresora, plantilla):
+def imprimir(etiquetas, impresora, plantilla, tamano="normal"):
     """Imprime las etiquetas ya expandidas por copias. ValueError con el motivo."""
     win32ui, dc = _abrir(impresora)
     fuentes = {}
@@ -98,7 +98,7 @@ def imprimir(etiquetas, impresora, plantilla):
         problema = no_calza(impresora, papel, plantilla)
         if problema:
             raise ValueError(problema)
-        m = medidas_de(plantilla, papel)
+        m = medidas_de(plantilla, papel, tamano)
         ex, ey = dc.GetDeviceCaps(88) / 25.4, dc.GetDeviceCaps(90) / 25.4  # puntos por mm
         # En hoja se mide desde el borde del papel; en rollo, desde donde la impresora empieza a imprimir.
         ox, oy = (dc.GetDeviceCaps(112), dc.GetDeviceCaps(113)) if m["tipo"] == "hoja" else (0, 0)

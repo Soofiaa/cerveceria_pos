@@ -6,7 +6,7 @@ muestran lo mismo. Las letras se miden como Helvetica, que calza con la Arial de
 
 from functools import lru_cache
 
-from core.etiquetas_service import PLANTILLAS, plantilla_valida
+from core.etiquetas_service import PLANTILLAS, TAMANOS_HOJA, plantilla_valida, tamano_valido
 
 BORDE_MM = 0.3
 ALTO_LINEA = 1.15     # de una línea del nombre a la siguiente
@@ -38,7 +38,7 @@ def latin(texto):
     return str(texto).encode("latin-1", "replace").decode("latin-1")
 
 
-def medidas_de(clave, papel=None):
+def medidas_de(clave, papel=None, tamano="normal"):
     """Hoja y etiquetas en mm. `papel`: el rollo puesto en la impresora, que manda sobre la plantilla."""
     tpl = PLANTILLAS[plantilla_valida(clave)]
     ancho, alto, col, filas = tpl["pagina_ancho"], tpl["pagina_alto"], tpl["columnas"], tpl["filas"]
@@ -47,7 +47,14 @@ def medidas_de(clave, papel=None):
         if papel["alto"] > MAX_ROLLO_MM:
             alto = min(alto, ALTO_ROLLO_CONTINUO)
     mx, my = tpl["margen"]
-    w, h = (ancho - 2 * mx) / col, (alto - 2 * my) / filas
+    if tpl.get("etiqueta"):
+        # Etiqueta de medida fija (hoja): la grilla va centrada en la página.
+        t = TAMANOS_HOJA[tamano_valido(tamano)]
+        w, h = t["etiqueta"]
+        filas = int((alto - 2 * my) // h)  # las que caben con ese alto
+        mx, my = (ancho - col * w) / 2, (alto - filas * h) / 2
+    else:
+        w, h = (ancho - 2 * mx) / col, (alto - 2 * my) / filas
     return {"tipo": tpl["tipo"], "pagina_ancho": ancho, "pagina_alto": alto, "columnas": col, "filas": filas,
             "por_hoja": col * filas, "ancho": w, "alto": h,
             "posicion": lambda i: (mx + i % col * w, my + i // col * h)}

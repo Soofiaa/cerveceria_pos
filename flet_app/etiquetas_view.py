@@ -80,6 +80,11 @@ def abrir(vista):
     in_hoja = ft.Dropdown(
         label="Hoja o rollo", expand=True, **caja, value=core_config.plantilla_etiquetas(),
         options=[ft.DropdownOption(key=k, text=v["nombre"]) for k, v in etq.PLANTILLAS.items()])
+    # 0.2.21 (Sofia): alto de la etiqueta en hoja; «Congelador» (2,3 cm)
+    # calza en el porta precios del congelador. En rollo no aplica.
+    in_tamano = ft.Dropdown(
+        label="Alto de la etiqueta", expand=True, **caja, value=etq.TAMANO_DEFECTO,
+        options=[ft.DropdownOption(key=k, text=v["nombre"]) for k, v in etq.TAMANOS_HOJA.items()])
     # Etiqueta manual: nombre y precio escritos a mano, sin crear producto.
     in_manual_nombre = ft.TextField(label="Nombre de la etiqueta manual", expand=True, **caja)
     in_manual_precio = ft.TextField(label="Precio manual", width=130,
@@ -149,12 +154,13 @@ def abrir(vista):
         pintar_previa()
 
     def pintar_previa():
-        m, ets = medidas_de(in_hoja.value, est["papel"]), est["etiquetas"]
+        m, ets = medidas_de(in_hoja.value, est["papel"], in_tamano.value), est["etiquetas"]
         hojas = paginar(ets, m) or [[]]
         est["hoja"] = max(0, min(est["hoja"], len(hojas) - 1))
         esc = min((alto_previa - 14) / m["pagina_alto"], (ANCHO_PREVIA - 20) / m["pagina_ancho"], 6.5)
         previa.content = dibujar_hoja(hojas[est["hoja"]], m, esc)
         es_hoja = m["tipo"] == "hoja"
+        in_tamano.visible = es_hoja
         total = _n(len(ets), "etiqueta", "etiquetas")
         elegidos_txt = _n(len(elegidos), 'producto elegido', 'productos elegidos')
         if manuales:
@@ -280,7 +286,7 @@ def abrir(vista):
         refrescar(motivo)
 
     in_buscar.on_change = in_categoria.on_select = pintar_lista
-    in_hoja.on_select = lambda e: refrescar()
+    in_hoja.on_select = in_tamano.on_select = lambda e: refrescar()
     in_impresora.on_select = al_elegir_impresora
 
     def confirmar():
@@ -318,11 +324,11 @@ def abrir(vista):
             return
         ets = est["etiquetas"]
         try:
-            etiquetas_impresora.imprimir(ets, in_impresora.value, in_hoja.value)
+            etiquetas_impresora.imprimir(ets, in_impresora.value, in_hoja.value, in_tamano.value)
         except ValueError as exc:
             refrescar(str(exc))
             return
-        m = medidas_de(in_hoja.value)
+        m = medidas_de(in_hoja.value, tamano=in_tamano.value)
         if m["tipo"] == "hoja":
             terminar(f"{_n(len(paginar(ets, m)), 'hoja enviada', 'hojas enviadas')} a «{in_impresora.value}».")
         else:
@@ -335,7 +341,7 @@ def abrir(vista):
         os.makedirs(carpeta, exist_ok=True)
         path = os.path.join(carpeta, f"etiquetas-{datetime.now():%Y%m%d-%H%M%S}.pdf")
         try:
-            generar_pdf_etiquetas(est["etiquetas"], in_hoja.value, path, est["papel"])
+            generar_pdf_etiquetas(est["etiquetas"], in_hoja.value, path, est["papel"], in_tamano.value)
         except OSError as exc:
             refrescar(f"No se pudo guardar el PDF: {exc}")
             return
@@ -355,7 +361,7 @@ def abrir(vista):
         title_padding=ft.Padding.only(left=24, top=14, right=24, bottom=6),
         content=ft.Row([
             ft.Column([
-                ft.Row([in_impresora, in_hoja], spacing=10),
+                ft.Row([in_impresora, in_hoja, in_tamano], spacing=10),
                 ft.Row([in_buscar, in_categoria], spacing=10),
                 ft.Text("Etiqueta manual (sin crear producto)", color=pv.TEXT, size=13,
                         weight=ft.FontWeight.BOLD),

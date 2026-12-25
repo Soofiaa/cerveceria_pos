@@ -11,13 +11,13 @@ from flet_app.etiquetas_diseno import BORDE_MM, disenar, latin, medidas_de, pagi
 _PT = 72 / 25.4
 
 
-def generar_pdf_etiquetas(etiquetas, plantilla, path=None, papel=None):
+def generar_pdf_etiquetas(etiquetas, plantilla, path=None, papel=None, tamano="normal"):
     """PDF de las etiquetas ya expandidas por copias. Con path lo escribe y devuelve la ruta; si no, los bytes."""
     if not etiquetas:
         raise ValueError("Elige al menos un producto para etiquetar.")
     from fpdf import FPDF  # al usarlo: importarlo al abrir la app costaba ~150 ms
 
-    m = medidas_de(plantilla, papel)
+    m = medidas_de(plantilla, papel, tamano)
     pdf = FPDF(orientation="P", unit="mm", format=(m["pagina_ancho"], m["pagina_alto"]))
     pdf.set_auto_page_break(False)
     pdf.set_margins(0, 0, 0)
