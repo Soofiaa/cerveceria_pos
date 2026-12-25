@@ -303,7 +303,7 @@ class ProductosView(ft.Column):
                     self.nota_importar,
                     self.btn_etiquetas,
                     self.nota_telefono,
-                ]
+                ], wrap=True, run_spacing=6
             ),
             self.stock_bajo_bar,
             self.empty_lbl,

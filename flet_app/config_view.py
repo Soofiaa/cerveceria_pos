@@ -486,7 +486,7 @@ class ConfigView(ft.Column):
         self._show_licencia(licencia if licencia is not None else core_licencia.leer_licencia_archivo())
 
         # Respaldos (Fase AO): restaurar solo en la Caja 1; una caja cliente no tiene base propia.
-        self.resp_list = ft.Column(spacing=4, tight=True)
+        self.resp_list = ft.Column(spacing=4, tight=True, scroll=ft.ScrollMode.AUTO, height=240)
         self.resp_msg = ft.Text("", size=12, visible=False)
         self.resp_picker = ft.FilePicker()
         self.externo_box = RespaldoExternoBox(page, colors, on_cambio=self._cambio_respaldo_externo)

@@ -291,7 +291,8 @@ def require_session(page, backend, on_done, on_cancel=None):
 
 def open_users_admin(page):
     """Gestion de usuarios (solo admin, solo en la base local / Caja 1)."""
-    lista = ft.Column(tight=True, spacing=4, scroll=ft.ScrollMode.AUTO, height=260)
+    lista = ft.Column(tight=True, spacing=4, scroll=ft.ScrollMode.AUTO,
+                      height=min(260, max(120, (getattr(page, 'height', None) or 768) - 440)))
     msg = ft.Text("", size=12)
     nombre = ft.TextField(label="Nombre", width=200)
     rol = ft.Dropdown(label="Rol", width=130, value="cajero", tooltip="Rol",

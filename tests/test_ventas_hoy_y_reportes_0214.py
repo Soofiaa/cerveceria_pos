@@ -58,7 +58,9 @@ def test_ventas_es_solo_el_listado_y_ocupa_todo(vista):
     assert vista.ventas_box.visible and not vista.resumen_box.visible
     (lista,) = vista.ventas_box.controls
     assert vista.ventas_box.expand and lista.expand and lista.scroll == ft.ScrollMode.AUTO
-    assert lista.controls == [vista.sales_table]
+    # Envuelta en fila con scroll horizontal (auditoría 0.2.22).
+    assert lista.controls[0].controls == [vista.sales_table]
+    assert lista.controls[0].scroll == ft.ScrollMode.AUTO
     fila = vista.sales_table.rows[0].cells[3].content
     assert [b.content for b in fila.controls] == ["Anular", "Devolver"]
 

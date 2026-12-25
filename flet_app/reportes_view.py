@@ -172,7 +172,8 @@ class ReportesView(ft.Column):
         # Fase AS: reporte de envases por tipo (cobrados, devueltos, fuera, monto de depósitos vigentes).
         self.envases_box = ft.Column([
             ft.Text("Envases retornables", size=20, weight=ft.FontWeight.BOLD),
-            ft.Column([self.envases_table], scroll=ft.ScrollMode.AUTO, expand=True),
+            ft.Column([ft.Row([self.envases_table], scroll=ft.ScrollMode.AUTO)],
+                      scroll=ft.ScrollMode.AUTO, expand=True),
         ], expand=True, visible=False)
 
         self.btn_ver = ft.FilledButton("Ver", on_click=lambda e: self.load_data())
@@ -215,12 +216,12 @@ class ReportesView(ft.Column):
             self.txt_medios,
             self.txt_cuadre,
             ft.Text("Productos más vendidos", size=18, weight=ft.FontWeight.BOLD),
-            ft.Column([self.top_table], scroll=ft.ScrollMode.AUTO, expand=True,
-                      horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+            ft.Column([ft.Row([self.top_table], scroll=ft.ScrollMode.AUTO)],
+                      scroll=ft.ScrollMode.AUTO, expand=True),
         ], expand=True, spacing=10)
         self.ventas_box = ft.Column([
-            ft.Column([self.sales_table], scroll=ft.ScrollMode.AUTO, expand=True,
-                      horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+            ft.Column([ft.Row([self.sales_table], scroll=ft.ScrollMode.AUTO)],
+                      scroll=ft.ScrollMode.AUTO, expand=True),
         ], expand=True, visible=False)
         self.turnos_box = ft.Column([
             ft.Text("Turnos", size=20, weight=ft.FontWeight.BOLD),
@@ -228,7 +229,7 @@ class ReportesView(ft.Column):
                       scroll=ft.ScrollMode.AUTO, expand=True),
         ], expand=True, visible=False)
         self.controls = [
-            ft.Row(list(self.btn_secciones.values()), spacing=10),
+            ft.Row(list(self.btn_secciones.values()), spacing=10, wrap=True, run_spacing=8),
             ft.Row(
                 [
                     self.btn_hoy, self.btn_7dias, self.btn_mes,
@@ -355,6 +356,10 @@ class ReportesView(ft.Column):
     # ---------- Datos ----------
     def _rango(self):
         return parse_range(self.in_desde.value, self.in_hasta.value)
+
+    def _alto_dialogo(self):
+        # Tope según pantalla: a 125% de Windows quedan ~614 lógicos.
+        return max(260, min(560, (getattr(self._page, "height", None) or 768) - 230))
 
     def load_data(self, e=None):
         self._horas, self.horas_box.controls = None, []  # eran de las fechas anteriores
@@ -720,7 +725,8 @@ class ReportesView(ft.Column):
         lineas.append(self._detalle_msg)
         dlg = ft.AlertDialog(
             title=ft.Text(f"Venta #{d['id']}", color=c),
-            content=ft.Column(lineas, tight=True, scroll=ft.ScrollMode.AUTO, spacing=6),
+            content=ft.Column(lineas, tight=True, scroll=ft.ScrollMode.AUTO, spacing=6,
+                              width=580, height=self._alto_dialogo()),
             bgcolor=self.colors["surface"],
         )
 
@@ -908,7 +914,8 @@ class ReportesView(ft.Column):
                    for x in d["devoluciones"]] or [ft.Text("Sin devoluciones.", color=self.colors["secondary"])]
         dlg = ft.AlertDialog(
             title=ft.Text(f"Turno #{turno_id}", color=c),
-            content=ft.Column(lineas, tight=True, scroll=ft.ScrollMode.AUTO, spacing=6),
+            content=ft.Column(lineas, tight=True, scroll=ft.ScrollMode.AUTO, spacing=6,
+                              width=580, height=self._alto_dialogo()),
             bgcolor=self.colors["surface"],
         )
 
@@ -1052,7 +1059,8 @@ class ReportesView(ft.Column):
         dlg = ft.AlertDialog(
             title=ft.Text(f"Devolver de la venta #{sale_id}", color=self.colors["text"]),
             content=ft.Column([*formulario, error, *historial],
-                              tight=True, scroll=ft.ScrollMode.AUTO, spacing=8),
+                              tight=True, scroll=ft.ScrollMode.AUTO, spacing=8,
+                              width=580, height=self._alto_dialogo()),
             bgcolor=self.colors["surface"],
         )
 

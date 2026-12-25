@@ -901,7 +901,8 @@ def main(page: ft.Page, restore=None, listo=None):
     )
     stock_text = ft.Text("", color=WARN_TEXT)
     stock_bar = ft.Container(
-        content=stock_text, bgcolor=WARN_BG, padding=10, border_radius=10, visible=False
+        content=ft.Column([stock_text], height=64, scroll=ft.ScrollMode.AUTO),
+        bgcolor=WARN_BG, padding=10, border_radius=10, visible=False
     )
     # Solo sobre el comprobante (fallo la impresora, o se pidio imprimir de nuevo): una venta cobrada no deja aviso (lo
     # pidio el local); su vuelto queda en «Último comprobante». Se va con la X o
@@ -923,7 +924,7 @@ def main(page: ft.Page, restore=None, listo=None):
         venta_aviso.visible = False
         page.update()
     # Fase AS: envases retornables del ticket (depositos por linea y devoluciones del ticket).
-    envases_col = ft.Column(spacing=6, tight=True)
+    envases_col = ft.Column(spacing=6, tight=True, scroll=ft.ScrollMode.AUTO, height=132)
     neto_aviso = ft.Text(NETO_NEGATIVO_MSG, color=ERROR, size=13, visible=False)
     envases_box = ft.Container(content=envases_col, bgcolor=SURFACE2, padding=10, border_radius=10,
                                visible=False)
@@ -1959,6 +1960,7 @@ def main(page: ft.Page, restore=None, listo=None):
                                  ft.Text(fmt_money(deposito - dev_total), color=TEXT, font_family=MONO,
                                          weight=ft.FontWeight.W_700)]))
         envases_col.controls = filas
+        envases_col.height = min(132, len(filas) * 50)  # tope: el resto se desplaza
         envases_box.visible = MOSTRAR_ENVASES and bool(lineas or devs)
 
     def envase_linea_row(l):
@@ -2043,7 +2045,9 @@ def main(page: ft.Page, restore=None, listo=None):
                 continue
             peso = es_por_peso(item)
             modo = PESO if peso else UNIDAD
-            name_cell = ft.Text(item["product_name"], color=TEXT, weight=ft.FontWeight.W_600)
+            name_cell = ft.Text(item["product_name"], color=TEXT, weight=ft.FontWeight.W_600,
+                            width=240, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
+                            tooltip=item["product_name"])
             qty_text = ft.Text(fmt_qty(item["qty"], modo), color=TEXT, font_family=MONO,
                                weight=ft.FontWeight.BOLD)
             if peso:
@@ -2581,7 +2585,7 @@ def main(page: ft.Page, restore=None, listo=None):
         )
         aviso = ft.Text("Escribe el nombre o el código, o pasa el producto por el lector.",
                         color=MUTED, size=13)
-        resultados = ft.Column(spacing=4, tight=True)
+        resultados = ft.Column(spacing=4, tight=True, scroll=ft.ScrollMode.AUTO, height=320)
         detalle = ft.Column(spacing=2, tight=True, visible=False)
         dlg = ft.AlertDialog(
             modal=True, bgcolor=WHITE,
@@ -2617,7 +2621,8 @@ def main(page: ft.Page, restore=None, listo=None):
                 content=ft.Row(
                     [ft.Column([ft.Text(d["nombre"], color=TEXT, weight=ft.FontWeight.BOLD, size=14,
                                         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                                ft.Text(sub, color=MUTED, size=12, visible=bool(sub))],
+                                ft.Text(sub, color=MUTED, size=12, visible=bool(sub), max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS)],
                                spacing=0, tight=True, expand=True),
                      ft.Text(d["precio"], color=PRIMARY, weight=ft.FontWeight.BOLD, size=15,
                              font_family=MONO)],
@@ -3965,7 +3970,7 @@ def main(page: ft.Page, restore=None, listo=None):
             scroll=ft.ScrollMode.AUTO, spacing=10)
 
         dlg.content = ft.Container(
-            width=520, height=520,
+            width=520, height=min(520, max(320, (getattr(page, 'height', None) or 768) - 140)),
             content=ft.Tabs(length=2, content=ft.Column([
                 ft.TabBar(tabs=[ft.Tab(label="Por consumo"), ft.Tab(label="Por monto")],
                           label_color=PRIMARY, unselected_label_color=MUTED, indicator_color=PRIMARY),
@@ -4094,7 +4099,7 @@ def main(page: ft.Page, restore=None, listo=None):
                         dividir_btn,
                         clear_btn,
                     ],
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True, run_spacing=4,
                 ),
                 conn_bar,
                 venta_aviso,

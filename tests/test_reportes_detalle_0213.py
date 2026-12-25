@@ -204,8 +204,10 @@ def test_ui_subsecciones_ventas_grande_y_envases_escondidos(temp_db):
     view.btn_secciones["ventas"].on_click(None)
     assert view.ventas_box.visible
     # Mas vendidos vive en Resumen: en Ventas le quitaba el alto al listado.
-    assert view.top_table in [c.controls[0] for c in view.resumen_box.controls
-                              if isinstance(c, ft.Column) and c.controls]
+    # Envuelta en fila con scroll horizontal (auditoría 0.2.22).
+    assert view.top_table in [c.controls[0].controls[0] for c in view.resumen_box.controls
+                              if isinstance(c, ft.Column) and c.controls
+                              and isinstance(c.controls[0], ft.Row)]
 
 
 def test_ui_detalle_abre_dialogo_con_productos_y_comprobante(propina_on):
