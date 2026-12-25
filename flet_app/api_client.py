@@ -157,7 +157,7 @@ class ApiClient:
     def list_users(self):
         return self._request("GET", "/api/users")
 
-    def login(self, nombre, pin):
+    def login(self, nombre, pin, crear=False):
         """Usuario si el ingreso es valido en la Caja 1, o None. El cajero
         entra solo con su nombre (pin vacio); el admin exige su PIN.
 
@@ -166,9 +166,13 @@ class ApiClient:
         ingreso rechazado (403) no toca la sesion anterior: cambiar de
         usuario y cancelar o equivocarse deja a quien estaba. El bloqueo
         por intentos (429) se propaga como ApiError para mostrar su mensaje.
+        crear (0.2.17): el cajero esta creando su PIN.
         """
+        cuerpo = {"nombre": nombre, "pin": pin}
+        if crear:
+            cuerpo["crear_pin"] = True
         try:
-            user = self._request("POST", "/api/login", json={"nombre": nombre, "pin": pin})
+            user = self._request("POST", "/api/login", json=cuerpo)
         except ApiError as exc:
             if exc.status == 403:
                 return None
@@ -288,9 +292,10 @@ class ApiClient:
     def tables_state(self):
         return self._request("GET", "/api/tables")
 
-    def delete_ticket(self, ticket_id):
+    # borrado (0.2.17): identificador de la accion, para que la Caja 1 la anote una sola vez aunque se repita.
+    def delete_ticket(self, ticket_id, borrado=None):
         try:
-            self._request("DELETE", f"/api/tickets/{int(ticket_id)}")
+            self._request("DELETE", f"/api/tickets/{int(ticket_id)}", params={"borrado": borrado})
         except ApiError as exc:
             if exc.status != 404:  # ya no existe: el resultado buscado
                 raise
@@ -345,27 +350,38 @@ class ApiClient:
                 raise ValueError(str(exc)) from exc
             raise
 
-    def adjust_item_qty(self, item_id, delta):
+    def clear_ticket(self, ticket_id, borrado=None):
+        """Quita todos los productos del ticket de una vez."""
         try:
-            return self._request("POST", f"/api/items/{int(item_id)}/adjust", json={"delta": int(delta)})["new_qty"]
+            self._request("DELETE", f"/api/tickets/{int(ticket_id)}/items", params={"borrado": borrado})
+        except ApiError as exc:
+            if exc.status != 405:
+                raise
+            for i in ApiClient.list_items(self, ticket_id):  # Caja 1 anterior a la 0.2.17
+                ApiClient.remove_item(self, i["id"])
+
+    def adjust_item_qty(self, item_id, delta, borrado=None):
+        try:
+            return self._request("POST", f"/api/items/{int(item_id)}/adjust", json={"delta": int(delta)},
+                                 params={"borrado": borrado})["new_qty"]
         except ApiError as exc:
             if exc.status == 404:
                 return None
             raise
 
-    def update_item_qty(self, item_id, new_qty, monto_fijo=None):
+    def update_item_qty(self, item_id, new_qty, monto_fijo=None, borrado=None):
         body = {"qty": int(new_qty)}
         if monto_fijo is not None:
             body["monto_fijo"] = int(monto_fijo)
         try:
-            self._request("PUT", f"/api/items/{int(item_id)}", json=body)
+            self._request("PUT", f"/api/items/{int(item_id)}", json=body, params={"borrado": borrado})
         except ApiError as exc:
             if exc.status != 404:
                 raise
 
-    def remove_item(self, item_id):
+    def remove_item(self, item_id, borrado=None):
         try:
-            self._request("DELETE", f"/api/items/{int(item_id)}")
+            self._request("DELETE", f"/api/items/{int(item_id)}", params={"borrado": borrado})
         except ApiError as exc:
             if exc.status != 404:
                 raise
@@ -610,6 +626,9 @@ class ApiClient:
 
     def report_devoluciones(self, date_from, date_to):
         return self._request("GET", "/api/reports/devoluciones", params={"from": date_from, "to": date_to})
+
+    def report_borrados(self, date_from, date_to):
+        return self._request("GET", "/api/reports/borrados", params={"from": date_from, "to": date_to})
 
     def report_top_products(self, date_from, date_to, limit=10):
         return self._request("GET", "/api/reports/top-products", params={"from": date_from, "to": date_to, "limit": limit})

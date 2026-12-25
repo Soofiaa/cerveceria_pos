@@ -231,6 +231,21 @@ class ConfigView(ft.Column):
             tight=True,
         )
 
+        # 0.2.17: PIN de cajeros, apagado por defecto. Solo en la Caja 1; las demás la siguen.
+        self.sw_cajero_pin = ft.Switch(label="Pedir PIN a los cajeros", value=core_config.cajero_pin(cfg),
+                                       disabled=self.is_remote)
+        self.cajero_pin_box = ft.Column(
+            [_caps("Ingreso de cajeros", colors)]
+            + ([ft.Text("El PIN de los cajeros se configura en la Caja 1.", size=12, color=colors["secondary"])]
+               if self.is_remote else [
+                   self.sw_cajero_pin,
+                   ft.Text("Apagado: el cajero entra solo con su nombre. Encendido: cada cajero crea su PIN la próxima "
+                           "vez que entre y después se lo pide. Si lo olvida, bórraselo en Usuarios. Sin conexión con "
+                           "la Caja 1 se entra sin PIN para no dejar de vender, y queda en Reportes › Borrados.",
+                           size=12, color=colors["secondary"])]),
+            tight=True,
+        )
+
         # Boleta electrónica: SOLO el Developer la ve/edita. Los controles
         # parten vacíos y se pueblan recién en su sesión (refresh_boleta_session):
         # para admin/cajero ni los valores ni la clave quedan en la pantalla.
@@ -551,7 +566,7 @@ class ConfigView(ft.Column):
             ], tight=True, spacing=10),
             "Venta": ft.Column([
                 self.tables_box, self.divider_mesas, self.fiados_box,
-                self.inventario_box, self.conteo_cierre_box, self.divider_propina, self.propina_box,
+                self.inventario_box, self.conteo_cierre_box, self.cajero_pin_box, self.divider_propina, self.propina_box,
                 self.divider_envases, self.envases_box,
             ], tight=True, spacing=10, visible=False),
             "Cajas": ft.Column([
@@ -745,7 +760,7 @@ class ConfigView(ft.Column):
     # ---------- Cambios sin guardar ----------
     _GUARDABLES = ("in_name", "in_rut", "sw_rut", "in_address", "in_phone", "in_logo",
                    "sw_tables", "in_tables", "dd_pagina", "sw_fiados",
-                   "sw_inventario", "sw_propina", "sw_conteo_cierre",
+                   "sw_inventario", "sw_propina", "sw_conteo_cierre", "sw_cajero_pin",
                    "dd_caja_mode", "in_caja_name", "in_caja_number",
                    "in_server_url", "in_api_token",
                    "dd_mode", "dd_printer", "dd_paper", "in_host", "in_port",
@@ -1558,6 +1573,7 @@ class ConfigView(ft.Column):
                 "inventario_enabled": bool(self.sw_inventario.value),
                 "propina_enabled": bool(self.sw_propina.value),
                 "contar_efectivo_cierre_enabled": bool(self.sw_conteo_cierre.value),
+                "cajero_pin_enabled": bool(self.sw_cajero_pin.value),
                 "tables": core_config.clean_table_names((self.in_tables.value or "").splitlines()),
             })
         cfg.update(cfg_data)
@@ -1616,6 +1632,7 @@ class ConfigView(ft.Column):
         data["sw_inventario"] = self.sw_inventario.value
         data["sw_propina"] = self.sw_propina.value
         data["sw_conteo_cierre"] = self.sw_conteo_cierre.value
+        data["sw_cajero_pin"] = self.sw_cajero_pin.value
         data["sw_rut"] = self.sw_rut.value
         return data
 
@@ -1636,6 +1653,7 @@ class ConfigView(ft.Column):
         self.sw_inventario.value = data.get("sw_inventario", self.sw_inventario.value)
         self.sw_propina.value = data.get("sw_propina", self.sw_propina.value)
         self.sw_conteo_cierre.value = data.get("sw_conteo_cierre", self.sw_conteo_cierre.value)
+        self.sw_cajero_pin.value = data.get("sw_cajero_pin", self.sw_cajero_pin.value)
         self.sw_rut.value = data.get("sw_rut", self.sw_rut.value)
         self._scroll = data.get("_scroll", 0) or 0
         self._sync_dte_warning()

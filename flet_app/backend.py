@@ -13,6 +13,7 @@ etc. Las diferencias estan en cobrar() y receipt(), que cubren las dos formas.
 import hashlib
 import os
 
+from core import borrados_service, limite_pin
 from core import caja_service as caja
 from core import category_service as cats
 from core import compras_service as cs
@@ -121,12 +122,14 @@ class LocalBackend:
     update_item_qty = staticmethod(ts.update_item_qty)
     adjust_item_qty = staticmethod(ts.adjust_item_qty)
     remove_item = staticmethod(ts.remove_item)
+    clear_ticket = staticmethod(ts.clear_ticket)
     stock_warnings_for_ticket = staticmethod(ss.stock_warnings_for_ticket)
     report_summary = staticmethod(rs.summary)
     detalle_venta = staticmethod(rs.detalle_venta)
     report_sales = staticmethod(rs.list_sales)
     report_top_products = staticmethod(rs.top_products)
     report_devoluciones = staticmethod(rs.list_devoluciones)
+    report_borrados = staticmethod(borrados_service.listar)
 
     # envases retornables (Fase AS): mismos nombres que RemoteBackend
     envases_de_ticket = staticmethod(ts.envases_de_ticket)
@@ -194,7 +197,18 @@ class LocalBackend:
     def list_users(self):
         return us.list_users(solo_activos=True)
 
-    login = staticmethod(us.authenticate)
+    def login(self, nombre, pin="", crear=False):
+        """Usuario o None. 0.2.17: mismo tope de intentos que en caja adicional (limite_pin.PinBloqueado)."""
+        if crear:
+            return us.crear_pin_cajero(nombre, pin)
+        if not us.pide_pin(nombre):
+            return us.authenticate(nombre, pin)
+        try:
+            return limite_pin.ingreso(nombre).comprobar(lambda: us.authenticate(nombre, pin), "")
+        except limite_pin.PinBloqueado:
+            raise
+        except session.SinPermisoError:
+            return None
 
     # fiados (Fase Z)
     list_clientes_fiado = staticmethod(fs.list_clientes)

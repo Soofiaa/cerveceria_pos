@@ -108,6 +108,7 @@ def _api_manda_usuario_de_la_sesion(monkeypatch):
     from core import limite_pin
     limite_pin.descuento.reiniciar()
     limite_pin.reloj.reiniciar()
+    limite_pin.reiniciar_ingresos()
 
     original = FlaskClient.open
     sin_sesion = ("/api/health", "/api/config", "/api/users", "/api/login",

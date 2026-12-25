@@ -41,7 +41,7 @@ from core import etiquetas_service as etiquetas
 from core import fiado_service as fs
 from core import foto_service as fotos
 from core import licencia
-from core import limite_pin
+from core import borrados_service, limite_pin
 from core import cola_ventas
 from core import copia_caja1
 from core import operaciones_service as operaciones
@@ -445,6 +445,7 @@ def create_app():
             "inventario_enabled": core_config.inventario_enabled(cfg),
             "propina_enabled": core_config.propina_enabled(cfg),
             "contar_efectivo_cierre_enabled": core_config.contar_efectivo_cierre(cfg),
+            "cajero_pin_enabled": core_config.cajero_pin(cfg),
             "envases_enabled": core_config.envases_enabled(cfg),  # sin conexion no se cobra el deposito
             "tables": core_config.get_tables(cfg),
             # Fase AK: la caja cliente abre en la misma pagina y ve el mismo diagrama (no lo edita).
@@ -655,6 +656,23 @@ def create_app():
         return jsonify({"codigos": {str(k): v for k, v in codigos.items()}})
 
     # ---------- Tickets ----------
+    def _marca():
+        """0.2.17: quien borra es esta caja. Su identificador evita anotar dos veces si se pierde la respuesta."""
+        cid, borrado = _caja_id(), request.args.get("borrado")
+        return {"id": borrado if borrados_service.id_valido(borrado) else None, "caja": cajas_service.nombre_de(cid),
+                "caja_id": cid}
+
+    @app.post("/api/borrados/sin-conexion")
+    def borrados_sin_conexion():
+        """0.2.17: lo que una caja adicional borro de sus tickets sin esta Caja 1. Repetirlo no agrega nada."""
+        _exigir_usuario()
+        cid = _caja_id()
+        try:
+            borrados_service.registrar_sin_conexion(_json_body().get("borrados"), cajas_service.nombre_de(cid), cid)
+        except ValueError as exc:
+            return _err(str(exc), 400)
+        return jsonify({"ok": True})
+
     @app.get("/api/tickets")
     def tickets_list():
         return jsonify(ts.list_open_tickets())
@@ -689,7 +707,7 @@ def create_app():
     def ticket_delete(ticket_id):
         if ts.get_ticket(ticket_id) is None:
             return _err("Ticket no existe.", 404)
-        ts.delete_ticket(ticket_id)
+        ts.delete_ticket(ticket_id, _marca())
         return jsonify({"ok": True})
 
     @app.put("/api/tickets/<int:ticket_id>/pay_method")
@@ -721,6 +739,11 @@ def create_app():
         if ts.get_ticket(ticket_id) is None:
             return _err("Ticket no existe.", 404)
         return jsonify(ts.list_items(ticket_id))
+
+    @app.delete("/api/tickets/<int:ticket_id>/items")
+    def items_clear(ticket_id):
+        ts.clear_ticket(ticket_id, _marca())
+        return jsonify({"items": ts.list_items(ticket_id)})
 
     @app.post("/api/tickets/<int:ticket_id>/items")
     def items_add(ticket_id):
@@ -793,7 +816,7 @@ def create_app():
             return _err("Linea no existe.", 404)
         monto_fijo = _json_body().get("monto_fijo")
         ts.update_item_qty(item_id, qty,
-                           monto_fijo=int(monto_fijo) if monto_fijo is not None else None)
+                           monto_fijo=int(monto_fijo) if monto_fijo is not None else None, marca=_marca())
         return jsonify({"items": ts.list_items(item["ticket_id"]), "ticket": ts.get_ticket(item["ticket_id"])})
 
     @app.post("/api/items/<int:item_id>/adjust")
@@ -808,7 +831,7 @@ def create_app():
         item = ts.get_item(item_id)
         if item is None:
             return _err("Linea no existe.", 404)
-        new_qty = ts.adjust_item_qty(item_id, delta)
+        new_qty = ts.adjust_item_qty(item_id, delta, _marca())
         return jsonify({"new_qty": new_qty, "items": ts.list_items(item["ticket_id"]), "ticket": ts.get_ticket(item["ticket_id"])})
 
     @app.delete("/api/items/<int:item_id>")
@@ -816,7 +839,7 @@ def create_app():
         item = ts.get_item(item_id)
         if item is None:
             return _err("Linea no existe.", 404)
-        ts.remove_item(item_id)
+        ts.remove_item(item_id, _marca())
         return jsonify({"items": ts.list_items(item["ticket_id"]), "ticket": ts.get_ticket(item["ticket_id"])})
 
     # ---------- Cobro ----------
@@ -838,14 +861,16 @@ def create_app():
         users = user_service.list_users(solo_activos=True)
         if getattr(g, "api_user", None) and g.api_user.get("rol") == "admin":
             return jsonify(users)
-        return jsonify([{"nombre": u["nombre"], "requiere_pin": u["requiere_pin"]}
+        return jsonify([{"nombre": u["nombre"], "requiere_pin": u["requiere_pin"], **({"crear_pin": True} if u["crear_pin"] else {})}
                         for u in users])
 
     @app.post("/api/login")
     def login():
         """Valida el ingreso contra los usuarios de la Caja 1 (Fase W).
 
-        El cajero entra solo con su nombre; el admin exige su PIN. Al
+        El cajero entra solo con su nombre, o con su PIN si el local lo
+        encendio (crear_pin: es la primera vez y lo esta creando); el admin
+        exige su PIN. Al
         entrar bien emite el token de sesion firmado que la caja adicional
         manda despues en cada endpoint de negocio. Los intentos fallidos
         se cuentan: 5 en 10 minutos bloquean ese usuario (429).
@@ -861,7 +886,13 @@ def create_app():
                 f"{'minuto' if minutos == 1 else 'minutos'} y vuelve a intentar.", 429)
             resp.headers["Retry-After"] = str(espera)
             return resp, status
-        user = user_service.authenticate(nombre, body.get("pin"))
+        if body.get("crear_pin") is True:
+            try:
+                user = user_service.crear_pin_cajero(nombre, body.get("pin"))
+            except ValueError as exc:
+                return _err(str(exc), 400)
+        else:
+            user = user_service.authenticate(nombre, body.get("pin"))
         if user is not None and user.get("rol") == "developer":
             user = None  # Developer no entra en caja adicional
         if user is None:
@@ -1508,6 +1539,13 @@ def create_app():
         if err:
             return _err(err, 400)
         return jsonify(rs.list_devoluciones(d1, d2))
+
+    @app.get("/api/reports/borrados")
+    def reports_borrados():
+        d1, d2, err = _validate_range_args()
+        if err:
+            return _err(err, 400)
+        return jsonify(borrados_service.listar(d1, d2))
 
     @app.get("/api/reports/top-products")
     def reports_top_products():

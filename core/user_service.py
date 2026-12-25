@@ -3,6 +3,7 @@ import hashlib
 import os
 import sqlite3
 from typing import List, Dict, Optional, Any
+from core import config as core_config
 from core import db_manager
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
@@ -93,8 +94,9 @@ def create_user(nombre: str, rol: str, pin: str = "", activo: int = 1) -> int:
 
 def authenticate(nombre: str, pin: str = "") -> Optional[Dict[str, Any]]:
     """Entra un usuario activo. El cajero entra solo con su nombre, sin
-    PIN (aunque su fila vieja guarde uno); admin y Developer exigen su
-    PIN correcto."""
+    PIN (aunque su fila vieja guarde uno), salvo que el local haya encendido
+    el PIN de cajeros (0.2.17): ahi exige el que el mismo creo. Admin y
+    Developer exigen su PIN correcto."""
     nombre = str(nombre or "").strip()
     pin = str(pin or "").strip()
     if not nombre:
@@ -103,21 +105,21 @@ def authenticate(nombre: str, pin: str = "") -> Optional[Dict[str, Any]]:
         cur = con.cursor()
         if nombre.casefold() == DEVELOPER_NOMBRE.casefold():
             cur.execute("""
-                SELECT id, nombre, rol, pin_hash, activo
+                SELECT id, nombre, rol, pin_hash, activo, 1
                 FROM users
                 WHERE rol = 'developer' AND activo = 1 AND pin_pendiente = 0
             """)
         else:
             cur.execute("""
-                SELECT id, nombre, rol, pin_hash, activo
+                SELECT id, nombre, rol, pin_hash, activo, rol = 'admin' OR pin_propio
                 FROM users
                 WHERE nombre = ? AND activo = 1 AND rol <> 'developer'
             """, (nombre,))
         row = cur.fetchone()
         if not row:
             return None
-        user_id, uname, urol, upin_hash, uactivo = row
-        if urol == "cajero" or (pin and verify_pin(pin, upin_hash)):
+        user_id, uname, urol, upin_hash, uactivo, tiene_pin = row
+        if (urol == "cajero" and not core_config.cajero_pin()) or (tiene_pin and pin and verify_pin(pin, upin_hash)):
             return {
                 "id": user_id,
                 "nombre": uname,
@@ -151,17 +153,54 @@ def list_users(solo_activos: bool = False) -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         # Developer es oculto: nunca sale en login ni en gestión de usuarios.
-        query = "SELECT id, nombre, rol, activo FROM users WHERE rol <> 'developer' "
+        query = "SELECT id, nombre, rol, activo, pin_propio FROM users WHERE rol <> 'developer' "
         if solo_activos:
             query += "AND activo = 1 "
         # Admins primero, y alfabetico por nombre dentro de cada grupo.
         query += "ORDER BY (rol <> 'admin'), nombre COLLATE NOCASE"
         cur.execute(query)
+        con_pin = core_config.cajero_pin()
         return [
             {"id": r[0], "nombre": r[1], "rol": r[2], "activo": r[3],
-             "requiere_pin": r[2] == "admin"}
+             "requiere_pin": r[2] == "admin" or con_pin,
+             "crear_pin": r[2] == "cajero" and con_pin and not r[4]}
             for r in cur.fetchall()
         ]
+
+
+def pide_pin(nombre: str) -> bool:
+    """False solo para un cajero activo con el PIN de cajeros apagado."""
+    if core_config.cajero_pin():
+        return True
+    with get_conn() as con:
+        return con.execute("SELECT 1 FROM users WHERE nombre = ? AND activo = 1 AND rol = 'cajero'",
+                           (str(nombre or "").strip(),)).fetchone() is None
+
+
+def crear_pin_cajero(nombre: str, pin: str) -> Dict[str, Any]:
+    """0.2.17: el cajero crea su PIN la primera vez que entra con el PIN de cajeros encendido, y queda dentro.
+    Solo una vez: para cambiarlo, el administrador se lo borra. Como el primer admin, no mira la licencia:
+    sin entrar nadie podria ver el aviso."""
+    pin_hash = _hash_pin(validate_pin_format(pin))
+    if not core_config.cajero_pin():
+        raise ValueError("En este local los cajeros entran sin PIN.")
+    with get_conn() as con:
+        cur = con.execute("UPDATE users SET pin_hash = ?, pin_propio = 1 WHERE nombre = ? AND activo = 1 "
+                          "AND rol = 'cajero' AND pin_propio = 0", (pin_hash, str(nombre or "").strip()))
+        con.commit()
+    if cur.rowcount == 0:
+        raise ValueError("Ese usuario ya tiene su PIN. Si se olvidó, el administrador lo borra en Usuarios.")
+    return authenticate(nombre, pin)
+
+
+def borrar_pin_cajero(user_id: int) -> None:
+    """El cajero crea uno nuevo la próxima vez que entre."""
+    exigir_escritura()
+    session.exigir_admin()
+    with get_conn() as con:
+        con.execute("UPDATE users SET pin_hash = ?, pin_propio = 0 WHERE id = ? AND rol = 'cajero'",
+                    (_hash_sin_pin(), int(user_id)))
+        con.commit()
 
 
 def existe_developer() -> bool:
@@ -235,7 +274,8 @@ def update_user_pin(user_id: int, new_pin: str) -> None:
     _exigir_no_developer(user_id)
     u = get_user(int(user_id))
     if u and u.get("rol") == "cajero":
-        raise ValueError("El cajero no usa PIN: entra tocando su nombre.")
+        raise ValueError("El cajero crea su propio PIN al entrar. Si lo olvidó, usa Borrar PIN." if core_config.cajero_pin()
+                         else "El cajero no usa PIN: entra tocando su nombre.")
     new_pin = validate_pin_format(new_pin)
     pin_hash = _hash_pin(new_pin)
     with get_conn() as con:
@@ -291,7 +331,7 @@ def update_user_role(user_id: int, rol: str, pin: str = "") -> None:
             cur.execute("UPDATE users SET rol = ?, pin_hash = ? WHERE id = ?",
                         (rol, pin_hash, user_id))
         elif rol == "cajero" and u[0] != "cajero":
-            cur.execute("UPDATE users SET rol = ?, pin_hash = ? WHERE id = ?",
+            cur.execute("UPDATE users SET rol = ?, pin_hash = ?, pin_propio = 0 WHERE id = ?",
                         (rol, _hash_sin_pin(), user_id))
         else:
             cur.execute("UPDATE users SET rol = ? WHERE id = ?", (rol, user_id))

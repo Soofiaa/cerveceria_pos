@@ -17,7 +17,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime
 
-from core import copia_caja1
+from core import borrados_service, copia_caja1
 from core.operaciones_service import ID_RE
 from core.sales_service import redondeo_efectivo, validar_mixto
 from core.time_utils import now_local_str
@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS ventas (
   aviso TEXT,
   CHECK ((sale_id IS NULL) = (enviada_en IS NULL))
 );
+CREATE TABLE IF NOT EXISTS borrados (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, grupo TEXT NOT NULL UNIQUE, datos TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS turno_conocido (
   caja TEXT PRIMARY KEY, turno TEXT);
 CREATE INDEX IF NOT EXISTS idx_ventas_pendientes ON ventas(id) WHERE sale_id IS NULL;
@@ -305,6 +307,27 @@ def turno_conocido(caja):
     with _base() as con:
         r = con.execute("SELECT turno FROM turno_conocido WHERE caja=?", (caja,)).fetchone()
     return json.loads(r[0]) if r and r[0] else None
+
+
+def encolar_borrado(evento):
+    """0.2.17: lo que se borro sin conexion (core/borrados_service.py). No es plata: vive en el mismo archivo, pero
+    no cuenta como venta por enviar ni frena nada."""
+    borrados_service.validar(evento)
+    with _base("No se pudo anotar lo borrado en esta caja.") as con:
+        con.execute("INSERT OR IGNORE INTO borrados (grupo, datos) VALUES (?, ?)",
+                    (evento["id"], json.dumps(evento, ensure_ascii=False)))
+
+
+def borrados_por_enviar(limit=-1):
+    if not os.path.exists(ruta()):
+        return []
+    with _base() as con:
+        return [json.loads(r[0]) for r in con.execute("SELECT datos FROM borrados ORDER BY id LIMIT ?", (int(limit),))]
+
+
+def borrados_enviados(grupos):
+    with _base() as con:
+        con.executemany("DELETE FROM borrados WHERE grupo=?", [(g,) for g in grupos])
 
 
 def _pendientes(filtro="", limit=-1):

@@ -15,6 +15,8 @@ def test_ganancia_y_margen(monkeypatch):
         def report_sales(self, d1, d2): return []
         def report_top_products(self, d1, d2): return []
         def report_envases(self, d1, d2): return []
+        def report_borrados(self, d1, d2): return {"n": 0, "total": 0, "filas": []}
+
         def list_turns(self, d1, d2): return []
         def shopping_list(self, limit=None): return []
 
@@ -36,6 +38,8 @@ def test_margen_con_total_cero():
         def report_sales(self, d1, d2): return []
         def report_top_products(self, d1, d2): return []
         def report_envases(self, d1, d2): return []
+        def report_borrados(self, d1, d2): return {"n": 0, "total": 0, "filas": []}
+
         def list_turns(self, d1, d2): return []
         def shopping_list(self, limit=None): return []
 

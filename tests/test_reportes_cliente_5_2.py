@@ -201,6 +201,8 @@ def test_reportes_view_renders_data():
             return [{"id": 1, "created_at": "2026-11-25 10:00:00", "total": 5000}]
         def report_top_products(self, d1, d2, limit=10):
             return [{"name": "IPA", "qty": 2, "revenue": 5000}]
+        def report_borrados(self, d1, d2): return {"n": 0, "total": 0, "filas": []}
+
         def list_turns(self, d1, d2):
             return []
         def shopping_list(self, limit=None):

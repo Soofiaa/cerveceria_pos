@@ -1482,6 +1482,9 @@ def main(page: ft.Page, restore=None, listo=None):
                                    if turnos else "")
         if envio["enviando"]:
             partes.append(f"Volvió la Caja 1: enviando solas las ventas · {faltan}.")
+        elif sin and backend.falta_pin:
+            partes.append(f"Volvió la Caja 1: toca «Cambiar usuario» y escribe tu PIN para seguir con ella · {faltan}. "
+                          "Mientras tanto se puede seguir vendiendo aquí.")
         elif sin:
             estado = copia_caja1.estado(backend.origen)
             partes.append(f"Sin conexión con la Caja 1: {'licencia vencida, no se puede vender' if read_only() else 'vendiendo igual'} · {faltan}.")
@@ -2104,8 +2107,7 @@ def main(page: ft.Page, restore=None, listo=None):
             return
 
         def do_clear():
-            for item in backend.list_items(current_ticket_id):
-                backend.remove_item(item["id"])
+            backend.clear_ticket(current_ticket_id)
             stock_bar.visible = False
             refresh_ui()
 

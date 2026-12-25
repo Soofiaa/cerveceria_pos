@@ -16,15 +16,16 @@ VENTANA_S = 10 * 60
 
 
 class PinBloqueado(session.SinPermisoError):
-    def __init__(self, espera_s):
+    def __init__(self, espera_s, de=" de administrador"):
         self.espera_s = espera_s
         minutos = max(1, -(-espera_s // 60))
-        super().__init__(f"Demasiados PIN de administrador incorrectos. Espera {minutos} "
+        super().__init__(f"Demasiados PIN{de} incorrectos. Espera {minutos} "
                          f"minuto{'' if minutos == 1 else 's'} antes de intentar de nuevo.")
 
 
 class LimitePin:
-    def __init__(self):
+    def __init__(self, de=" de administrador"):
+        self._de = de
         self._fallos = []
         self._lock = threading.Lock()
 
@@ -42,7 +43,7 @@ class LimitePin:
             ahora = time.monotonic()
             self._fallos = [t for t in self._fallos if ahora - t < VENTANA_S]
             if len(self._fallos) >= MAX_FALLOS:
-                raise PinBloqueado(max(1, int(VENTANA_S - (ahora - self._fallos[0]))))
+                raise PinBloqueado(max(1, int(VENTANA_S - (ahora - self._fallos[0]))), self._de)
             res = verificar()
             if not res:
                 self._fallos.append(time.monotonic())
@@ -53,3 +54,14 @@ class LimitePin:
 
 descuento = LimitePin()
 reloj = LimitePin()
+
+# 0.2.17: ingreso en la Caja 1, por persona. La caja adicional lo cuenta en su API (/api/login), con el mismo tope.
+_ingresos = {}
+
+
+def ingreso(nombre):
+    return _ingresos.setdefault(str(nombre or "").strip().casefold(), LimitePin(de=""))
+
+
+def reiniciar_ingresos():
+    _ingresos.clear()
