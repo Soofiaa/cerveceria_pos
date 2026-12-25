@@ -77,7 +77,8 @@ def test_subcuenta_con_respuesta_perdida_se_reintenta_en_la_misma_ventana(red, p
     _pulsar(cobro, "Reintentar")
     assert not cobro.open and _q("SELECT total FROM sales") == [(10000,)]
     assert ts.list_items(tid)[0]["qty"] == 2 and ps.get_product(pid)["stock"] == 49
-    assert _abiertos(page) == [] and "Venta 1 cobrada" in _texto(page.controls)  # 0.2.13: sin cuadro
+    from tests.test_venta_rapida_0213 import _ultimo
+    assert _abiertos(page) == [] and "Venta 1 cobrada" in _ultimo(page)  # sin cuadro ni aviso
     # la siguiente persona paga lo mismo: subcuenta nueva
     _pulsar(_abrir_subcuenta(page), "Cobrar sin imprimir (F2)")
     assert _n("SELECT COUNT(*) FROM sales") == 2 and ts.list_items(tid)[0]["qty"] == 1

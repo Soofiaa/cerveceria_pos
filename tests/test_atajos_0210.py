@@ -69,15 +69,17 @@ def _cobrar(page, tecla):
 def test_f12_y_f1_cobra_e_imprime(pos, impresos):
     _cobrar(pos, "F1")
     assert _ventas() == [(1500, "efectivo")] and impresos == [1500]
-    assert _abiertos(pos) == []  # 0.2.13: sin cuadro tras cobrar
-    assert "$500" in _texto(pos.controls[0]) and "enviado a imprimir" in _texto(pos.controls[0])
+    assert _abiertos(pos) == []  # sin cuadro ni aviso tras cobrar
+    from tests.test_venta_rapida_0213 import _ultimo
+    assert "$500" in _ultimo(pos) and "imprimir" not in _texto(pos.controls[0])
 
 
 def test_f12_y_f2_cobra_sin_imprimir(pos, impresos):
     _cobrar(pos, "F2")
     assert _ventas() == [(1500, "efectivo")] and impresos == []
     assert _abiertos(pos) == []
-    assert "$500" in _texto(pos.controls[0]) and "enviado a imprimir" not in _texto(pos.controls[0])
+    from tests.test_venta_rapida_0213 import _ultimo
+    assert "$500" in _ultimo(pos)
 
 
 def test_si_no_imprime_la_venta_queda_y_lo_dice(pos, monkeypatch):
@@ -86,7 +88,9 @@ def test_si_no_imprime_la_venta_queda_y_lo_dice(pos, monkeypatch):
     monkeypatch.setattr(bol, "print_receipt", falla)
     _cobrar(pos, "F1")
     assert len(_ventas()) == 1
-    assert "sin papel" in _texto(pos.controls[0]) and "$500" in _texto(pos.controls[0])
+    assert "sin papel" in _texto(pos.controls[0]) and "quedó registrada" in _texto(pos.controls[0])
+    from tests.test_venta_rapida_0213 import _ultimo
+    assert "$500" in _ultimo(pos)
 
 
 def test_esc_cancela_el_cobro_sin_cambios(pos, impresos):

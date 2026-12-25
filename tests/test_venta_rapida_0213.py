@@ -1,8 +1,8 @@
 """0.2.13: venta mas rapida en caja, a pedido del local.
 
 1. Tras cobrar no sale el cuadro «Venta cobrada» que habia que cerrar con
-   Aceptar en cada venta: el aviso con el vuelto queda en la pantalla y el
-   foco vuelve a la barra de busqueda.
+   Aceptar en cada venta, ni aviso en la pantalla: el vuelto queda en «Último
+   comprobante» y el foco vuelve a la barra de busqueda.
 2. La barra de busqueda queda siempre en el mismo lugar: la zona de
    resultados tiene alto fijo y el foco vuelve solo tras hacer clic fuera.
 3. Codigos cortos con letras («HUE» para huevos) se guardan, se importan y
@@ -45,8 +45,21 @@ def _cobrar_efectivo(page, recibido="5000"):
     asyncio.run(campo.on_submit(None))
 
 
+def _ultimo(page):
+    """Lo que dice «Último comprobante»: ahi queda el vuelto, sin aviso en la pantalla de venta."""
+    assert not any("cobrada" in t for t in _textos(page))
+    btn = next(c for c in _controles(page.controls)
+               if isinstance(c, ft.TextButton) and c.content == "Último comprobante")
+    assert btn.visible
+    btn.on_click(None)
+    dlg = _dialogs(page)[-1]
+    dlg.open = False
+    page.overlay.remove(dlg)
+    return dlg.content.value
+
+
 # ---------- 1. Sin cuadro tras cobrar ----------
-def test_cobrar_no_abre_cuadro_y_el_vuelto_queda_en_pantalla(temp_db, tmp_path, monkeypatch):
+def test_cobrar_no_abre_cuadro_y_el_vuelto_queda_en_ultimo_comprobante(temp_db, tmp_path, monkeypatch):
     ps.create_product("Rubia", 1500, barcode="7801", stock=10)
     page = _abrir_pos(tmp_path, monkeypatch)
     buscador = _search_input(page)
@@ -54,7 +67,7 @@ def test_cobrar_no_abre_cuadro_y_el_vuelto_queda_en_pantalla(temp_db, tmp_path, 
     asyncio.run(buscador.on_submit(None))
     _cobrar_efectivo(page)
     assert _dialogs(page) == []  # nada que cerrar con Aceptar
-    assert any("Venta 1 cobrada" in t and "Vuelto: $3.500" in t for t in _textos(page))
+    assert "Venta 1 cobrada. Vuelto: $3.500" in _ultimo(page)
     # Ticket nuevo y vacio, listo para el siguiente cliente.
     assert ts.list_items(ts.list_open_tickets()[0]["id"]) == []
 
@@ -68,7 +81,7 @@ def test_tres_ventas_seguidas_sin_tocar_aceptar(temp_db, tmp_path, monkeypatch):
         asyncio.run(buscador.on_submit(None))
         _cobrar_efectivo(page, recibido="1000")
         assert _dialogs(page) == []
-    assert any("Venta 3 cobrada" in t for t in _textos(page))
+    assert "Venta 3 cobrada" in _ultimo(page)
 
 
 def test_monto_recibido_vacio_es_pago_justo(temp_db, tmp_path, monkeypatch):
@@ -86,8 +99,7 @@ def test_monto_recibido_vacio_es_pago_justo(temp_db, tmp_path, monkeypatch):
     assert botones and all(not b.disabled for b in botones)
     asyncio.run(campo.on_submit(None))  # Enter sin monto: cobra justo
     assert _dialogs(page) == []
-    textos = _textos(page)
-    assert any("Vuelto: $0" in t for t in textos)
+    assert "Vuelto: $0" in _ultimo(page)
 
 
 def test_monto_recibido_menor_bloquea_y_exacto_cobra(temp_db, tmp_path, monkeypatch):
@@ -109,7 +121,7 @@ def test_monto_recibido_menor_bloquea_y_exacto_cobra(temp_db, tmp_path, monkeypa
     assert all(not b.disabled for b in botones)
     asyncio.run(campo.on_submit(None))
     assert _dialogs(page) == []
-    assert any("Vuelto: $0" in t for t in _textos(page))
+    assert "Vuelto: $0" in _ultimo(page)
 
 
 # ---------- 2. Barra siempre fija ----------

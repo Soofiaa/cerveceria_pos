@@ -626,9 +626,11 @@ def test_pantalla_corte_vender_volver_y_sincronizar(pantalla, red, prods):
     assert copia._ahora().strftime("%H:") in aviso and "estimado" in aviso and "antigua" not in aviso
     assert not _cobrar_btn(page).disabled and "2.000" in _cobrar_btn(page).content.value
     _cobrar(page)
-    # 0.2.13: sin cuadro tras cobrar; el aviso queda en la pantalla de venta.
+    # Sin cuadro ni aviso tras cobrar; la barra de conexion cuenta la venta por enviar.
     assert _dialogs(page) == []
-    assert "guardada en esta caja" in _textos(page.controls[0]) and "Vuelto: $3.000" in _textos(page.controls[0])
+    from tests.test_venta_rapida_0213 import _ultimo
+    ultimo = _ultimo(page)
+    assert "guardada en esta caja" in ultimo and "Vuelto: $3.000" in ultimo
     assert "1 venta por enviar" in _textos(_conn_bar(page))
     _cerrar_dialogos(page)
     red.alive = True

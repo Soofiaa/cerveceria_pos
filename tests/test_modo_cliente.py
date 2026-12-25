@@ -341,11 +341,10 @@ def test_cobrar_en_la_caja_cliente_descuenta_stock_y_usa_el_id_del_servidor(clie
     recibido.on_change(None)
     asyncio.run(recibido.on_submit(None))
 
-    # 0.2.13: sin cuadro tras cobrar; el aviso con el vuelto queda en pantalla.
+    # Sin cuadro ni aviso tras cobrar; el vuelto queda en «Último comprobante».
     assert _dialogs(page) == []
-    from tests.test_rendimiento import _controles
-    textos = [c.value for c in _controles(page.controls) if isinstance(c, ft.Text) and c.value]
-    assert any("Venta 1 cobrada" in t and "Vuelto: $3.500" in t for t in textos)
+    from tests.test_venta_rapida_0213 import _ultimo
+    assert "Venta 1 cobrada. Vuelto: $3.500" in _ultimo(page)
     assert ps.get_product(pid)["stock"] == 9               # lo decidio la Caja 1
     assert [r[0] for r in _ventas()] == [1]
     assert any(m == "POST" and p.endswith("/charge") for m, p in cliente.calls)

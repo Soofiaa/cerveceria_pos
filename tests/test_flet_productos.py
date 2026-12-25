@@ -388,7 +388,7 @@ def _cobrar_una_venta(tmp_path, monkeypatch, email_enabled, with_page=False):
     search_input = content_area.controls[0].controls[0].content.controls[0].controls[0]
     summary_col = content_area.controls[1].controls[0].controls[0].content
     cobrar = content_area.controls[1].controls[1]
-    ultimo = summary_col.controls[6]
+    ultimo = summary_col.controls[6].controls[1]
     assert ultimo.visible is False
 
     search_input.value = "7801"
@@ -431,7 +431,7 @@ def test_cobro_ofrece_correo_si_esta_activado(temp_db, tmp_path, monkeypatch):
 
 
 def _avisos(page):
-    # 0.2.13: los avisos de venta/impresion viven en la pantalla de venta,
+    # 0.2.13: los avisos de impresion viven en la pantalla de venta,
     # no en un cuadro; se buscan entre todos los textos de la pagina.
     from tests.test_rendimiento import _controles
     textos = [c.value for c in _controles(page.controls)

@@ -65,7 +65,7 @@ from flet_app.intencion import Intencion  # noqa: E402
 from flet_app.multicaja import ensure_api_token, get_caja_settings  # noqa: E402
 from flet_app import productos_view as productos_view_module  # noqa: E402
 from flet_app.productos_view import ProductosView, foto_img  # noqa: E402
-from flet_app.reportes_view import ReportesView  # noqa: E402
+from flet_app.reportes_view import ReportesView, VentasHoy  # noqa: E402
 from flet_app.config_view import ConfigView
 from flet_app.envases_view import MOSTRAR_ENVASES  # noqa: E402
 from flet_app.fiados_view import ClientesView  # noqa: E402
@@ -861,13 +861,13 @@ def main(page: ft.Page, restore=None, listo=None):
     stock_bar = ft.Container(
         content=stock_text, bgcolor=WARN_BG, padding=10, border_radius=10, visible=False
     )
-    # 0.2.13: aviso de la venta recien cobrada (vuelto incluido) SIN cuadro que
-    # cerrar: queda a la vista en la pantalla de venta y la cajera sigue con el
-    # siguiente cliente. Se reemplaza en la proxima venta o se cierra con la X.
+    # Solo sobre el comprobante (fallo la impresora, o se pidio imprimir de nuevo): una venta cobrada no deja aviso (lo
+    # pidio el local); su vuelto queda en «Último comprobante». Se va con la X o
+    # en la proxima venta.
     venta_aviso_text = ft.Text("", color=TEXT, weight=ft.FontWeight.W_600, expand=True)
     venta_aviso = ft.Container(
         content=ft.Row(
-            [ft.Icon(ft.Icons.CHECK_CIRCLE, color=PRIMARY, size=20), venta_aviso_text,
+            [ft.Icon(ft.Icons.PRINT, color=PRIMARY, size=20), venta_aviso_text,
              ft.IconButton(ft.Icons.CLOSE, icon_size=18, tooltip="Cerrar aviso",
                            on_click=lambda e: _cerrar_venta_aviso())],
             spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -892,6 +892,8 @@ def main(page: ft.Page, restore=None, listo=None):
     )
     subtotal_lbl = ft.Text("$0", color=TEXT, font_family=MONO, weight=ft.FontWeight.W_600)
     items_lbl = ft.Text("0", color=TEXT, font_family=MONO, weight=ft.FontWeight.W_600)
+    ventas_hoy_btn = ft.TextButton(  # anular y devolver: solo admin, igual que en Reportes
+        "Ventas de hoy", visible=False, on_click=lambda e: abrir_ventas_hoy())
     ticket_title = ft.Text("Ticket actual", size=15, weight=ft.FontWeight.BOLD, color=TEXT)
     hoy_lbl = ft.Text("Hoy: …", size=13, color=MUTED)
 
@@ -1049,7 +1051,7 @@ def main(page: ft.Page, restore=None, listo=None):
     def refresh_hoy():
         """Total y N° de ventas de hoy (las anuladas ya no cuentan). Nunca bloquea la venta."""
         # Fase W: el resumen trae ganancia, solo admin lo pide.
-        hoy_lbl.visible = core_session.es_admin()
+        hoy_lbl.visible = ventas_hoy_btn.visible = core_session.es_admin()
         if not hoy_lbl.visible:
             return
         try:
@@ -1058,6 +1060,20 @@ def main(page: ft.Page, restore=None, listo=None):
             hoy_lbl.value = hoy_label(s["total"], s["tickets"])
         except (SinConexion, ApiError):
             hoy_lbl.value = "Hoy: sin conexión"
+
+    ventas_hoy = {"v": None}
+
+    def abrir_ventas_hoy():
+        if backend.is_remote and backend.sin_caja1:
+            show_message(f"{sin_caja1.SIN}: las ventas de hoy se ven cuando vuelva.")
+            return
+        if ventas_hoy["v"] is None:
+            ventas_hoy["v"] = VentasHoy(page, _colors(), backend, on_cambio=lambda: (
+                refresh_hoy(), refresh_grid(), refrescar_insignia_stock()))
+        v = ventas_hoy["v"]
+        v.colors = _colors()
+        v.set_read_only(read_only())
+        v.abrir()
 
     # ---------- Cliente de la venta: fila compacta sobre Cobrar ----------
     # La ficha (nota, deuda, ojito) vive en el apartado Clientes; aqui solo
@@ -2571,8 +2587,9 @@ def main(page: ft.Page, restore=None, listo=None):
     def receipt_for(sale_id, received):
         return backend.receipt(sale_id, received)
 
-    async def print_sale(sale_id, received):
-        """Imprime sin frenar la venta siguiente (0.2.13).
+    async def print_sale(sale_id, received, avisar=False):
+        """Imprime sin frenar la venta siguiente (0.2.13). `avisar`: tambien si salio bien,
+        cuando la persona pidio imprimir desde «Último comprobante».
 
         Si la impresora falla, el aviso queda en la pantalla de venta (no un
         cuadro que cerrar) y dice donde reintentar: «Último comprobante» o
@@ -2583,13 +2600,13 @@ def main(page: ft.Page, restore=None, listo=None):
             data = receipt_for(sale_id, received)
             await asyncio.to_thread(bol.print_receipt, data, boleta_cfg)
         except Exception as exc:  # BoletaError, driver o cola de impresion de Windows
-            venta_aviso_text.value = (venta_aviso_text.value + " " +
+            venta_aviso_text.value = (
                 f"No se pudo imprimir: {exc} La venta quedó registrada; "
-                "reintenta desde «Último comprobante» o en Reportes, en el detalle de la venta.").strip()
-            venta_aviso.visible = True
-            page.update()
-            return
-        venta_aviso_text.value = (venta_aviso_text.value + " Comprobante enviado a imprimir.").strip()
+                "reintenta desde «Último comprobante» o en Reportes, en el detalle de la venta.")
+        else:
+            if not avisar:
+                return
+            venta_aviso_text.value = "Comprobante enviado a imprimir."
         venta_aviso.visible = True
         page.update()
 
@@ -2696,18 +2713,13 @@ def main(page: ft.Page, restore=None, listo=None):
         open_dialog(dlg)
 
     def registrar_venta_cobrada(sale_id, summary, received, titulo="Venta cobrada"):
-        """0.2.13: tras cobrar NO sale ningun cuadro que haya que cerrar.
-
-        El resumen (con el vuelto) queda en el aviso de la pantalla de venta y
-        el foco vuelve a la barra de busqueda para el siguiente cliente. La
-        venta queda como "ultimo comprobante" por si hay que imprimir o
-        guardar el comprobante despues (boton en la columna derecha, y en
-        Reportes > Ventas > detalle para el admin).
+        """Tras cobrar no sale cuadro ni aviso: el foco vuelve a la barra de
+        busqueda para el siguiente cliente. El resumen con el vuelto queda en
+        "Último comprobante" (columna derecha), donde tambien se imprime o guarda.
         """
         last_sale.update(sale_id=sale_id, summary=summary, received=received, titulo=titulo)
         last_receipt_btn.visible = True
-        venta_aviso_text.value = summary
-        venta_aviso.visible = True
+        venta_aviso.visible = False  # una falla de impresion anterior ya no aplica
         page.update()
 
     def abrir_ultimo_comprobante(sale_id, summary, received, titulo="Último comprobante"):
@@ -2720,7 +2732,7 @@ def main(page: ft.Page, restore=None, listo=None):
 
         async def do_print(e):
             close_dialog(dlg)
-            await print_sale(sale_id, received)
+            await print_sale(sale_id, received, avisar=True)
 
         async def do_save(e):
             close_dialog(dlg)
@@ -3865,7 +3877,6 @@ def main(page: ft.Page, restore=None, listo=None):
     # sale solo tras cobrar).
     last_receipt_btn = ft.TextButton(
         "Último comprobante",
-        icon=ft.Icons.RECEIPT_LONG,
         visible=False,
         on_click=lambda e: abrir_ultimo_comprobante(
             last_sale["sale_id"], last_sale["summary"], last_sale["received"]
@@ -3912,7 +3923,8 @@ def main(page: ft.Page, restore=None, listo=None):
                 _sum_row("Subtotal", subtotal_lbl),
                 _sum_row("Ítems", items_lbl),
                 ft.Divider(height=5, thickness=1, color=BORDER),
-                last_receipt_btn,
+                ft.Row([ventas_hoy_btn, last_receipt_btn], spacing=0,
+                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 ft.Row([caja_mov_btn, close_turn_btn], spacing=0, wrap=False,
                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
             ],
@@ -3949,7 +3961,7 @@ def main(page: ft.Page, restore=None, listo=None):
                    scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
          cobrar_btn, fiar_btn],
         width=270, spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
-    for _b in (last_receipt_btn, caja_mov_btn, close_turn_btn, cliente_elegir_btn, cliente_nuevo_btn,
+    for _b in (ventas_hoy_btn, last_receipt_btn, caja_mov_btn, close_turn_btn, cliente_elegir_btn, cliente_nuevo_btn,
                cliente_quitar_btn):  # columna compacta: entera a la vista a 1366x768, sin bajar
         _b.height = 32
         _b.style = ft.ButtonStyle(

@@ -191,20 +191,20 @@ def test_ui_subsecciones_ventas_grande_y_envases_escondidos(temp_db):
     view = ReportesView(page, get_theme("lila"))
     view.load_data()
     assert [_etiqueta(b) for b in view.btn_secciones.values()] == [
-        "Ventas", "Turnos", "Lista de compras", "Envases retornables"]
-    # Ventas parte visible ocupando el alto util; el resto, en su subseccion.
-    assert view.ventas_box.visible and view.ventas_box.expand
+        "Resumen", "Ventas", "Turnos", "Lista de compras", "Envases retornables"]
+    # Resumen es la primera y la que se abre; el resto, en su subseccion.
+    assert view.resumen_box.visible and view.ventas_box.expand and not view.ventas_box.visible
     assert not view.turnos_box.visible and not view.lista_compras_box.visible
     assert not view.envases_box.visible and not view.btn_secciones["envases"].visible
 
     view.btn_secciones["turnos"].on_click(None)
-    assert view.turnos_box.visible and not view.ventas_box.visible
+    assert view.turnos_box.visible and not view.resumen_box.visible
     view.btn_secciones["lista"].on_click(None)
     assert view.lista_compras_box.visible and not view.turnos_box.visible
     view.btn_secciones["ventas"].on_click(None)
     assert view.ventas_box.visible
-    # Mas vendidos vive dentro de Ventas, no en una fila mitad y mitad.
-    assert view.top_table in [c.controls[0] for c in view.ventas_box.controls
+    # Mas vendidos vive en Resumen: en Ventas le quitaba el alto al listado.
+    assert view.top_table in [c.controls[0] for c in view.resumen_box.controls
                               if isinstance(c, ft.Column) and c.controls]
 
 

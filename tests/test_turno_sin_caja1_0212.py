@@ -16,6 +16,7 @@ from flet_app import api_server, copia_auto, envio_ventas
 from flet_app import main as pos_main
 from flet_app.api_client import ApiError, SinConexion
 from flet_app.sin_caja1 import IngresoSinConexion
+from tests.test_venta_rapida_0213 import _ultimo
 from tests.test_modo_cliente import TOKEN, FakePage, _conn_bar, _dialogs
 from tests.test_vender_sin_caja1_0212 import (_backend, _boton, _cerrar_dialogos, _cobrar, _controles,  # noqa: F401
                                               _cortar, _escanear, _q, _textos, _vender, b, prods, red)
@@ -552,7 +553,7 @@ def test_pantalla_reabrir_sin_caja1_y_seguir_vendiendo(con_copia, abrir, red):  
     assert not _dialogs(page) and "vendiendo igual" in _textos(_conn_bar(page))
     _escanear(page, "7801")
     _cobrar(page)
-    assert _dialogs(page) == [] and "guardada en esta caja" in _textos(page.controls[0]) \
+    assert _dialogs(page) == [] and "guardada en esta caja" in _ultimo(page) \
         and cola.resumen() == {"n": 1, "total": 1000}  # 0.2.13: sin cuadro tras cobrar
     page = abrir()
     assert "1 venta por enviar" in _textos(_conn_bar(page))
@@ -633,8 +634,8 @@ def test_pantalla_licencia_vencida_se_avisa_al_terminar_la_venta(con_copia, abri
     envio_ventas.vuelta(pos_main.backend)
     assert "vencida ayer" not in _textos(page.controls[0])
     _cobrar(page)
-    assert _dialogs(page) == [] and "cobrada" in _textos(page.controls[0]) \
-        and "vencida ayer" in _textos(page.controls[0])  # 0.2.13: sin cuadro tras cobrar
+    assert _dialogs(page) == [] and "cobrada" in _ultimo(page) \
+        and "vencida ayer" in _textos(page.controls[0])  # sin cuadro ni aviso tras cobrar
     envio_ventas.vuelta(pos_main.backend)
     assert _q("SELECT total FROM sales") == [(1000,)]
 
