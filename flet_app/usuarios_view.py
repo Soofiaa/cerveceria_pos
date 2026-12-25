@@ -120,7 +120,7 @@ def open_login(page, backend, on_done, on_cancel=None):
     pin = _pin_field()
     pin2 = _pin_field("Repite el PIN")  # 0.2.17: solo cuando el cajero crea el suyo
     pin_admin = _pin_field("PIN de un administrador")  # 0.2.18: aprueba ese primer PIN
-    pin_admin.helper = "El administrador lo escribe aquí para aprobarlo."
+    pin_admin.helper = "Lo escribe esa persona para aprobarlo."
     # Ingreso discreto escribiendo el nombre (solo Caja 1): así entra el
     # Developer oculto, que nunca sale en la lista. En caja adicional no.
     nombre_manual = ft.TextField(label="Nombre de usuario", width=300, visible=False)
