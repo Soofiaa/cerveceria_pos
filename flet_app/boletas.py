@@ -32,6 +32,7 @@ from urllib.parse import quote
 from core import config as core_config
 from core import db_manager
 from core import dte_service as dte
+from core import registro_errores
 from core import sales_service as ss
 from core.utils_format import fmt_fecha_hora, fmt_money, fmt_rut
 from core.venta_peso import fmt_qty
@@ -373,7 +374,8 @@ def _logo_imagen(data, max_ancho_px, max_alto_px):
         img = img.convert("L")
         img.thumbnail((max_ancho_px, max_alto_px))
         return img.convert("1")  # blanco y negro para termica
-    except Exception:
+    except Exception as exc:
+        registro_errores.registrar("Leer el logo del comprobante", exc)
         return None
 
 
@@ -631,8 +633,8 @@ def print_windows_gdi(data, printer_name, cols=42):
                         os.remove(bmp_path)
                     except OSError:
                         pass
-        except Exception:
-            pass
+        except Exception as exc:
+            registro_errores.registrar("Imprimir el logo del comprobante", exc)
         for text, style in blocks:
             for trozo, lado in _trozos(text, style):
                 dc.SelectObject(fuente(style))
@@ -650,6 +652,14 @@ def print_windows_gdi(data, printer_name, cols=42):
 
 def print_receipt(data, boleta_cfg):
     """Imprime segun el modo configurado. Lanza BoletaError con el motivo."""
+    try:
+        _imprimir(data, boleta_cfg)
+    except Exception as exc:
+        registro_errores.registrar("Imprimir comprobante", exc)
+        raise
+
+
+def _imprimir(data, boleta_cfg):
     mode = boleta_cfg.get("print_mode") or "windows"
     cols = COLS_BY_PAPER.get(int(boleta_cfg.get("paper_mm") or 80), 42)
     if mode == "escpos_red":
@@ -735,4 +745,5 @@ def send_email_smtp(smtp_cfg, to, data, pdf_path, password=None, smtp_factory=No
             "contraseña de aplicación, no la contraseña normal."
         ) from exc
     except (smtplib.SMTPException, OSError) as exc:
+        registro_errores.registrar("Enviar el comprobante por correo", exc)
         raise BoletaError(f"No se pudo enviar el correo: {exc}") from exc

@@ -27,7 +27,7 @@ from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from urllib.parse import unquote
 
-from flask import Flask, g, jsonify, request
+from flask import Flask, after_this_request, g, jsonify, request
 from werkzeug.serving import run_simple
 
 from core import caja_service as caja
@@ -54,6 +54,7 @@ from core import turno_service
 from core import ventas_sin_caja1
 from core import ticket_service as ts
 from core import user_service
+from flet_app import respaldo_auto
 from flet_app.multicaja import ensure_api_session_secret, ensure_api_token, ensure_inventory_key
 
 API_VERSION = 1
@@ -369,6 +370,14 @@ def create_app():
         # Un error inesperado nunca debe devolver el traceback a la red.
         app.logger.exception("Error en la API")
         return _err("Error interno del servidor.", 500)
+
+    def _respaldar_al_responder():
+        """0.2.16: respaldo externo por turno cerrado. Despues de una_vez(), que es quien confirma: antes, la copia
+        podria salir sin el cierre."""
+        @after_this_request
+        def _pedir(respuesta):
+            respaldo_auto.turno_cerrado()
+            return respuesta
 
     # ---------- Operaciones que se aplican una sola vez (QA fase 2) ----------
     def una_vez(admin=False, acumula=False):
@@ -963,6 +972,8 @@ def create_app():
             return _err(str(exc), 409)
         except ValueError as exc:
             return _err(str(exc), 400)
+        if not res["ya_estaba"] and _json_body()["evento"]["tipo"] == "cerrar":
+            _respaldar_al_responder()
         return jsonify(res), 200 if res["ya_estaba"] else 201
 
     @app.post("/api/tickets/<int:ticket_id>/charge_por_monto")
@@ -1236,11 +1247,13 @@ def create_app():
         except ValueError as exc:
             return _err(str(exc), 400)
         try:
-            return jsonify(turno_service.cerrar_turno_propio(
+            r = turno_service.cerrar_turno_propio(
                 _uid(), contado, caja_id=_caja_id(), op_id=request.headers.get("X-Operacion-Id"), turno_id=turno_id,
-                por_enviar=por_enviar))
+                por_enviar=por_enviar)
         except ValueError as exc:
             return _err(str(exc), 409)
+        _respaldar_al_responder()
+        return jsonify(r)
 
     # ---------- Movimientos de caja (Fase AG): turno de quien llama, en su caja ----------
     @app.get("/api/caja/movimientos")

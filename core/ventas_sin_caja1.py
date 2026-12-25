@@ -117,7 +117,7 @@ def registrar(venta):
     """{"sale_id", "ya_estaba", "avisos"}. ValueError si no cuadra; VentaAjena si no es de este local."""
     cola_ventas.validar(venta)
     v, avisos = venta, []
-    with db_manager.transaccion_compartida(al_disco=True) as con:
+    with db_manager.transaccion_compartida() as con:
         previa = _ya_registrada(con, v)
         if previa is not None:
             return previa
@@ -153,7 +153,7 @@ def registrar_turno(evento):
     """Apertura o cierre de turno hecho sin conexion: {"turno_id", "ya_estaba", "avisos"}. Una sola vez."""
     cola_ventas.validar_turno(evento)
     e, avisos = evento, []
-    with db_manager.transaccion_compartida(al_disco=True) as con:
+    with db_manager.transaccion_compartida() as con:
         _revisar_persona(con, e)
         tid, ya_estaba = (_abrir if e["tipo"] == "abrir" else _cerrar)(con, e, avisos)
     return {"turno_id": tid, "ya_estaba": ya_estaba, "avisos": avisos}

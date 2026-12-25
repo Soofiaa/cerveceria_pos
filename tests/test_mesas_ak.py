@@ -124,7 +124,7 @@ def _abrir(monkeypatch, backend=None):
 
 
 def _area(page):
-    return page.controls[0].controls[1].controls[1].content
+    return page.controls[0].controls[2].controls[1].content
 
 
 def _nav_mesas(page):

@@ -263,7 +263,7 @@ def _pestanas(page):
 
 
 def _area(page):
-    body = page.controls[0].controls[1]
+    body = page.controls[0].controls[2]
     return body.controls[1].content
 
 
@@ -430,7 +430,7 @@ def test_boton_nuevo_ticket_crea_mesa(temp_db, cfg_file):
     cfg_file.write_text(json.dumps({"ticket_prefix": "Mesa"}), encoding="utf-8")
     page = FakePage()
     pos_main.main(page)  # crea el primer ticket abierto
-    tickets_box = page.controls[0].controls[1].controls[0]
+    tickets_box = page.controls[0].controls[2].controls[0]
     nuevo = tickets_box.content.controls[2]
     asyncio.run(nuevo.on_click(None))
     nombres = sorted(t["name"] for t in ts.list_open_tickets())

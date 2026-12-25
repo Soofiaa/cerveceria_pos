@@ -214,6 +214,7 @@ def _no_real_api_server(monkeypatch):
     pos_main._api_start_calls = calls
     # 0.2.12: el hilo que copia productos tampoco; los tests llaman a copia_auto.actualizar().
     monkeypatch.setattr(pos_main, "start_copia_if_needed", lambda: None)
+    monkeypatch.setattr(pos_main, "start_respaldo_externo_if_needed", lambda al_cambiar: None)
     # Fase AA: la cola de boletas al partir corre en un hilo; en los tests no (base temporal).
     monkeypatch.setattr(pos_main.core_dte, "procesar_cola", lambda: None)
 

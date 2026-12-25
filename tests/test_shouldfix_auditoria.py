@@ -164,7 +164,7 @@ class FakePage:
 
 
 def _search_card(page):
-    area = page.controls[0].controls[1].controls[1].content
+    area = page.controls[0].controls[2].controls[1].content
     return area.controls[0].controls[0].content          # Column([Row([search]), info, empty, grid])
 
 

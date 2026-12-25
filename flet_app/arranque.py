@@ -239,13 +239,17 @@ def _avisar_servidor(puerto):
         except OSError:
             time.sleep(0.1)
     marca("servidor de caja: sin respuesta en 15 s")
+    from core import registro_errores
+    registro_errores.registrar("Servidor de la Caja 1", detalle="sin respuesta en 15 s: las otras cajas no se conectan")
 
 
 async def iniciar(page):
     """Entrada de la app: pantalla de carga, preparacion y pantalla inicial."""
     try:
         from core import config as core_config
+        from core import registro_errores
         empezar_registro(os.path.join(os.path.dirname(core_config.CONFIG_PATH), "arranque.log"))
+        registro_errores.instalar()
         marca("ventana conectada")
         preparar_ventana(page)
         await _pintado(pintar_carga(page))
@@ -262,4 +266,6 @@ async def iniciar(page):
     except Exception as exc:
         import traceback
         marca("ERROR al abrir: " + traceback.format_exc())
+        from core import registro_errores
+        registro_errores.registrar("Abrir Mi POS", exc)
         pantalla_error(page, exc)

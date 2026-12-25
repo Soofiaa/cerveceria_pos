@@ -4,6 +4,7 @@ El papel es el que la impresora tenga elegido en Windows. Con carta, oficio o A4
 etiquetas; con un rollo, una etiqueta por página. Si lo elegido no calza, se explica antes de gastar papel.
 """
 
+from core import registro_errores
 from core.etiquetas_service import PLANTILLAS, plantilla_valida
 from flet_app.etiquetas_diseno import ASCENSO, BORDE_MM, MAX_ROLLO_MM, disenar, medidas_de, paginar
 
@@ -126,6 +127,7 @@ def imprimir(etiquetas, impresora, plantilla):
     except ValueError:
         raise
     except Exception as exc:  # win32ui.error: apagada, sin papel, desinstalada
+        registro_errores.registrar("Imprimir etiquetas", exc)
         raise ValueError(f"No se pudo imprimir en «{impresora}»: {exc}") from exc
     finally:
         if iniciado:

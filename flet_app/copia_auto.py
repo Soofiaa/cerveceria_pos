@@ -5,10 +5,10 @@ fallo aqui nunca interrumpe la venta: queda la copia anterior y se intenta en la
 """
 
 import sqlite3
-import sys
 import threading
 
 from core import copia_caja1 as copia
+from core import registro_errores
 from flet_app.api_client import ApiError, SinConexion
 
 CADA_S = 60
@@ -30,7 +30,7 @@ def actualizar(backend):
         return False
     except (ApiError, copia.CopiaInvalida, sqlite3.Error, OSError) as exc:
         # 404: la Caja 1 tiene una version anterior. 401: sesion vencida o clave cambiada.
-        print(f"No se actualizó la copia de productos: {exc}", file=sys.stderr)
+        registro_errores.registrar("Actualizar la copia de productos", exc)
         return False
 
 
@@ -49,7 +49,7 @@ class _Hilo(threading.Thread):
                 try:
                     actualizar(backend)
                 except Exception as exc:  # noqa: BLE001 - el hilo no puede morir y dejar la copia vieja
-                    print(f"No se actualizó la copia de productos: {exc!r}", file=sys.stderr)
+                    registro_errores.registrar("Actualizar la copia de productos", exc)
             self.despertar.wait(CADA_S)
 
 

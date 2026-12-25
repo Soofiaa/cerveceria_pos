@@ -280,7 +280,7 @@ def _abrir_pos(monkeypatch, backend=None):
 
 
 def _tickets_box(page):
-    return page.controls[0].controls[1].controls[0]
+    return page.controls[0].controls[2].controls[0]
 
 
 def _tarjetas(page):
@@ -347,7 +347,7 @@ def test_al_cobrar_la_mesa_vuelve_a_libre_en_la_grilla(temp_db, cfg_file, monkey
     assert _textos(_tarjetas(page)[0])[1] == "$1.500"
 
     # Cobro por el dialogo real de la vista.
-    area = page.controls[0].controls[1].controls[1].content
+    area = page.controls[0].controls[2].controls[1].content
     area.controls[1].controls[1].on_click(None)
     dlg = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open][-1]
     recibido = next(c for c in dlg.content.controls if isinstance(c, ft.TextField))

@@ -156,7 +156,7 @@ def _abrir(monkeypatch, tmp_path, backend):
 
 
 def _boton_producto_comun(page):
-    area = page.controls[0].controls[1].controls[1].content
+    area = page.controls[0].controls[2].controls[1].content
     cabecera = area.controls[0].controls[1].content.controls[0]
     return next(c for c in cabecera.controls if getattr(c, "content", None) == "Producto común" or getattr(c, "text", None) == "Producto común")
 

@@ -32,6 +32,7 @@ from core import ticket_service as ts
 from core import session, turno_service
 from core import user_service as us
 from flet_app import boletas as bol
+from flet_app import respaldo_auto
 from flet_app.api_client import ApiError, SinConexion  # noqa: F401  (re-export)
 from flet_app.multicaja import ensure_caja_id, get_caja_settings
 from flet_app.sin_caja1 import VentaSinCaja1
@@ -168,7 +169,9 @@ class LocalBackend:
         return turno_service.open_turn(session.exigir_sesion_de(None)["id"], "Caja 1", fondo)
 
     def cerrar_turno(self, contado=None):
-        return turno_service.cerrar_turno_propio(session.exigir_sesion_de(None)["id"], contado, "Caja 1")
+        r = turno_service.cerrar_turno_propio(session.exigir_sesion_de(None)["id"], contado, "Caja 1")
+        respaldo_auto.turno_cerrado()
+        return r
 
     # historial de turnos (Fase AI)
     list_turns = staticmethod(turno_service.list_turns)

@@ -290,7 +290,7 @@ def test_cliente_muestra_reportes_y_productos_solo_lectura(caja1_env, monkeypatc
     # Reportes abre de verdad en modo cliente y pide los datos por la API.
     import asyncio
     asyncio.run(tabs["Reportes"].on_click(None))
-    area = page.controls[0].controls[1].controls[1].content
+    area = page.controls[0].controls[2].controls[1].content
     assert isinstance(area.controls[0].content.controls[1], ReportesView)
     assert area.controls[0].content.controls[1].backend is pos_main.backend
 

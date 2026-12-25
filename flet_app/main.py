@@ -41,7 +41,7 @@ import flet as ft
 # Reutilizar core/ del repo (el padre de flet_app/).
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core import cola_ventas, copia_caja1  # noqa: E402
+from core import cola_ventas, copia_caja1, registro_errores, respaldo_externo  # noqa: E402
 from core import config as core_config  # noqa: E402
 from core import dte_service as core_dte  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
@@ -58,7 +58,7 @@ from core.venta_peso import (  # noqa: E402
 from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, RespuestaPerdida, SinConexion  # noqa: E402
 from flet_app.backend import LocalBackend, make_backend  # noqa: E402
-from flet_app import envio_ventas, sin_caja1  # noqa: E402
+from flet_app import envio_ventas, respaldo_auto, sin_caja1  # noqa: E402
 from flet_app.backend import inventario_enabled as backend_inventario_enabled  # noqa: E402
 from flet_app.backend import propina_enabled as backend_propina_enabled  # noqa: E402
 from flet_app.intencion import Intencion  # noqa: E402
@@ -658,6 +658,12 @@ def start_copia_if_needed():
         backend.al_vender = envio_ventas.despertar
 
 
+def start_respaldo_externo_if_needed(al_cambiar):
+    """0.2.16: solo la Caja 1 respalda; una caja adicional no tiene base propia."""
+    if not backend.is_remote:
+        respaldo_auto.iniciar(al_cambiar)
+
+
 # ---------- Servidor de la Caja 1 ----------
 _api_thread = None
 
@@ -686,11 +692,16 @@ def start_api_server_if_needed(settings=None):
             # La base ya la preparo main() con backend.start(): no se repite aqui.
             api_server.run(port=settings["api_port"], bootstrap=False)
         except OSError as exc:  # puerto ocupado u otra Caja 1 ya corriendo
-            print(f"No se pudo iniciar la API de la Caja 1: {exc}", file=sys.stderr)
+            registro_errores.registrar("Iniciar el servidor de la Caja 1", exc)
 
     _api_thread = threading.Thread(target=_run, name="mipos-api", daemon=True)
     _api_thread.start()
     return True
+
+
+# Como se llama cada pantalla en el registro de errores.
+TABS_REGISTRO = {"pos": "POS", "mesas": "Mesas", "productos": "Productos", "compras": "Compras",
+                 "clientes": "Clientes", "reportes": "Reportes", "config": "Configuración"}
 
 
 # ---------- UI ----------
@@ -1435,6 +1446,8 @@ def main(page: ft.Page, restore=None, listo=None):
         """Marca la caja como sin conexion: muestra el aviso y bloquea el cobro.
 
         `reason` explica una causa distinta de la red caida (por ejemplo, clave incorrecta)."""
+        if backend.is_remote:
+            registro_errores.registrar("Se perdió la conexión con la Caja 1")
         if not reason and backend.is_remote and backend.activar_sin_caja1():
             set_online()  # 0.2.12: se sigue vendiendo con la copia de esta caja
             return
@@ -1518,7 +1531,7 @@ def main(page: ft.Page, restore=None, listo=None):
             try:
                 al_cambiar_caja1(volvio)
             except Exception as exc:  # noqa: BLE001 - un repintado no puede cortar el envio
-                print(f"No se repintó el aviso de conexión: {exc!r}", file=sys.stderr)
+                registro_errores.registrar("Repintar el aviso de conexión", exc)
 
         page.run_task(pintar)
 
@@ -2133,8 +2146,9 @@ def main(page: ft.Page, restore=None, listo=None):
                 raise
             set_offline(str(exc) if isinstance(exc, ApiError) else None)
             shown, total_matches = [], 0
-        except Exception:
+        except Exception as exc:
             # Nada de pantalla pegada muda: se dice qué pasó y qué hacer.
+            registro_errores.registrar("Buscar productos", exc)
             shown, total_matches = [], 0
             error_busqueda = ("No se pudo buscar. Revisa la conexión con la "
                               "Caja 1 y vuelve a escribir.")
@@ -2599,7 +2613,7 @@ def main(page: ft.Page, restore=None, listo=None):
         try:
             data = receipt_for(sale_id, received)
             await asyncio.to_thread(bol.print_receipt, data, boleta_cfg)
-        except Exception as exc:  # BoletaError, driver o cola de impresion de Windows
+        except Exception as exc:  # BoletaError, driver o cola de impresion de Windows (print_receipt ya lo registro)
             venta_aviso_text.value = (
                 f"No se pudo imprimir: {exc} La venta quedó registrada; "
                 "reintenta desde «Último comprobante» o en Reportes, en el detalle de la venta.")
@@ -3146,6 +3160,7 @@ def main(page: ft.Page, restore=None, listo=None):
                     else:
                         sale_id, sale_warnings = op.ejecutar(backend.cobrar, tid, method, **envio)
                 except SinConexion as exc:
+                    registro_errores.registrar("Cobrar", exc)
                     if op is not None:
                         state["charging"] = False
                         set_offline()
@@ -3257,6 +3272,7 @@ def main(page: ft.Page, restore=None, listo=None):
             show_message("Sin conexión con la Caja 1. No se puede cobrar hasta que vuelva.")
             page.update()
         except Exception as exc:
+            registro_errores.registrar("Abrir el cobro", exc)
             show_message(f"Error al cobrar: {exc}")
 
     # ---------- Dejar fiado (0.2.10): el ticket completo queda pendiente ----------
@@ -3668,6 +3684,7 @@ def main(page: ft.Page, restore=None, listo=None):
             try:
                 sale_id, sale_warnings = op.ejecutar(backend.cobrar_por_monto, tid, **envio)
             except SinConexion as exc:
+                registro_errores.registrar("Dividir la cuenta", exc)
                 state["charging"] = False
                 set_offline()
                 bloquear_reparto(op.dudosa)
@@ -4077,7 +4094,8 @@ def main(page: ft.Page, restore=None, listo=None):
             try:
                 resumen = backend.resumen_stock_bajo()
                 n, critico = resumen["n"], resumen["critico"]
-            except Exception:
+            except Exception as exc:
+                registro_errores.registrar("Contar el stock bajo", exc)
                 n, critico = 0, False
         if (n, critico) != (stock_bajo_state["n"], stock_bajo_state["critico"]):
             stock_bajo_state.update(n=n, critico=critico)
@@ -4150,6 +4168,27 @@ def main(page: ft.Page, restore=None, listo=None):
         content=ft.Row([lic_banner_icon, lic_banner_text, lic_banner_btn], spacing=8),
         bgcolor=WARN_BG, padding=ft.Padding.symmetric(horizontal=16, vertical=8), visible=False,
     )
+
+    # 0.2.16: respaldo externo con problemas. Franja y no cuadro: avisa sin frenar la venta.
+    resp_banner_text = ft.Text("", color=WARN_TEXT, weight=ft.FontWeight.W_600, size=13, expand=True)
+    resp_banner = ft.Container(
+        content=ft.Row([ft.Icon(ft.Icons.SAVE, color=WARN_TEXT, size=20), resp_banner_text], spacing=8),
+        bgcolor=WARN_BG, padding=ft.Padding.symmetric(horizontal=16, vertical=4), visible=False,
+    )
+
+    def paint_respaldo_externo():
+        resp_banner_text.value = "" if backend.is_remote else respaldo_externo.aviso()
+        resp_banner.visible = bool(resp_banner_text.value)
+
+    def respaldo_externo_listo():
+        """Termino una copia (bien o mal). Corre en el hilo del respaldo: la pantalla se toca solo desde el suyo."""
+        async def pintar():
+            paint_respaldo_externo()
+            if "config" in vistas:
+                vistas["config"].respaldo_externo_listo()
+            page.update()
+
+        page.run_task(pintar)
 
     def paint_licencia_badge():
         modo, aviso = lic_mode["modo"], lic_mode.get("aviso")
@@ -4286,7 +4325,7 @@ def main(page: ft.Page, restore=None, listo=None):
             v = ConfigView(page, _colors(), on_theme_change=change_theme, on_saved=on_config_saved,
                            backend=backend, licencia=licencia_state["r"],
                            on_licencia_change=on_licencia_change, on_restaurado=on_restaurado,
-                           on_llave=lambda: after_login())
+                           on_llave=lambda: after_login(), on_respaldo_externo=paint_respaldo_externo)
             if restore:
                 v.restore(restore.get("cfg_fields"))
         elif nombre == "clientes":
@@ -4543,6 +4582,7 @@ def main(page: ft.Page, restore=None, listo=None):
         if name == "compras" and not nav_com_btn.visible:
             name = "pos"  # Fase AN: sin inventario no hay pestaña Compras
         current_view["name"] = name
+        registro_errores.poner_pantalla(TABS_REGISTRO.get(name, name))
         refrescar_insignia_stock()
         paint_tabs(name)
         if name != "pos":
@@ -4698,6 +4738,8 @@ def main(page: ft.Page, restore=None, listo=None):
         ),
     )
 
+    paint_respaldo_externo()
+    start_respaldo_externo_if_needed(respaldo_externo_listo)
     ajustar_barra("inicio")
     barra["lista"] = True
     page.on_resize = ajustar_barra
@@ -4705,6 +4747,7 @@ def main(page: ft.Page, restore=None, listo=None):
         ft.Column(
             [
                 top_bar,
+                resp_banner,  # arriba: en un notebook de poca altura lo de abajo queda fuera de la pantalla
                 ft.Row(
                     [tickets_box, ft.Container(content_area, padding=16, expand=True)],
                     expand=True,

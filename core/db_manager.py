@@ -7,6 +7,8 @@ import unicodedata
 from contextlib import contextmanager
 from datetime import datetime
 
+from core import registro_errores
+
 # === Carpeta del usuario donde se guardarán los datos ===
 # MIGRACIÓN: De CerveceriaPOS a MiPOS
 import shutil
@@ -23,7 +25,7 @@ def _migrate_db_if_needed(old_dir=None, new_dir=None):
         try:
             os.makedirs(new_dir, exist_ok=True)
         except Exception as e:
-            print(f"Warning: could not create new data dir {new_dir}: {e}")
+            registro_errores.registrar("Crear la carpeta de datos", e)
             return
     
     old_db = os.path.join(old_dir, "cerveceria.db")
@@ -51,7 +53,7 @@ def _migrate_db_if_needed(old_dir=None, new_dir=None):
                 raise ValueError("Table lists do not match between old and new DB.")
                 
         except (PermissionError, sqlite3.OperationalError, ValueError, Exception) as e:
-            print(f"Warning: Database migration/verification failed ({e}). Leaving old DB intact.")
+            registro_errores.registrar("Traer la base de la carpeta antigua", e)  # la antigua queda intacta
             if os.path.exists(new_db):
                 try:
                     os.remove(new_db)
@@ -248,19 +250,17 @@ class _ConexionCompartida(sqlite3.Connection):
 
 
 @contextmanager
-def transaccion_compartida(al_disco=False):
+def transaccion_compartida():
     """QA fase 2: todo get_conn() de ESTE hilo comparte una sola transaccion de escritura.
 
     Lo que hagan los servicios dentro se confirma junto al salir, o se deshace completo si algo
     falla. Los demas hilos (otras cajas) no la ven hasta que se confirma.
 
-    al_disco: al salir ya esta escrita de verdad. Con WAL y synchronous=NORMAL un corte de luz puede deshacer
-    lo ultimo confirmado; quien borra su propia copia al recibir el «ok» (0.2.12) necesita que eso no pase.
+    Al salir ya esta escrita de verdad en el disco (ver _abrir): quien borra su propia copia al recibir
+    el «ok» (0.2.12) necesita que un corte de luz no la deshaga.
     """
     con = _abrir(getattr(_hilo, "path", None) or DB_PATH, isolation_level=None, factory=_ConexionCompartida)
     try:
-        if al_disco:
-            sqlite3.Cursor.execute(con.cursor(), "PRAGMA synchronous=FULL")
         sqlite3.Cursor.execute(con.cursor(), "BEGIN IMMEDIATE")
         _hilo.compartida = con
         try:
@@ -286,7 +286,9 @@ def _abrir(path, **opciones):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     con = sqlite3.connect(path, **opciones)
     con.execute("PRAGMA journal_mode=WAL;")
-    con.execute("PRAGMA synchronous=NORMAL;")
+    # 0.2.16: cada confirmacion se fuerza al disco. Con WAL y NORMAL un corte de luz podia borrar las ultimas ventas
+    # cobradas. Va aqui, para toda conexion, y no operacion por operacion: asi ninguna queda sin la garantia.
+    con.execute("PRAGMA synchronous=FULL;")
     con.execute("PRAGMA foreign_keys=ON;")
     con.create_function("sin_tildes", 1, sin_tildes, deterministic=True)
     return con
@@ -1204,7 +1206,7 @@ def _backup_fotos(db_path):
                 shutil.copyfile(os.path.join(src, f), os.path.join(dst, f + ".tmp"))
                 os.replace(os.path.join(dst, f + ".tmp"), os.path.join(dst, f))
     except Exception as e:
-        print(f"Warning: no se pudieron respaldar las fotos ({e}).")
+        registro_errores.registrar("Respaldo diario de las fotos", e)
 
 
 def _backup_db_if_exists(db_path):
@@ -1245,7 +1247,7 @@ def _backup_db_if_exists(db_path):
         for viejo in respaldos[:-14]:
             os.remove(os.path.join(backup_dir, viejo))
     except Exception as e:
-        print(f"Warning: no se pudo respaldar la base ({e}). La app sigue arrancando.")
+        registro_errores.registrar("Respaldo diario de la base", e)  # la app sigue arrancando
         if backup_path and os.path.exists(backup_path):
             try:
                 os.remove(backup_path)  # no dejar un respaldo a medias

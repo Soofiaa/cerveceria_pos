@@ -130,7 +130,7 @@ def test_la_zona_de_resultados_no_cambia_de_alto(temp_db, tmp_path, monkeypatch)
     ps.create_product("Cerveza Negra", 1800, barcode="7802", stock=10)
     page = _abrir_pos(tmp_path, monkeypatch)
     buscador = _search_input(page)
-    search_col = page.controls[0].controls[1].controls[1].content.controls[0].controls[0].content
+    search_col = page.controls[0].controls[2].controls[1].content.controls[0].controls[0].content
     grid_box = search_col.controls[1]
     assert grid_box.visible is True
     alto = grid_box.height

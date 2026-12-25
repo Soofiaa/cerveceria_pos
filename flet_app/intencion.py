@@ -8,6 +8,7 @@ hay red de por medio y el identificador no se usa.
 
 import uuid
 
+from core import registro_errores
 from flet_app.api_client import (ApiError, ReintentoInseguro, RespuestaPerdida, SinConexion, con_intencion)
 
 # Con estos estados la Caja 1 no llego a mirar la operacion: no aclaran que paso con el envio anterior.
@@ -53,6 +54,8 @@ class Intencion:
                 return (f"Sin conexión con la Caja 1: todavía no se supo si {hecho}. Cuando vuelva, reintenta "
                         "aquí mismo: si ya quedó, no se repite.")
             return f"Sin conexión con la Caja 1: {no_hecho}."
+        if not isinstance(exc, (ValueError, PermissionError, ApiError)):  # esos son respuestas normales, no fallas
+            registro_errores.registrar(f"No se supo o falló: {no_hecho}", exc)
         texto = getattr(exc, "mensaje", None) or str(exc)
         if self.dudosa and not isinstance(exc, ReintentoInseguro):
             texto += f" Además, no se supo si {hecho}: revisa en la Caja 1."
