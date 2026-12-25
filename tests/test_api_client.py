@@ -12,7 +12,7 @@ from core import config as core_config
 from core import product_service as ps
 from core import ticket_service as ts
 from flet_app import multicaja
-from flet_app.api_client import ApiClient, ApiError, SinConexion
+from flet_app.api_client import ApiClient, ApiError, SinConexion, id_linea_agregada
 from flet_app.api_server import create_app
 
 
@@ -94,6 +94,30 @@ def test_los_ids_de_venta_son_los_del_servidor_aunque_haya_dos_cajas(api, temp_d
         ids.append(caja.cobrar(tid, "efectivo")[0])
     assert ids == [1, 2, 3]
     assert ps.get_product(pid)["stock"] == 47
+
+
+def test_add_item_remoto_devuelve_la_linea_actualizada_no_la_ultima(api):
+    # Hallazgo Codex PR #92: en caja adicional, escanear un producto que ya
+    # esta en el ticket existiendo una linea mas nueva devolvia la ultima
+    # linea; Deshacer registraba ese id equivocado.
+    coca = ps.create_product("Coca Cola 3 L", 3300, stock=12, barcode="7801001")
+    fideos = ps.create_product("Fideos", 900, stock=9, barcode="7803001")
+    tid = api.create_ticket()
+    linea_coca = api.add_item(tid, coca, 1, 0)
+    api.add_item(tid, fideos, 1, 0)          # linea mas nueva
+    assert api.add_item(tid, coca, 1, 0) == linea_coca  # suma en su linea
+    assert [(i["product_name"], i["qty"]) for i in api.list_items(tid)] == [
+        ("Coca Cola 3 L", 2), ("Fideos", 1)]
+
+
+def test_id_linea_agregada_con_caja1_antigua_sin_item_id():
+    # Una Caja 1 anterior no declara item_id: se deduce con la regla del core.
+    items = [{"id": 1, "product_id": 10, "monto_fijo": None},
+             {"id": 2, "product_id": 20, "monto_fijo": None},
+             {"id": 3, "product_id": 30, "monto_fijo": 1000}]
+    assert id_linea_agregada({"items": items}, 10) == 1        # acumulo en la suya
+    assert id_linea_agregada({"items": items}, 30, 1000) == 3  # monto fijo: la nueva
+    assert id_linea_agregada({"items": items, "item_id": 2}, 10) == 2
 
 
 def test_dos_cajas_ven_los_mismos_tickets_y_productos(api):

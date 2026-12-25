@@ -71,6 +71,31 @@ def _nunca_salio(exc):
     return isinstance(causa, (NewConnectionError, ConnectTimeoutError))
 
 
+def id_linea_agregada(respuesta, product_id, monto_fijo=None):
+    """Id de la linea que el POST de agregar creo o actualizo.
+
+    La Caja 1 lo declara en item_id. Una Caja 1 antigua no lo manda: se
+    deduce con la misma regla del core (acumula en la primera linea del
+    producto sin monto fijo; un monto fijo siempre crea linea nueva, la
+    ultima de ese producto y monto). Nunca "la ultima del ticket": si el
+    producto ya estaba y hay una linea mas nueva, esa es otra (Deshacer
+    registraba el id equivocado, hallazgo Codex PR #92)."""
+    if respuesta.get("item_id"):
+        return respuesta["item_id"]
+    items = respuesta["items"]
+    if monto_fijo is not None:
+        candidatas = [i for i in items if i["product_id"] == int(product_id)
+                      and i.get("monto_fijo") == int(monto_fijo)]
+        if candidatas:
+            return candidatas[-1]["id"]
+    else:
+        candidatas = [i for i in items if i["product_id"] == int(product_id)
+                      and i.get("monto_fijo") is None]
+        if candidatas:
+            return candidatas[0]["id"]
+    return items[-1]["id"]
+
+
 class ApiClient:
     def __init__(self, base_url, session=None, token="", caja_id="", caja_nombre=""):
         self.base_url = base_url.rstrip("/")
@@ -327,8 +352,8 @@ class ApiClient:
         body = {"product_id": int(product_id), "qty": int(qty)}
         if monto_fijo is not None:
             body["monto_fijo"] = int(monto_fijo)
-        items = self._request("POST", f"/api/tickets/{int(ticket_id)}/items", json=body)["items"]
-        return items[-1]["id"]
+        respuesta = self._request("POST", f"/api/tickets/{int(ticket_id)}/items", json=body)
+        return id_linea_agregada(respuesta, product_id, monto_fijo)
 
     def add_common_item(self, ticket_id, name, qty, unit_price, gain_per_unit=0):
         """Misma firma que core.ticket_service.add_common_item. Devuelve el id de la linea."""

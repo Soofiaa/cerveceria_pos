@@ -781,11 +781,14 @@ def create_app():
                 monto_fijo = _int(monto_fijo, "monto_fijo", 1)
                 if product.get("sale_mode") != "peso":
                     return _err("monto_fijo solo aplica a productos por peso.", 400)
-            ts.add_item(ticket_id, product_id, qty, product["sale_price"],
-                        monto_fijo=monto_fijo)
+            item_id = ts.add_item(ticket_id, product_id, qty, product["sale_price"],
+                                  monto_fijo=monto_fijo)
         except ValueError as exc:  # el ticket se cobró o borró tras la revisión de arriba
             return _err(str(exc), 409)
-        return jsonify({"items": ts.list_items(ticket_id), "product": ps.get_product(product_id),
+        # item_id: la linea creada o cuya cantidad se actualizo. Sin esto la
+        # caja adicional adivinaba "la ultima" y Deshacer apuntaba a otra.
+        return jsonify({"items": ts.list_items(ticket_id), "item_id": item_id,
+                        "product": ps.get_product(product_id),
                         "ticket": ts.get_ticket(ticket_id)}), 201
 
     @app.post("/api/tickets/<int:ticket_id>/common-item")
