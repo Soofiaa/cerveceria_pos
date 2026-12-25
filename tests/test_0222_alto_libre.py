@@ -45,6 +45,22 @@ def test_tamanos_predefinidos_persisten_y_se_borran(temp_db):
     assert "Repisa licores" not in [t["nombre"] for t in cfg.tamanos_etiquetas()]
 
 
+def test_ui_tamano_predefinido_respeta_precision_guardada(temp_db, tmp_path, monkeypatch):
+    # Hallazgo Codex PR #91: 2,85 cm se guardaba como 28,5 mm, pero el
+    # botón lo mostraba 2,9 cm y al elegirlo aplicaba 29 mm.
+    from core import config as core_config
+    from tests.test_etiqueta_manual_0220 import _abrir_etiquetas, _boton, _campo
+    monkeypatch.setattr(core_config, "USER_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    core_config.guardar_tamano_etiqueta("Repisa precisa", "2,85")
+    assert {"nombre": "Repisa precisa", "alto_cm": 2.85} in core_config.tamanos_etiquetas()
+    ft, page, dlg, _ = _abrir_etiquetas(tmp_path, monkeypatch)
+    boton = _boton(dlg, "Repisa precisa · 2,85 cm")
+    boton.on_click(None)
+    assert _campo(dlg, "Alto de la etiqueta (cm)").value == "2,85"
+    assert etq.parse_alto_etiqueta(_campo(dlg, "Alto de la etiqueta (cm)").value) == 28.5
+
+
 def test_tamano_predefinido_duplicado_e_invalido(temp_db):
     from core import config as cfg
     with pytest.raises(ValueError, match="Ya existe"):

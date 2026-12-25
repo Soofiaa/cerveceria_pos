@@ -364,7 +364,12 @@ def abrir(vista):
             return handler
         controles = [ft.Text("Tamaños guardados:", color=pv.MUTED, size=12.5)]
         for t in core_config.tamanos_etiquetas():
-            alto_txt = f"{t['alto_cm']:.1f}".replace(".", ",")
+            # Sin redondear a un decimal: 2,85 guardado se muestra y se
+            # aplica como 2,85 (28,5 mm), no como 2,9 (29 mm).
+            alto_txt = f"{t['alto_cm']:.10f}".rstrip("0")
+            if alto_txt.endswith("."):
+                alto_txt += "0"
+            alto_txt = alto_txt.replace(".", ",")
             controles.append(ft.Row([
                 ft.OutlinedButton(f"{t['nombre']} · {alto_txt} cm",
                                   on_click=poner_alto(alto_txt), height=36),
