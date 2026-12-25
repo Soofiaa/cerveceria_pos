@@ -7,7 +7,7 @@ from core import config as core_config
 from core import db_manager
 from core.db_manager import get_conn
 from core.licencia import exigir_escritura
-from core import session
+from core import limite_pin, session
 
 DEVELOPER_NOMBRE = "Developer"
 
@@ -177,13 +177,31 @@ def pide_pin(nombre: str) -> bool:
                            (str(nombre or "").strip(),)).fetchone() is None
 
 
-def crear_pin_cajero(nombre: str, pin: str) -> Dict[str, Any]:
+def _aprobar_crear_pin(pin_admin) -> None:
+    """0.2.18: sin esto, el primero en llegar fijaba el PIN de un cajero y entraba como esa persona. ValueError, no
+    permiso: quien crea su PIN aun no tiene sesion y la caja adicional tiene que mostrar este texto."""
+    if not isinstance(pin_admin, str) or not pin_admin.strip():
+        raise ValueError("Para crear el PIN de un cajero hace falta el PIN de un administrador.")
+    with get_conn() as con:
+        admins = con.execute("SELECT pin_hash FROM users WHERE rol = 'admin' AND activo = 1").fetchall()
+    try:
+        limite_pin.crear_pin.comprobar(lambda: any(verify_pin(pin_admin.strip(), h) for (h,) in admins),
+                                       "PIN de administrador incorrecto: no se creó el PIN.")
+    except limite_pin.PinBloqueado:
+        raise
+    except session.SinPermisoError as exc:
+        raise ValueError(exc.mensaje) from None
+
+
+def crear_pin_cajero(nombre: str, pin: str, pin_admin=None) -> Dict[str, Any]:
     """0.2.17: el cajero crea su PIN la primera vez que entra con el PIN de cajeros encendido, y queda dentro.
+    0.2.18: un administrador lo aprueba ahi mismo con su PIN, que no se guarda ni se registra.
     Solo una vez: para cambiarlo, el administrador se lo borra. Como el primer admin, no mira la licencia:
     sin entrar nadie podria ver el aviso."""
     pin_hash = _hash_pin(validate_pin_format(pin))
     if not core_config.cajero_pin():
         raise ValueError("En este local los cajeros entran sin PIN.")
+    _aprobar_crear_pin(pin_admin)
     with get_conn() as con:
         cur = con.execute("UPDATE users SET pin_hash = ?, pin_propio = 1 WHERE nombre = ? AND activo = 1 "
                           "AND rol = 'cajero' AND pin_propio = 0", (pin_hash, str(nombre or "").strip()))
@@ -194,7 +212,7 @@ def crear_pin_cajero(nombre: str, pin: str) -> Dict[str, Any]:
 
 
 def borrar_pin_cajero(user_id: int) -> None:
-    """El cajero crea uno nuevo la próxima vez que entre."""
+    """El cajero crea uno nuevo la próxima vez que entre, con la aprobación de un administrador."""
     exigir_escritura()
     session.exigir_admin()
     with get_conn() as con:

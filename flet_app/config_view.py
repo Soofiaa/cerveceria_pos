@@ -240,7 +240,7 @@ class ConfigView(ft.Column):
                if self.is_remote else [
                    self.sw_cajero_pin,
                    ft.Text("Apagado: el cajero entra solo con su nombre. Encendido: cada cajero crea su PIN la próxima "
-                           "vez que entre y después se lo pide. Si lo olvida, bórraselo en Usuarios. Sin conexión con "
+                           "vez que entre, un administrador lo aprueba ahí con el suyo, y después se lo pide. Si lo olvida, bórraselo en Usuarios. Sin conexión con "
                            "la Caja 1 se entra sin PIN para no dejar de vender, y queda en Reportes › Borrados.",
                            size=12, color=colors["secondary"])]),
             tight=True,

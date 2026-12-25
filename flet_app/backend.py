@@ -198,10 +198,10 @@ class LocalBackend:
     def list_users(self):
         return us.list_users(solo_activos=True)
 
-    def login(self, nombre, pin="", crear=False):
+    def login(self, nombre, pin="", crear=False, pin_admin=None):
         """Usuario o None. 0.2.17: mismo tope de intentos que en caja adicional (limite_pin.PinBloqueado)."""
         if crear:
-            return us.crear_pin_cajero(nombre, pin)
+            return us.crear_pin_cajero(nombre, pin, pin_admin)
         if not us.pide_pin(nombre):
             return us.authenticate(nombre, pin)
         try:

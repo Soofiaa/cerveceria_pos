@@ -226,12 +226,12 @@ class VentaSinCaja1(ApiClient):
                 return local()
         return self._con_respaldo(super().list_users, local)
 
-    def login(self, nombre, pin, crear=False):
+    def login(self, nombre, pin, crear=False, pin_admin=None):
         """Con la Caja 1, como siempre. Sin ella: el cajero entra sin PIN; el admin, solo si ya estaba dentro."""
         if self.sin_caja1 and not ((self.falta_pin or self._es_admin(nombre)) and self.responde()):
             return self._ingresar_aqui(nombre)
         try:
-            user = super().login(nombre, pin, crear)
+            user = super().login(nombre, pin, crear, pin_admin)
         except SinConexion:
             if not self.activar_sin_caja1():
                 raise

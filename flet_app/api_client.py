@@ -157,7 +157,7 @@ class ApiClient:
     def list_users(self):
         return self._request("GET", "/api/users")
 
-    def login(self, nombre, pin, crear=False):
+    def login(self, nombre, pin, crear=False, pin_admin=None):
         """Usuario si el ingreso es valido en la Caja 1, o None. El cajero
         entra solo con su nombre (pin vacio); el admin exige su PIN.
 
@@ -166,11 +166,11 @@ class ApiClient:
         ingreso rechazado (403) no toca la sesion anterior: cambiar de
         usuario y cancelar o equivocarse deja a quien estaba. El bloqueo
         por intentos (429) se propaga como ApiError para mostrar su mensaje.
-        crear (0.2.17): el cajero esta creando su PIN.
+        crear (0.2.17): el cajero esta creando su PIN; pin_admin (0.2.18): quien lo aprueba.
         """
         cuerpo = {"nombre": nombre, "pin": pin}
         if crear:
-            cuerpo["crear_pin"] = True
+            cuerpo.update(crear_pin=True, pin_admin=pin_admin)
         try:
             user = self._request("POST", "/api/login", json=cuerpo)
         except ApiError as exc:

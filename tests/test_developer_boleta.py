@@ -212,14 +212,14 @@ def test_login_sin_sesion_no_define_pin_developer(temp_db, cfg_file):
     page, entrados = FakePage(), []
     usuarios_view.open_login(page, LocalBackend(), entrados.append)
     (dlg,) = _abiertos(page)
-    elegido, manual, pin, _pin2, btn_otro = dlg.content.controls[:5]
+    elegido, manual, pin, _pin2, _pin_admin, btn_otro = dlg.content.controls[:6]
     assert "Developer" not in [o.key for o in elegido.options]
     btn_otro.on_click(None)
     manual.value = "Developer"
     next(b for b in dlg.actions if getattr(b, "content", None) == "Entrar").on_click(None)
     (sigue_login,) = _abiertos(page)  # no se abrió el diálogo para definirlo
     assert sigue_login is dlg and entrados == []
-    error = dlg.content.controls[5]
+    error = dlg.content.controls[6]
     assert "no está habilitado" in error.value
     assert us.developer_pin_pendiente()  # sigue pendiente, nadie lo fijó
     assert us.authenticate("Developer", "2468") is None
@@ -250,7 +250,7 @@ def test_login_developer_existente_y_remoto_sin_opcion(temp_db, cfg_file, develo
     page, entrados = FakePage(), []
     usuarios_view.open_login(page, LocalBackend(), entrados.append)
     (dlg,) = _abiertos(page)
-    _, manual, pin, _pin2, btn_otro = dlg.content.controls[:5]
+    _, manual, pin, _pin2, _pin_admin, btn_otro = dlg.content.controls[:6]
     btn_otro.on_click(None)
     manual.value, pin.value = "Developer", "2468"
     next(b for b in dlg.actions if getattr(b, "content", None) == "Entrar").on_click(None)
@@ -263,7 +263,7 @@ def test_login_developer_existente_y_remoto_sin_opcion(temp_db, cfg_file, develo
     page2 = FakePage()
     usuarios_view.open_login(page2, Remoto(), lambda u: None)
     (dlg2,) = _abiertos(page2)
-    assert dlg2.content.controls[4].visible is False  # sin ingreso manual en caja adicional
+    assert dlg2.content.controls[5].visible is False  # sin ingreso manual en caja adicional
 
 
 def test_ui_developer_directo_a_boleta_sin_nav_ni_ayuda(temp_db, cfg_file, developer):

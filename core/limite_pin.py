@@ -54,6 +54,7 @@ class LimitePin:
 
 descuento = LimitePin()
 reloj = LimitePin()
+crear_pin = LimitePin()  # 0.2.18: aprobar el primer PIN de un cajero
 
 # 0.2.17: ingreso en la Caja 1, por persona. La caja adicional lo cuenta en su API (/api/login), con el mismo tope.
 _ingresos = {}

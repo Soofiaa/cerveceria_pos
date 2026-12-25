@@ -881,8 +881,8 @@ def create_app():
         """Valida el ingreso contra los usuarios de la Caja 1 (Fase W).
 
         El cajero entra solo con su nombre, o con su PIN si el local lo
-        encendio (crear_pin: es la primera vez y lo esta creando); el admin
-        exige su PIN. Al
+        encendio (crear_pin: es la primera vez y lo esta creando, aprobado con
+        pin_admin, 0.2.18); el admin exige su PIN. Al
         entrar bien emite el token de sesion firmado que la caja adicional
         manda despues en cada endpoint de negocio. Los intentos fallidos
         se cuentan: 5 en 10 minutos bloquean ese usuario (429).
@@ -900,8 +900,9 @@ def create_app():
             return resp, status
         if body.get("crear_pin") is True:
             try:
-                user = user_service.crear_pin_cajero(nombre, body.get("pin"))
+                user = user_service.crear_pin_cajero(nombre, body.get("pin"), body.get("pin_admin"))
             except ValueError as exc:
+                _registrar_intento_fallido(request)
                 return _err(str(exc), 400)
         else:
             user = user_service.authenticate(nombre, body.get("pin"))
