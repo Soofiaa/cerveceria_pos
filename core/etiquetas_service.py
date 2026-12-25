@@ -27,9 +27,13 @@ _CARTA, _OFICIO, _A4 = (215.9, 279.4), (215.9, 330.2), (210.0, 297.0)
 
 
 def _hoja(corto, medida, filas, margen):
+    # 0.2.21 (Sofia): en hoja oficio salían de 6,8 × 4,5 cm y las encontró
+    # muy grandes; pidió 1 cm menos de ancho y alto máximo 3,4 cm: etiqueta
+    # fija de 5,8 × 3,4 cm, centrada en la hoja. El rollo no se toca.
     return {"tipo": "hoja", "corto": corto,
             "nombre": f"{corto} · {round(medida[0])} × {round(medida[1])} mm",
-            "pagina_ancho": medida[0], "pagina_alto": medida[1], "columnas": 3, "filas": filas, "margen": margen}
+            "pagina_ancho": medida[0], "pagina_alto": medida[1], "columnas": 3, "filas": filas,
+            "margen": margen, "etiqueta": (58.0, 34.0)}
 
 
 def _rollo(ancho, alto):
@@ -38,13 +42,28 @@ def _rollo(ancho, alto):
 
 
 PLANTILLAS = {
-    "carta": _hoja("Carta", _CARTA, 6, (6.5, 6.0)),
-    "oficio": _hoja("Oficio", _OFICIO, 7, (6.5, 6.0)),
-    "a4": _hoja("A4", _A4, 7, (5.0, 5.5)),
+    "carta": _hoja("Carta", _CARTA, 7, (6.5, 6.0)),
+    "oficio": _hoja("Oficio", _OFICIO, 9, (6.5, 6.0)),
+    "a4": _hoja("A4", _A4, 8, (5.0, 5.5)),
     "rollo_50x30": _rollo(50, 30),
     "rollo_58x40": _rollo(58, 40),
 }
 PLANTILLA_DEFECTO = "carta"
+
+# 0.2.21 (Sofia): en hoja se elige el alto de la etiqueta (ancho fijo
+# 5,8 cm). 2,3 cm calza en el porta precios del congelador (~2,5 cm) y
+# 3,4 cm es el alto máximo que pidió. En rollo no aplica.
+TAMANOS_HOJA = {
+    "alto_23": {"nombre": "Congelador · 2,3 cm de alto", "etiqueta": (58.0, 23.0)},
+    "alto_25": {"nombre": "2,5 cm de alto", "etiqueta": (58.0, 25.0)},
+    "alto_30": {"nombre": "3,0 cm de alto", "etiqueta": (58.0, 30.0)},
+    "alto_34": {"nombre": "3,4 cm de alto", "etiqueta": (58.0, 34.0)},
+}
+TAMANO_DEFECTO = "alto_34"
+
+
+def tamano_valido(clave):
+    return clave if clave in TAMANOS_HOJA else TAMANO_DEFECTO
 
 MAX_COPIAS_POR_PRODUCTO = 100
 MAX_ETIQUETAS_TOTAL = 1000

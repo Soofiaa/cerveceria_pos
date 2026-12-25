@@ -211,7 +211,9 @@ def _where_productos(q, incluir_inactivos, category_id, solo_stock_bajo, excluir
     if not incluir_inactivos:
         where.append("p.is_active=1")
     if excluir_comun:
-        where.append("p.name != 'Producto común'")
+        # Sin tildes ni mayúsculas: «Producto comun» también es el común
+        # (hallazgo Codex PR #89: se colaba en «Consultar precio»).
+        where.append("sin_tildes(p.name) != sin_tildes('Producto común')")
     if category_id == "":
         where.append("p.category_id IS NULL")
     elif category_id is not None:
