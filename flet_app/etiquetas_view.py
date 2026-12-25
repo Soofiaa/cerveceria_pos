@@ -62,7 +62,7 @@ def abrir(vista):
     elegidos = {}  # id -> copias (texto del campo)
     manuales = []  # 0.2.20: etiquetas escritas a mano [{etiqueta, copias}], sin producto
     datos = {}     # id -> lo que va en la etiqueta, tal como lo entrego la base
-    est = {"papel": None, "hoja": 0, "etiquetas": []}
+    est = {"papel": None, "hoja": 0, "etiquetas": [], "alto_mm": 34.0, "alto_ok": True}
 
     gris = ft.TextStyle(color=pv.MUTED)
     caja = dict(color=pv.TEXT, bgcolor=pv.WHITE, height=48, label_style=gris)
@@ -80,11 +80,12 @@ def abrir(vista):
     in_hoja = ft.Dropdown(
         label="Hoja o rollo", expand=True, **caja, value=core_config.plantilla_etiquetas(),
         options=[ft.DropdownOption(key=k, text=v["nombre"]) for k, v in etq.PLANTILLAS.items()])
-    # 0.2.21 (Sofia): alto de la etiqueta en hoja; «Congelador» (2,3 cm)
-    # calza en el porta precios del congelador. En rollo no aplica.
-    in_tamano = ft.Dropdown(
-        label="Alto de la etiqueta", expand=True, **caja, value=etq.TAMANO_DEFECTO,
-        options=[ft.DropdownOption(key=k, text=v["nombre"]) for k, v in etq.TAMANOS_HOJA.items()])
+    # 0.2.22 (Sofia): el alto se escribe libremente en cm; los atajos de
+    # 0.2.21 quedan como botones. En rollo no aplica.
+    in_tamano = ft.TextField(
+        label="Alto de la etiqueta (cm)", expand=True, value="3,4",
+        keyboard_type=ft.KeyboardType.NUMBER, **caja)
+    atajos_alto = ft.Row(spacing=6, tight=True)
     # Etiqueta manual: nombre y precio escritos a mano, sin crear producto.
     in_manual_nombre = ft.TextField(label="Nombre de la etiqueta manual", expand=True, **caja)
     in_manual_precio = ft.TextField(label="Precio manual", width=130,
@@ -147,6 +148,13 @@ def abrir(vista):
             est["etiquetas"] = calcular()
         except (ValueError, ApiError, SinConexion, PermissionError) as exc:
             est["etiquetas"], motivo = [], str(getattr(exc, "mensaje", exc))
+        est["alto_ok"] = True
+        if etq.PLANTILLAS[etq.plantilla_valida(in_hoja.value)]["tipo"] == "hoja":
+            try:
+                est["alto_mm"] = etq.parse_alto_etiqueta(in_tamano.value)
+            except ValueError as exc:
+                est["alto_ok"] = False
+                motivo = motivo or str(exc)
         if not motivo and in_impresora.value and est["papel"]:
             motivo = etiquetas_impresora.no_calza(in_impresora.value, est["papel"], in_hoja.value) or ""
         aviso.value = motivo
@@ -154,13 +162,13 @@ def abrir(vista):
         pintar_previa()
 
     def pintar_previa():
-        m, ets = medidas_de(in_hoja.value, est["papel"], in_tamano.value), est["etiquetas"]
+        m, ets = medidas_de(in_hoja.value, est["papel"], est["alto_mm"]), est["etiquetas"]
         hojas = paginar(ets, m) or [[]]
         est["hoja"] = max(0, min(est["hoja"], len(hojas) - 1))
         esc = min((alto_previa - 14) / m["pagina_alto"], (ANCHO_PREVIA - 20) / m["pagina_ancho"], 6.5)
         previa.content = dibujar_hoja(hojas[est["hoja"]], m, esc)
         es_hoja = m["tipo"] == "hoja"
-        in_tamano.visible = es_hoja
+        in_tamano.visible = atajos_alto.visible = es_hoja
         total = _n(len(ets), "etiqueta", "etiquetas")
         elegidos_txt = _n(len(elegidos), 'producto elegido', 'productos elegidos')
         if manuales:
@@ -176,7 +184,7 @@ def abrir(vista):
         cual.value = f"{'Hoja' if es_hoja else 'Etiqueta'} {est['hoja'] + 1} de {len(hojas)}"
         anterior.disabled, siguiente.disabled = est["hoja"] == 0, est["hoja"] == len(hojas) - 1
         al_100.visible = es_hoja
-        btn_imprimir.disabled = btn_pdf.disabled = not ets
+        btn_imprimir.disabled = btn_pdf.disabled = not ets or not est["alto_ok"]
         page.update()
 
     def visibles():
@@ -285,8 +293,19 @@ def abrir(vista):
         segun_impresora()
         refrescar(motivo)
 
+    def poner_alto(texto):
+        def handler(e):
+            in_tamano.value = texto
+            refrescar()
+        return handler
+    atajos_alto.controls = [ft.Text("Atajos:", color=pv.MUTED, size=12.5)] + [
+        ft.OutlinedButton(v["nombre"], on_click=poner_alto(
+            f"{v['etiqueta'][1] / 10:.1f}".replace(".", ",")), height=36)
+        for v in etq.TAMANOS_HOJA.values()]
+
     in_buscar.on_change = in_categoria.on_select = pintar_lista
-    in_hoja.on_select = in_tamano.on_select = lambda e: refrescar()
+    in_hoja.on_select = lambda e: refrescar()
+    in_tamano.on_change = lambda e: refrescar()
     in_impresora.on_select = al_elegir_impresora
 
     def confirmar():
@@ -324,11 +343,11 @@ def abrir(vista):
             return
         ets = est["etiquetas"]
         try:
-            etiquetas_impresora.imprimir(ets, in_impresora.value, in_hoja.value, in_tamano.value)
+            etiquetas_impresora.imprimir(ets, in_impresora.value, in_hoja.value, est["alto_mm"])
         except ValueError as exc:
             refrescar(str(exc))
             return
-        m = medidas_de(in_hoja.value, tamano=in_tamano.value)
+        m = medidas_de(in_hoja.value, tamano=est["alto_mm"])
         if m["tipo"] == "hoja":
             terminar(f"{_n(len(paginar(ets, m)), 'hoja enviada', 'hojas enviadas')} a «{in_impresora.value}».")
         else:
@@ -341,7 +360,7 @@ def abrir(vista):
         os.makedirs(carpeta, exist_ok=True)
         path = os.path.join(carpeta, f"etiquetas-{datetime.now():%Y%m%d-%H%M%S}.pdf")
         try:
-            generar_pdf_etiquetas(est["etiquetas"], in_hoja.value, path, est["papel"], in_tamano.value)
+            generar_pdf_etiquetas(est["etiquetas"], in_hoja.value, path, est["papel"], est["alto_mm"])
         except OSError as exc:
             refrescar(f"No se pudo guardar el PDF: {exc}")
             return
@@ -362,6 +381,7 @@ def abrir(vista):
         content=ft.Row([
             ft.Column([
                 ft.Row([in_impresora, in_hoja, in_tamano], spacing=10),
+                atajos_alto,
                 ft.Row([in_buscar, in_categoria], spacing=10),
                 ft.Text("Etiqueta manual (sin crear producto)", color=pv.TEXT, size=13,
                         weight=ft.FontWeight.BOLD),
