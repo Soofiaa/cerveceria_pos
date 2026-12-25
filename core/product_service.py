@@ -349,19 +349,6 @@ def find_product_by_exact_code_or_name(q: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def adjust_stock(product_id: int, delta: int) -> None:
-    """Suma 'delta' (puede ser negativo) al stock del producto."""
-    exigir_escritura()
-    session.exigir_admin()  # Fase W: cajero solo ve productos
-    core_config.exigir_inventario()
-    with get_conn() as con:
-        cur = con.cursor()
-        cur.execute("BEGIN IMMEDIATE")
-        if cur.execute("SELECT 1 FROM products WHERE id=?", (product_id,)).fetchone():
-            mover_stock(cur, product_id, int(delta), "ajuste", session.user_id(), motivo="Ajuste de stock")
-        con.commit()
-
-
 def list_low_stock_products(limit=None) -> List[Dict[str, Any]]:
     session.exigir_no_developer()
     """

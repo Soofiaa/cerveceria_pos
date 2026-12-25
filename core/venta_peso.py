@@ -32,10 +32,6 @@ def norm_sale_mode(value) -> str:
     return mode
 
 
-def es_peso(sale_mode) -> bool:
-    return sale_mode == PESO
-
-
 def total_peso(gramos: int, precio_kilo: int) -> int:
     """precio_kilo * gramos / 1000 con redondeo comercial (mitad hacia arriba)."""
     return (int(precio_kilo) * int(gramos) + 500) // 1000

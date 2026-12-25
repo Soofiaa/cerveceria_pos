@@ -59,7 +59,7 @@ $prohibidos = Get-ChildItem $release -Recurse -File -Force | Where-Object {
     # certifi\cacert.pem: certificados publicos de las CA (los usa requests), no un secreto.
     $_.FullName -notlike "*\site-packages\certifi\cacert.pem" -and (
     $_.Extension -in ".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".log", ".pem", ".key", ".lic" -or
-    $_.Name -in "config.json", "licencia.json", "reloj.json", "fail_list.txt", "AGENTS.md", "settings.local.json", ".env" -or
+    $_.Name -in "config.json", "licencia.json", "reloj.json", "AGENTS.md", "settings.local.json", ".env" -or
     $_.FullName -match '\\(respaldos|fotos|fotos_cache|\.claude|\.git)\\' -or
     $_.FullName -match '\\app\\(tests|docs|scripts|installer|ui)\\')
 }

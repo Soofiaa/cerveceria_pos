@@ -20,7 +20,7 @@ import fitz  # PyMuPDF, solo para regenerar; la app no lo usa
 from PIL import Image
 
 ANCHO = 1200
-CALIDAD = 51  # con más, las 26 páginas actuales pasan los 3,5 MB que admite test_ayuda
+CALIDAD = 48  # con más, las 26 páginas actuales pasan los 3,5 MB que admite test_ayuda
 
 
 def main():

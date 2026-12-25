@@ -7,7 +7,7 @@ from core import config as core_config
 from core import product_service as ps
 from core import propinas
 from core import session
-from core.venta_peso import line_total as _line_total, sql_line_total, total_parcial
+from core.venta_peso import line_total as _line_total, total_parcial
 from core.compras_service import mover_stock
 
 PAY_METHODS = ("efectivo", "credito", "debito", "transferencia", "fiado", "mixto")
@@ -1069,23 +1069,3 @@ def devolver_venta(sale_id: int, lineas: List[Dict[str, Any]], medio: str, motiv
         con.commit()
     return {"id": dev_id, "sale_id": int(sale_id), "monto_total": monto_total, "monto_deuda": monto_deuda,
             "reembolso": monto_total - monto_deuda, "medio": medio, "propina": propina}
-
-
-def ventas_por_rango(desde_iso: str, hasta_iso: str) -> List[Dict[str, Any]]:
-    with get_conn() as con:
-        cur = con.cursor()
-        cur.execute("""
-            SELECT id, created_at, subtotal, total, pay_method, status
-            FROM sales
-            WHERE DATE(created_at) BETWEEN DATE(?) AND DATE(?)
-            ORDER BY created_at DESC
-        """, (desde_iso, hasta_iso))
-        rows = cur.fetchall()
-        return [{
-            "id": r[0],
-            "created_at": r[1],
-            "subtotal": r[2],
-            "total": r[3],
-            "pay_method": r[4],
-            "status": r[5],
-        } for r in rows]

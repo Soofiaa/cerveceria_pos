@@ -85,14 +85,12 @@ class LocalBackend:
     # productos
     list_products = staticmethod(ps.list_products)
     count_products = staticmethod(ps.count_products)
-    list_low_stock_products = staticmethod(ps.list_low_stock_products)
     resumen_stock_bajo = staticmethod(ps.resumen_stock_bajo)
     list_categories = staticmethod(cats.list_categories)
     find_product_by_exact_code_or_name = staticmethod(ps.find_product_by_exact_code_or_name)
     get_product = staticmethod(ps.get_product)
     get_products = staticmethod(ps.get_products)
     shopping_list = staticmethod(ps.shopping_list)
-    productos_frecuentes = staticmethod(ps.productos_frecuentes)
 
     def export_products_csv(self, path):
         # Caja 1 local: lee su propia base. En caja adicional lo arma la
@@ -131,6 +129,7 @@ class LocalBackend:
     report_top_products = staticmethod(rs.top_products)
     report_devoluciones = staticmethod(rs.list_devoluciones)
     report_borrados = staticmethod(borrados_service.listar)
+    report_horas_dias = staticmethod(rs.horas_y_dias)
 
     # envases retornables (Fase AS): mismos nombres que RemoteBackend
     envases_de_ticket = staticmethod(ts.envases_de_ticket)

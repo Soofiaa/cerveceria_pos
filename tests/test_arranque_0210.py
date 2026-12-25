@@ -153,7 +153,7 @@ def test_antes_de_entrar_no_se_cargan_catalogo_ni_pantallas_que_no_se_ven(carpet
     for nombre in ("ProductosView", "ReportesView", "ConfigView", "ClientesView", "ComprasView", "MesasView"):
         real = getattr(app, nombre)
         monkeypatch.setattr(app, nombre, lambda *a, _r=real, _n=nombre, **k: (armadas.append(_n), _r(*a, **k))[1])
-    for nombre in ("productos_frecuentes", "list_categories", "report_summary", "list_items"):
+    for nombre in ("list_categories", "report_summary", "list_items"):
         real = getattr(app.LocalBackend, nombre)
         monkeypatch.setattr(app.LocalBackend, nombre,
                             lambda self, *a, _r=real, _n=nombre, **k: (pedidos.append(_n), _r(*a, **k))[1])

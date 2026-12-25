@@ -13,8 +13,6 @@ sesion de ESE hilo es la de quien llama (sesion_remota), nunca la de quien esta 
 
 import threading
 
-ROLES = ("admin", "cajero", "developer")
-
 # Usuario de la sesion, o None sin sesion iniciada.
 _actual = {"user": None}
 _hilo = threading.local()

@@ -399,7 +399,6 @@ def test_fiados_desactivados_bloquean_fiar_pero_no_abonar(temp_db, tmp_path, mon
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
     cid = fs.create_cliente("Rosa")
     _fiar(cid, 3000)
-    assert fs.hay_saldos_pendientes() is True
     core_config.save_config({**core_config.DEFAULT_CONFIG, "fiados_enabled": False})
     tid, _ = _ticket(1000)
     with pytest.raises(ValueError, match="desactivados"):
@@ -409,4 +408,3 @@ def test_fiados_desactivados_bloquean_fiar_pero_no_abonar(temp_db, tmp_path, mon
     # La deuda anterior sigue cobrable: abonar no se bloquea.
     fs.registrar_abono(cid, 3000, "tarjeta")
     assert fs.get_cliente(cid)["saldo"] == 0
-    assert fs.hay_saldos_pendientes() is False

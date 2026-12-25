@@ -4,7 +4,7 @@
 
 [project]
 name = "mi_pos"
-version = "0.2.18"
+version = "0.2.19"
 description = "Mi POS - punto de venta"
 # pywin32==308 solo tiene ruedas hasta Python 3.12; Flet empaqueta 3.14 por defecto.
 requires-python = ">=3.12,<3.13"
@@ -62,10 +62,9 @@ exclude = [
     "flet-spike",
     "Mi Pos Maqueta Interfaz Moderna",
     "dist",
-    # Fase AP: nada de desarrollo en el paquete (fail_list.txt trae rutas de otro PC).
+    # Fase AP: nada de desarrollo en el paquete.
     "docs",
     "scripts",
     "installer",
     "AGENTS.md",
-    "fail_list.txt",
 ]

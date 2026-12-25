@@ -158,20 +158,3 @@ def save_client_connection(server_url, api_token):
     cfg["api_token"] = token
     core_config.save_config(cfg, interno=True)
     return cfg["server_url"], token
-
-
-def save_caja_settings(mode=None, server_url=None, caja_number=None, caja_name=None):
-    """Guarda los campos pasados en config.json sin tocar el resto."""
-    cfg = dict(core_config.load_config())  # copia: load_config puede devolver DEFAULT_CONFIG
-    if mode is not None:
-        if mode not in MODES:
-            raise ValueError("Modo no valido.")
-        cfg["mode"] = mode
-    if server_url is not None:
-        cfg["server_url"] = normalize_url(server_url) or str(server_url).strip()
-    if caja_number is not None:
-        cfg["caja_number"] = _caja_number({"caja_number": caja_number})
-    if caja_name is not None:
-        cfg["caja_name"] = str(caja_name).strip()
-    core_config.save_config(cfg)
-    return cfg

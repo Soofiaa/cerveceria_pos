@@ -192,9 +192,3 @@ def historial(cliente_id: int) -> Dict[str, Any]:
         "reembolsos": [{"id": r[0], "fecha": r[1], "monto": int(r[2]), "medio": r[3],
                         "sale_id": r[4], "usuario": r[5]} for r in reembolsos],
     }
-
-
-def hay_saldos_pendientes() -> bool:
-    session.exigir_no_developer()
-    """True si algún cliente activo debe plata (para no esconder la pestaña)."""
-    return bool(list_clientes(solo_con_deuda=True))

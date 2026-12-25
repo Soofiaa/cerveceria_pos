@@ -201,20 +201,12 @@ def test_modo_por_defecto_es_server_y_el_numero_de_caja_1():
 
 
 @pytest.mark.parametrize("mode", ["standalone", "server", "client"])
-def test_los_tres_modos_se_guardan_y_se_leen(tmp_path, monkeypatch, mode):
+def test_los_tres_modos_se_leen(tmp_path, monkeypatch, mode):
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
-    multicaja.save_caja_settings(mode=mode, server_url="192.168.1.10", caja_number=2, caja_name="Barra")
+    core_config.save_config(dict(core_config.load_config(), mode=mode, server_url="192.168.1.10", caja_number=2, caja_name="Barra"))
     s = multicaja.get_caja_settings()
     assert s["mode"] == mode and s["server_url"] == "http://192.168.1.10:8780"
     assert (s["caja_number"], s["caja_name"]) == (2, "Barra")
-
-
-def test_guardar_modo_no_pisa_el_resto_de_la_config(tmp_path, monkeypatch):
-    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
-    core_config.save_config(dict(core_config.DEFAULT_CONFIG, business_name="Mi Local", theme="oscuro"))
-    multicaja.save_caja_settings(mode="client", server_url="10.0.0.5")
-    cfg = core_config.load_config()
-    assert cfg["business_name"] == "Mi Local" and cfg["theme"] == "oscuro" and cfg["mode"] == "client"
 
 
 @pytest.mark.parametrize(
@@ -232,10 +224,7 @@ def test_valores_raros_en_config_caen_a_los_defaults():
     assert (s["mode"], s["caja_number"], s["caja_name"]) == ("server", 1, "Caja 1")
 
 
-def test_modo_invalido_al_guardar_se_rechaza(tmp_path, monkeypatch):
-    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
-    with pytest.raises(ValueError):
-        multicaja.save_caja_settings(mode="nube")
+def test_direccion_de_la_caja_1_se_valida():
     assert multicaja.validate_client_url("") is not None
     assert multicaja.validate_client_url("192.168.1.10") is None
 

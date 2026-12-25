@@ -382,8 +382,6 @@ class VentaSinCaja1(ApiClient):
         self.al_cambiar(True)
 
     # ---------- tickets ----------
-    def es_ticket_local(self, tid):
-        return tid in self._locales
 
     def venta_basica(self, tid=None):
         return self.sin_caja1 or tid in self._locales
@@ -774,9 +772,6 @@ class VentaSinCaja1(ApiClient):
 
     def get_products(self, ids):
         return self._leer("get_products", ids)
-
-    def productos_frecuentes(self, limit=12):
-        return self._leer("productos_frecuentes", limit)
 
     def find_product_by_exact_code_or_name(self, q):
         return self._leer("find_product_by_exact_code_or_name", q)

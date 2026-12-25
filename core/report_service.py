@@ -125,9 +125,11 @@ def _devuelto_por_linea(cur, d1, d2) -> Dict[int, Any]:
 
 
 # SQL: (fecha, monto) de ventas vigentes en positivo y devoluciones en negativo, cada una en su fecha.
-# Sin la propina, que no es venta.
+# Sin la propina ni los depositos de envases, que no son venta: suma lo mismo que «Total vendido».
 _MOVIMIENTOS_SQL = """
-    SELECT created_at AS f, total - propina AS t FROM sales WHERE status <> 'anulada'
+    SELECT created_at AS f,
+           total - propina - COALESCE(deposito_envases, 0) + COALESCE(devolucion_envases, 0) AS t
+    FROM sales WHERE status <> 'anulada'
     UNION ALL
     SELECT creado_en AS f, propina - monto_total AS t FROM devoluciones
 """
@@ -329,55 +331,54 @@ def top_products(date_from, date_to, limit:int=10) -> List[Dict[str, Any]]:
             {"name": r[0] or "", "sale_mode": r[1], "qty": int(r[2] or 0), "revenue": int(r[3] or 0)}
             for r in cur.fetchall()
         ]
-        
-def daily_totals(date_from, date_to) -> List[Dict[str, Any]]:
-    """Devuelve totales por día en el rango (orden cronológico asc)."""
-    def _to_date_str(d) -> str:
-        if hasattr(d, "toString"):
-            return d.toString("yyyy-MM-dd")
-        return str(d)
 
+
+def daily_totals(date_from, date_to) -> List[Dict[str, Any]]:
+    """Totales por día con movimiento en el rango, del más antiguo al más nuevo."""
     d1, d2 = _to_date_str(date_from), _to_date_str(date_to)
     with get_conn() as con:
-        cur = con.cursor()
-        cur.execute(f"""
-            SELECT date(f) AS d, IFNULL(SUM(t),0) AS t
+        filas = con.execute(f"""
+            SELECT date(f) AS d, IFNULL(SUM(t),0)
             FROM ({_MOVIMIENTOS_SQL})
             WHERE date(f) BETWEEN ? AND ?
-            GROUP BY date(f)
-            ORDER BY d ASC
-        """, (d1, d2))
-        return [{"date": r[0], "total": int(r[1] or 0)} for r in cur.fetchall()]
+            GROUP BY d
+            ORDER BY d
+        """, (d1, d2)).fetchall()
+    return [{"date": r[0], "total": int(r[1] or 0)} for r in filas]
 
-def hourly_totals(day) -> List[Dict[str, Any]]:
-    """Totales por hora para un día (YYYY-MM-DD). Devuelve 0..23 con huecos en 0 si no hay ventas."""
-    d = day.toString("yyyy-MM-dd") if hasattr(day, "toString") else str(day)
-    # base vacía 0..23
+
+def hourly_totals(day, hasta=None) -> List[Dict[str, Any]]:
+    """Totales por hora de un día, o de todos los días hasta `hasta`. Siempre 0..23, en 0 si no hay ventas."""
+    d1 = _to_date_str(day)
     base = {f"{h:02d}": 0 for h in range(24)}
     with get_conn() as con:
-        cur = con.cursor()
-        cur.execute(f"""
+        for hh, tot in con.execute(f"""
             SELECT strftime('%H', f) AS hh, IFNULL(SUM(t),0)
             FROM ({_MOVIMIENTOS_SQL})
-            WHERE date(f)=?
+            WHERE date(f) BETWEEN ? AND ?
             GROUP BY hh
-            ORDER BY hh
-        """, (d,))
-        for hh, tot in cur.fetchall():
+        """, (d1, d1 if hasta is None else _to_date_str(hasta))):
             base[hh] = int(tot or 0)
     return [{"label": k, "total": v} for k, v in base.items()]
 
+
 def monthly_totals(date_from, date_to) -> List[Dict[str, Any]]:
     """Totales por mes (AAAA-MM) para el rango."""
-    def _to(d): return d.toString("yyyy-MM-dd") if hasattr(d, "toString") else str(d)
-    d1, d2 = _to(date_from), _to(date_to)
+    d1, d2 = _to_date_str(date_from), _to_date_str(date_to)
     with get_conn() as con:
-        cur = con.cursor()
-        cur.execute(f"""
+        filas = con.execute(f"""
             SELECT strftime('%Y-%m', f) AS ym, IFNULL(SUM(t),0)
             FROM ({_MOVIMIENTOS_SQL})
             WHERE date(f) BETWEEN ? AND ?
             GROUP BY ym
-            ORDER BY ym ASC
-        """, (d1, d2))
-        return [{"label": r[0], "total": int(r[1] or 0)} for r in cur.fetchall()]
+            ORDER BY ym
+        """, (d1, d2)).fetchall()
+    return [{"label": r[0], "total": int(r[1] or 0)} for r in filas]
+
+
+def horas_y_dias(date_from, date_to, user_id: Optional[int] = None) -> Dict[str, Any]:
+    """0.2.19: lo vendido en el rango por hora, por día y por mes. Cada lista suma el «Total vendido» de summary().
+    Solo admin, como summary()."""
+    session.exigir_admin_de(user_id)
+    return {"horas": hourly_totals(date_from, date_to), "dias": daily_totals(date_from, date_to),
+            "meses": monthly_totals(date_from, date_to)}

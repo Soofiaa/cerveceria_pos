@@ -29,31 +29,6 @@ def _normalizar(name: str) -> str:
     t = "".join(c for c in t if not unicodedata.combining(c))
     return " ".join(t.casefold().split())
 
-
-def get_category_id_or_create(name: str) -> int | None:
-    """Devuelve el id de la categoría con ese nombre (case-insensitive),
-    creándola si no existe."""
-    exigir_escritura()
-    session.exigir_admin()  # Fase W: cajero solo ve productos
-    name = (name or "").strip()
-    if not name:
-        return None
-    clave = _normalizar(name)
-    with get_conn() as con:
-        cur = con.cursor()
-        for cid, cname in cur.execute("SELECT id, name FROM categories"):
-            if _normalizar(cname) == clave:
-                return cid
-        try:
-            cur.execute("INSERT INTO categories (name) VALUES (?)", (name,))
-            con.commit()
-            return cur.lastrowid
-        except sqlite3.IntegrityError:
-            for cid, cname in cur.execute("SELECT id, name FROM categories"):
-                if _normalizar(cname) == clave:
-                    return cid
-            return None
-
 def list_categories() -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()

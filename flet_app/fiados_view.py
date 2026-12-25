@@ -285,7 +285,3 @@ class ClientesView(ft.Column):
         self._page.overlay.append(dlg)
         dlg.open = True
         self._update()
-
-
-# Nombre anterior, por si algo lo importa.
-FiadosView = ClientesView

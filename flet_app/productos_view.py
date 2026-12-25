@@ -22,7 +22,6 @@ import base64
 
 import flet as ft
 
-import base64
 from core import foto_service as fotos
 from core import product_service as ps
 from core import registro_errores
@@ -51,11 +50,6 @@ SURFACE2 = "#efe3f1"
 BORDER = "#e2d0e6"
 
 COMMON_PRODUCT_NAME = "Producto común"
-
-
-def _parse_money(txt):
-    """'$10.500', '10.500', '10,500' -> 10500; vacio o invalido -> 0."""
-    return parse_money(txt) or 0
 
 
 _parse_money_or_none = parse_money  # entero del texto, o None si esta vacio o tiene letras
@@ -1560,4 +1554,3 @@ class ProductosView(ft.Column):
         self._ask_confirm("Eliminar categoría",
                           f'¿Eliminar "{name}"? Sus productos quedarán sin categoría (no se borra ningún producto).',
                           do_delete)
-
