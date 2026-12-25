@@ -14,13 +14,16 @@ Reglas:
 - Los dialogos de aviso van en page.overlay y se quitan en on_dismiss.
 """
 
+import asyncio
 import csv
+import os
 from datetime import date, datetime, timedelta
 
 import flet as ft
 
 from core import config as core_config
 from core import licencia
+from flet_app import boletas as bol
 from flet_app.api_client import ApiError, SinConexion
 from flet_app.backend import LocalBackend, inventario_enabled
 from flet_app.envases_view import MOSTRAR_ENVASES
@@ -79,6 +82,11 @@ class ReportesView(ft.Column):
         self.backend = backend or LocalBackend()
         self._op_anular = {}  # {sale_id: Intencion}
         self.read_only = False  # Fase U: lo fija main() segun la licencia
+        self._seccion = "ventas"  # 0.2.13: subseccion visible de Reportes
+        self._lista_disponible = True
+        self._envases_disponible = False
+        self._detalle_botones = []  # Anular/Devolver del detalle abierto (solo lectura)
+        self._detalle_msg = None
         self.picker = ft.FilePicker()
 
         today = _vis(date.today())
@@ -115,6 +123,7 @@ class ReportesView(ft.Column):
                 ft.DataColumn(ft.Text("Acción")),
                 ft.DataColumn(ft.Text("Boleta")),
                 ft.DataColumn(ft.Text("Cobró")),
+                ft.DataColumn(ft.Text("Detalle")),
             ],
         )
         self.top_table = ft.DataTable(
@@ -144,10 +153,9 @@ class ReportesView(ft.Column):
         )
         # Fase AS: reporte de envases por tipo (cobrados, devueltos, fuera, monto de depósitos vigentes).
         self.envases_box = ft.Column([
-            ft.Divider(),
             ft.Text("Envases retornables", size=20, weight=ft.FontWeight.BOLD),
-            ft.Column([self.envases_table], scroll=ft.ScrollMode.AUTO),
-        ], visible=False)
+            ft.Column([self.envases_table], scroll=ft.ScrollMode.AUTO, expand=True),
+        ], expand=True, visible=False)
 
         self.btn_ver = ft.FilledButton("Ver", on_click=lambda e: self.load_data())
         self.btn_hoy = ft.OutlinedButton("Hoy", on_click=lambda e: self.set_rango("hoy"))
@@ -157,10 +165,9 @@ class ReportesView(ft.Column):
         self.lista_compras_container = ft.Column(spacing=10, expand=True)
         # Fase AN: la seccion entera se esconde con el inventario apagado.
         self.lista_compras_box = ft.Column([
-            ft.Divider(),
             ft.Row([ft.Text("Lista de compras", size=20, weight=ft.FontWeight.BOLD), self.btn_pdf], spacing=10),
             ft.Column([self.lista_compras_container], scroll=ft.ScrollMode.AUTO, expand=True),
-        ], expand=True)
+        ], expand=True, visible=False)
 
         self.cards = ft.Row(
             [
@@ -172,6 +179,33 @@ class ReportesView(ft.Column):
             ],
             spacing=14,
         )
+        # 0.2.13: subsecciones internas. Ventas es la principal y ocupa todo el
+        # ancho/alto util (antes ventas y mas vendidos compartian fila mitad y
+        # mitad, y turnos/lista empujaban desde abajo). Mas vendidos queda
+        # dentro de Ventas, compacto debajo del listado. Turnos, Lista de
+        # compras y Envases (escondidos) tienen su propia subseccion.
+        self.btn_secciones = {
+            clave: ft.FilledButton(
+                etiqueta, on_click=lambda e, c=clave: self._mostrar_seccion(c))
+            for clave, etiqueta in (("ventas", "Ventas"), ("turnos", "Turnos"),
+                                    ("lista", "Lista de compras"),
+                                    ("envases", "Envases retornables"))
+        }
+        self.btn_secciones["envases"].visible = False  # solo si hay envases que mostrar
+        self.ventas_box = ft.Column([
+            self.cards,
+            self.txt_medios,
+            self.txt_cuadre,
+            ft.Text("Ventas del rango", size=20, weight=ft.FontWeight.BOLD),
+            ft.Column([self.sales_table], scroll=ft.ScrollMode.AUTO, expand=True),
+            ft.Text("Productos más vendidos", weight=ft.FontWeight.BOLD),
+            ft.Column([self.top_table], scroll=ft.ScrollMode.AUTO, height=170),
+        ], expand=True, spacing=10)
+        self.turnos_box = ft.Column([
+            ft.Text("Turnos", size=20, weight=ft.FontWeight.BOLD),
+            ft.Column([ft.Row([self.turnos_table], scroll=ft.ScrollMode.AUTO)],
+                      scroll=ft.ScrollMode.AUTO, expand=True),
+        ], expand=True, visible=False)
         self.controls = [
             ft.Row([self.btn_hoy, self.btn_7dias, self.btn_mes], spacing=10),
             ft.Row(
@@ -188,39 +222,49 @@ class ReportesView(ft.Column):
                 spacing=10,
             ),
             self.msg,
-            self.cards,
-            self.txt_medios,
-            self.txt_cuadre,
-            ft.Row(
-                [
-                    ft.Column([ft.Text("Ventas del rango", weight=ft.FontWeight.BOLD),
-                               ft.Column([self.sales_table], scroll=ft.ScrollMode.AUTO, expand=True)],
-                              expand=True),
-                    ft.Column([ft.Text("Productos más vendidos", weight=ft.FontWeight.BOLD),
-                               ft.Column([self.top_table], scroll=ft.ScrollMode.AUTO, expand=True)],
-                              expand=True),
-                ],
-                spacing=20,
-                expand=True,
-                vertical_alignment=ft.CrossAxisAlignment.START,
-            ),
-            ft.Divider(),
-            ft.Text("Turnos", size=20, weight=ft.FontWeight.BOLD),
-            ft.Row([self.turnos_table], scroll=ft.ScrollMode.AUTO),
+            ft.Row(list(self.btn_secciones.values()), spacing=10),
+            self.ventas_box,
+            self.turnos_box,
             self.lista_compras_box,
             self.envases_box,
         ]
         self.apply_colors(colors)
+        self._aplicar_seccion()
+
+    # ---------- Subsecciones (0.2.13) ----------
+    def _mostrar_seccion(self, clave):
+        self._seccion = clave
+        self._aplicar_seccion()
+        self._page.update()
+
+    def _aplicar_seccion(self):
+        disponible = {"ventas": True, "turnos": True,
+                      "lista": self._lista_disponible, "envases": self._envases_disponible}
+        if not disponible.get(self._seccion, False):
+            self._seccion = "ventas"
+        self.ventas_box.visible = self._seccion == "ventas"
+        self.turnos_box.visible = self._seccion == "turnos"
+        self.lista_compras_box.visible = self._seccion == "lista"
+        self.envases_box.visible = self._seccion == "envases"
+        for clave, btn in self.btn_secciones.items():
+            btn.visible = disponible[clave]
+            activa = clave == self._seccion
+            btn.style = ft.ButtonStyle(
+                bgcolor=self.colors["primary"] if activa else self.colors["surface"],
+                color=self.colors["primary_text"] if activa else self.colors["text"])
 
     # ---------- Solo lectura (Fase U) ----------
     def set_read_only(self, value):
-        """Deshabilita Anular y Devolver. Ver, filtrar y exportar siguen disponibles."""
+        """Deshabilita Anular y Devolver (listado y detalle). Ver el detalle,
+        filtrar, imprimir/guardar comprobante y exportar siguen disponibles."""
         self.read_only = bool(value)
         for row in self.sales_table.rows or []:
             acciones = row.cells[3].content
             if isinstance(acciones, ft.Row):
                 for btn in acciones.controls:
                     btn.disabled = self.read_only
+        for btn in self._detalle_botones:
+            btn.disabled = self.read_only
 
     # ---------- Colores (se repintan al cambiar de tema) ----------
     def apply_colors(self, colors):
@@ -234,6 +278,8 @@ class ReportesView(ft.Column):
         self.btn_ver.style = ft.ButtonStyle(bgcolor=colors["primary"], color=colors["primary_text"])
         for tf in (self.in_desde, self.in_hasta):
             tf.color = colors["text"]
+        if hasattr(self, "btn_secciones"):
+            self._aplicar_seccion()
 
     def _card(self, title, value, color=None):
         return ft.Container(
@@ -352,7 +398,7 @@ class ReportesView(ft.Column):
         except (SinConexion, ApiError):
             envases = []
             self.msg.value = (self.msg.value + " · Sin conexión: no se pudieron leer los envases.").strip(" ·")
-        self.envases_box.visible = MOSTRAR_ENVASES and bool(envases)
+        self._envases_disponible = MOSTRAR_ENVASES and bool(envases)
         self.envases_table.rows = [
             ft.DataRow(cells=[
                 ft.DataCell(ft.Text(e["nombre"])),
@@ -366,8 +412,8 @@ class ReportesView(ft.Column):
 
         # Lista de compras
         self.lista_compras_container.controls = []
-        self.lista_compras_box.visible = inventario_enabled(self.backend)
-        if not self.lista_compras_box.visible:
+        self._lista_disponible = inventario_enabled(self.backend)
+        if not self._lista_disponible:
             pass
         elif getattr(self.backend, "is_remote", False):
             self.lista_compras_container.controls = [ft.Text("La lista de compras se genera en la Caja 1.")]
@@ -409,6 +455,7 @@ class ReportesView(ft.Column):
                         "Mostrando 100: exporta el PDF para ver la lista completa.",
                         color=self.colors["secondary"]))
 
+        self._aplicar_seccion()
         self._page.update()
 
     @staticmethod
@@ -518,7 +565,197 @@ class ReportesView(ft.Column):
             ], spacing=6, tight=True)))
         cells.append(ft.DataCell(ft.Text(self._dte_label(v.get("dte_estado")))))
         cells.append(ft.DataCell(ft.Text(v.get("user_nombre") or "—")))  # ventas antiguas: sin usuario
+        cells.append(ft.DataCell(ft.OutlinedButton(
+            "Detalle", on_click=lambda e, id=v["id"]: self._open_detalle(id))))
         return ft.DataRow(cells=cells)
+
+    # ---------- Detalle de una venta (0.2.13) ----------
+    _MEDIO_LABEL = {"efectivo": "Efectivo", "credito": "Tarjeta de crédito",
+                    "debito": "Tarjeta de débito", "tarjeta": "Tarjeta",
+                    "transferencia": "Transferencia", "fiado": "Fiado",
+                    "mixto": "Mixto", "dividido": "Dividido por monto"}
+
+    @classmethod
+    def _medio_texto(cls, d):
+        metodo = d.get("pay_method") or ""
+        if metodo == "mixto":
+            return (f"Mixto: efectivo {_fmt_money(d.get('monto_efectivo') or 0)} · "
+                    f"tarjeta {_fmt_money(d.get('monto_tarjeta') or 0)}")
+        if metodo == "dividido" and d.get("pagos"):
+            partes = []
+            for p in d["pagos"]:
+                txt = (f"Pagador {p['orden']}: {cls._MEDIO_LABEL.get(p['medio'], p['medio'])} "
+                       f"{_fmt_money(p['monto'])}")
+                if p.get("propina"):
+                    txt += f" (incluye propina {_fmt_money(p['propina'])})"
+                partes.append(txt)
+            return "Dividido por monto — " + " · ".join(partes)
+        return cls._MEDIO_LABEL.get(metodo, metodo or "—")
+
+    def _open_detalle(self, sale_id):
+        try:
+            d = self.backend.detalle_venta(sale_id)
+        except SinConexion:
+            self._show_message("Sin conexión con la Caja 1: no se puede leer el detalle de la venta.")
+            return
+        except (ApiError, ValueError, PermissionError) as exc:
+            self._show_message(str(exc))
+            return
+        c = self.colors["text"]
+        anulada = d.get("status") == "anulada"
+        lineas = [
+            ft.Text(f"{fmt_fecha_hora(d['created_at'])} · Cobró: {d.get('user_nombre') or '—'} · "
+                    f"Caja: {d.get('caja') or '—'}", color=c, width=560),
+            ft.Text("Estado: " + (f"Anulada el {fmt_fecha_hora(d['annulled_at'])}"
+                                  if anulada and d.get("annulled_at") else
+                                  "Anulada" if anulada else "Pagada"),
+                    color=self.colors["danger"] if anulada else c, width=560),
+        ]
+        if d.get("cliente_fiado_nombre"):
+            lineas.append(ft.Text(f"Cliente fiado: {d['cliente_fiado_nombre']}", color=c, width=560))
+        if d.get("dte_estado"):
+            boleta = f"Boleta DTE: {self._dte_label(d['dte_estado'])}"
+            if d.get("dte_folio"):
+                boleta += f" · folio {d['dte_folio']}"
+            lineas.append(ft.Text(boleta, color=c, width=560))
+        lineas.append(ft.Text("Productos", weight=ft.FontWeight.BOLD, color=c))
+        for i in d.get("items") or []:
+            modo = i.get("sale_mode") or "unidad"
+            txt = (f"{i['product_name']} — {fmt_qty(i['qty'], modo)} × "
+                   f"{_fmt_money(i['unit_price'])}{' /kg' if modo == 'peso' else ''} "
+                   f"= {_fmt_money(i['line_total'])}")
+            if i.get("descuento_linea"):
+                txt += f" (descuento de línea -{_fmt_money(i['descuento_linea'])})"
+            lineas.append(ft.Text(txt, color=c, width=560))
+        lineas.append(ft.Text(f"Subtotal: {_fmt_money(d.get('subtotal', 0))}", color=c))
+        if d.get("descuento"):
+            txt = f"Descuento: -{_fmt_money(d['descuento'])}"
+            if d.get("descuento_motivo"):
+                txt += f" ({d['descuento_motivo']})"
+            lineas.append(ft.Text(txt, color=c, width=560))
+        if d.get("propina"):
+            lineas.append(ft.Text(f"Propina: {_fmt_money(d['propina'])}", color=c))
+        if d.get("redondeo"):
+            signo = "+" if d["redondeo"] > 0 else "-"
+            lineas.append(ft.Text(f"Redondeo: {signo}{_fmt_money(abs(d['redondeo']))}", color=c))
+        if d.get("deposito_envases"):
+            lineas.append(ft.Text(f"Depósito envases: {_fmt_money(d['deposito_envases'])}", color=c))
+        if d.get("devolucion_envases"):
+            lineas.append(ft.Text(f"Devolución envases: -{_fmt_money(d['devolucion_envases'])}", color=c))
+        lineas.append(ft.Text(f"Total: {_fmt_money(d.get('total', 0))}",
+                              weight=ft.FontWeight.BOLD, color=c))
+        lineas.append(ft.Text(f"Medio de pago: {self._medio_texto(d)}", color=c, width=560))
+        # El recibido/vuelto no se guarda en la base (solo se conoce al cobrar):
+        # se dice tal cual en vez de inventar un monto.
+        if (d.get("pay_method") in ("efectivo", "mixto")
+                or any(p.get("medio") == "efectivo" for p in d.get("pagos") or [])):
+            lineas.append(ft.Text("Recibido/vuelto: no registrado.", color=self.colors["secondary"]))
+        lineas.append(ft.Text("Devoluciones", weight=ft.FontWeight.BOLD, color=c))
+        if d.get("devoluciones"):
+            for dev in d["devoluciones"]:
+                txt = (f"{fmt_fecha_hora(dev['creado_en'])} · {_fmt_money(dev['monto_total'])} · "
+                       f"{self._MEDIO_LABEL.get(dev['medio'], dev['medio'])}")
+                if dev.get("monto_deuda"):
+                    txt += f" · rebaja deuda {_fmt_money(dev['monto_deuda'])}"
+                if dev.get("motivo"):
+                    txt += f" · {dev['motivo']}"
+                lineas.append(ft.Text(txt, color=c, width=560))
+                lineas += [ft.Text(f"   {i['product_name']}: "
+                                   f"{fmt_qty(i['qty'], i.get('sale_mode') or 'unidad')} · "
+                                   f"{_fmt_money(i['monto'])}", color=self.colors["secondary"], width=560)
+                           for i in dev.get("items") or []]
+        else:
+            lineas.append(ft.Text("Sin devoluciones.", color=self.colors["secondary"]))
+        self._detalle_msg = ft.Text("", color=self.colors["secondary"], width=560)
+        lineas.append(self._detalle_msg)
+        dlg = ft.AlertDialog(
+            title=ft.Text(f"Venta #{d['id']}", color=c),
+            content=ft.Column(lineas, tight=True, scroll=ft.ScrollMode.AUTO, spacing=6),
+            bgcolor=self.colors["surface"],
+        )
+
+        def close(e=None):
+            dlg.open = False
+            self._page.update()
+
+        async def _imprimir(e=None):
+            await self._print_detalle(d["id"])
+
+        async def _guardar(e=None):
+            await self._save_detalle_pdf(d["id"], d.get("created_at"))
+
+        acciones = [
+            ft.OutlinedButton("Imprimir comprobante", on_click=_imprimir),
+            ft.OutlinedButton("Guardar comprobante", on_click=_guardar),
+        ]
+        self._detalle_botones = []
+        if not anulada:
+            btn_anular = ft.FilledButton(
+                "Anular", disabled=self.read_only,
+                style=ft.ButtonStyle(bgcolor=self.colors["danger"], color=ft.Colors.WHITE),
+                on_click=lambda e: (close(), self._confirm_annul(d["id"], d.get("total", 0))))
+            btn_devolver = ft.OutlinedButton(
+                "Devolver", disabled=self.read_only,
+                on_click=lambda e: (close(), self._open_devolucion(d["id"])))
+            self._detalle_botones = [btn_anular, btn_devolver]
+            acciones += self._detalle_botones
+        acciones.append(ft.TextButton("Cerrar", on_click=close,
+                                      style=ft.ButtonStyle(color=self.colors["primary"])))
+        dlg.actions = acciones
+
+        async def on_dismiss(e):
+            if dlg in self._page.overlay:
+                self._page.overlay.remove(dlg)
+            self._page.update()
+
+        dlg.on_dismiss = on_dismiss
+        self._page.overlay.append(dlg)
+        dlg.open = True
+        self._page.update()
+
+    def _detalle_aviso(self, texto, error=False):
+        if self._detalle_msg is not None:
+            self._detalle_msg.value = texto
+            self._detalle_msg.color = self.colors["danger"] if error else self.colors["secondary"]
+            self._page.update()
+        else:
+            self._show_message(texto)
+
+    async def _print_detalle(self, sale_id):
+        """Mismo patrón que print_sale de main.py, sin importar main (circular)."""
+        _cfg, boleta_cfg, _smtp = bol.load_settings()
+        try:
+            data = self.backend.receipt(sale_id)
+            await asyncio.to_thread(bol.print_receipt, data, boleta_cfg)
+        except Exception as exc:  # impresora/driver/cola: aviso claro, el detalle sigue abierto
+            self._detalle_aviso(f"No se pudo imprimir: {exc}", error=True)
+            return
+        self._detalle_aviso("Comprobante enviado a imprimir.")
+
+    async def _save_detalle_pdf(self, sale_id, created_at=None):
+        try:
+            path = await self.picker.save_file(
+                dialog_title="Guardar comprobante",
+                file_name=bol.nombre_archivo({"created_at": created_at or ""}),
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["pdf"],
+            )
+        except Exception as exc:
+            self._detalle_aviso(f"No se pudo abrir el diálogo para guardar: {exc}", error=True)
+            return
+        if not path:
+            return
+        _cfg, boleta_cfg, _smtp = bol.load_settings()
+        try:
+            data = self.backend.receipt(sale_id)
+            saved = bol.build_pdf(data, path=path, paper_mm=int(boleta_cfg.get("paper_mm") or 80))
+        except Exception as exc:
+            self._detalle_aviso(f"No se pudo guardar el comprobante: {exc}", error=True)
+            return
+        if not os.path.isfile(saved):
+            self._detalle_aviso(f"No se pudo guardar el comprobante en {path}.", error=True)
+            return
+        self._detalle_aviso(f"Comprobante guardado en {saved}")
 
     # ---------- Historial de turnos (Fase AI) ----------
     def _build_turno_row(self, t):

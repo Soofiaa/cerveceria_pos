@@ -299,7 +299,9 @@ def test_ui_cobro_fiado_crea_cliente_ahi_mismo(temp_db, tmp_path, monkeypatch):
     (juana,) = fs.list_clientes("Juana")
     assert juana["saldo"] == 2500 and juana["telefono"] == "+56911112222"
     assert ps.get_product(pid)["stock"] == 9
-    assert any("fiada" in str(getattr(d.content, "value", "")) for d in _abiertos(page))
+    assert _abiertos(page) == []  # 0.2.13: sin cuadro tras fiar
+    from tests.test_respuesta_perdida_ui import _texto
+    assert "fiada" in _texto(page.controls)
 
 
 def test_ui_cobro_fiado_existente_preseleccionado_y_exclusion(temp_db, tmp_path, monkeypatch):

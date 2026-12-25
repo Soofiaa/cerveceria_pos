@@ -627,3 +627,31 @@ def test_cambio_de_tema_no_toca_otros_datos_al_conservar_la_ventana(temp_db, cfg
     asyncio.run(_pestanas(page)["POS"].on_click(None))
     assert _search_input(page).value == "rub"
     assert page.window.maximized is True
+
+
+def test_cambio_de_tema_no_muestra_pos_entremedio(temp_db, cfg_file):
+    """0.2.13 (Sofia): cambiar el tema en Configuracion no pasa por POS."""
+    page = FakePage()
+    pos_main.main(page)
+    asyncio.run(_pestanas(page)["Configuración"].on_click(None))
+    view = _area(page).controls[0].content
+    view.in_name.value = "Sin guardar"
+    view._scroll = 320
+    vistas = []
+    update_real = page.update
+    def update_espia(*a, **k):
+        try:
+            area = _area(page)
+            contenido = area.controls[0].content if area.controls else None
+            vistas.append(type(contenido).__name__ if contenido is not None else "vacio")
+        except Exception:
+            vistas.append("sin-raiz")
+        return update_real(*a, **k)
+    page.update = update_espia
+    next(b for b in view.theme_row.controls if b.content == "Pétalo").on_click(None)
+    page.update = update_real
+    assert vistas and all(v == "ConfigView" for v in vistas), vistas
+    new_view = _area(page).controls[0].content
+    assert isinstance(new_view, ConfigView)
+    assert new_view.in_name.value == "Sin guardar"
+    assert new_view._scroll == 320

@@ -103,8 +103,9 @@ def test_fiar_a_cliente_existente_muestra_las_tres_deudas(pos):
     _correr(confirmar.on_click(None))
     assert fs.get_cliente(rosa)["saldo"] == 6500
     assert _ventas()[-1] == ("fiado", 2500, 0, 0, rosa)
-    aviso = _abiertos(page)[-1]
-    assert "fiada" in aviso.content.value and _boton(aviso, "Imprimir")  # ofrece comprobante como hoy
+    # 0.2.13: sin cuadro tras fiar; el aviso queda en la pantalla de venta.
+    assert _abiertos(page) == []
+    assert "fiada" in _texto(page.controls)
     assert _fiar_btn(page).visible is False  # ticket nuevo, vacio
 
 

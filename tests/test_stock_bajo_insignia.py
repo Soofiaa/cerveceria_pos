@@ -80,7 +80,7 @@ def test_insignia_se_actualiza_tras_venta(temp_db, tmp_path, monkeypatch):
     cobrar.on_click(None)
     dlg = _dialogs(page)[-1]
     recibido = next(c for c in dlg.content.controls if isinstance(c, ft.TextField)
-                    and c.label == "Monto recibido")
+                    and str(c.label).startswith("Monto recibido"))
     recibido.value = "1.000"
     recibido.on_change(None)
     asyncio.run(dlg.actions[1].on_click(None))

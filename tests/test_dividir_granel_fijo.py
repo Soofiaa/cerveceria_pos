@@ -203,7 +203,7 @@ def test_ui_caja_adicional_marca_todo_y_cobra(cliente):  # noqa: F811
     assert _find(dlg.content, lambda c: getattr(c, "value", None) == "Subcuenta: $1.000")
     _boton(dlg.content, "Cobrar subcuenta").on_click(None)
     cobro = _dialogs(page)[-1]
-    recibido = _find(cobro.content, lambda c: getattr(c, "label", None) == "Monto recibido")[0]
+    recibido = _find(cobro.content, lambda c: str(getattr(c, "label", "")).startswith("Monto recibido"))[0]
     recibido.value = "1.000"
     recibido.on_change(None)
     asyncio.run(cobro.actions[1].on_click(None))

@@ -49,7 +49,7 @@ def _abrir_cobro(page):
 
 
 def _campo(dlg, label):
-    return [c for c in _walk(dlg) if isinstance(c, ft.TextField) and c.label == label][0]
+    return [c for c in _walk(dlg) if isinstance(c, ft.TextField) and str(c.label).startswith(label)][0]
 
 
 def _radio_grupo(dlg):

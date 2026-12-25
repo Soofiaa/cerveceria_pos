@@ -341,9 +341,11 @@ def test_cobrar_en_la_caja_cliente_descuenta_stock_y_usa_el_id_del_servidor(clie
     recibido.on_change(None)
     asyncio.run(recibido.on_submit(None))
 
-    done = _dialogs(page)[-1]
-    assert done.title.value == "Venta cobrada" and "Venta 1 cobrada" in done.content.value
-    assert "Vuelto: $3.500" in done.content.value
+    # 0.2.13: sin cuadro tras cobrar; el aviso con el vuelto queda en pantalla.
+    assert _dialogs(page) == []
+    from tests.test_rendimiento import _controles
+    textos = [c.value for c in _controles(page.controls) if isinstance(c, ft.Text) and c.value]
+    assert any("Venta 1 cobrada" in t and "Vuelto: $3.500" in t for t in textos)
     assert ps.get_product(pid)["stock"] == 9               # lo decidio la Caja 1
     assert [r[0] for r in _ventas()] == [1]
     assert any(m == "POST" and p.endswith("/charge") for m, p in cliente.calls)

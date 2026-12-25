@@ -601,6 +601,10 @@ class ApiClient:
     def report_summary(self, date_from, date_to):
         return self._request("GET", "/api/reports/summary", params={"from": date_from, "to": date_to})
 
+    def detalle_venta(self, sale_id):
+        """Detalle de una venta para Reportes (0.2.13): solo admin, lo exige la Caja 1."""
+        return self._request("GET", f"/api/sales/{int(sale_id)}/detalle")
+
     def report_sales(self, date_from, date_to):
         return self._request("GET", "/api/reports/sales", params={"from": date_from, "to": date_to})
 

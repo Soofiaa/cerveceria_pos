@@ -605,7 +605,7 @@ def _textos(c):
 def _cobrar(page, recibido="5.000"):
     _cobrar_btn(page).on_click(None)
     (dlg,) = _dialogs(page)
-    campo = next(c for c in _controles(dlg) if isinstance(c, ft.TextField) and c.label == "Monto recibido")
+    campo = next(c for c in _controles(dlg) if isinstance(c, ft.TextField) and str(c.label).startswith("Monto recibido"))
     campo.value = recibido
     campo.on_change(None)
     asyncio.run(_boton(dlg, "Cobrar sin imprimir (F2)").on_click(None))
@@ -626,7 +626,9 @@ def test_pantalla_corte_vender_volver_y_sincronizar(pantalla, red, prods):
     assert copia._ahora().strftime("%H:") in aviso and "estimado" in aviso and "antigua" not in aviso
     assert not _cobrar_btn(page).disabled and "2.000" in _cobrar_btn(page).content.value
     _cobrar(page)
-    assert "guardada en esta caja" in _textos(_dialogs(page)[0]) and "Vuelto: $3.000" in _textos(_dialogs(page)[0])
+    # 0.2.13: sin cuadro tras cobrar; el aviso queda en la pantalla de venta.
+    assert _dialogs(page) == []
+    assert "guardada en esta caja" in _textos(page.controls[0]) and "Vuelto: $3.000" in _textos(page.controls[0])
     assert "1 venta por enviar" in _textos(_conn_bar(page))
     _cerrar_dialogos(page)
     red.alive = True

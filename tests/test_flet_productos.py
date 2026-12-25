@@ -339,32 +339,34 @@ def test_pos_grilla_solo_aparece_al_buscar(temp_db):
     main_col = content_area.controls[0]
     search_col = main_col.controls[0].content
     search_input = search_col.controls[0].controls[0]
-    grid_box = search_col.controls[3]
-    grid = grid_box.content
+    grid_box = search_col.controls[1]
+    grid_hint, grid_empty, _grid_info, grid = grid_box.content.controls
 
-    # Al abrir, con el buscador vacio, no se muestra ningun producto.
-    assert grid_box.visible is False
+    # 0.2.13: la zona de resultados tiene alto fijo y siempre esta (la barra
+    # no se mueve); con el buscador vacio no se muestra ningun producto.
+    assert grid_box.visible is True and grid_box.height == 96
+    assert grid.visible is False and grid_hint.visible is True
     assert grid.controls == []
 
-    # Al escribir aparecen solo las coincidencias.
+    # Al escribir aparecen solo las coincidencias, en la misma zona.
     search_input.value = "cerveza"
     search_input.on_change(None)
-    assert grid_box.visible is True
+    assert grid_box.height == 96 and grid.visible is True
     assert len(grid.controls) == 2
 
-    # Sin coincidencias: grilla oculta y aviso de "Sin resultados".
+    # Sin coincidencias: aviso de "Sin resultados" dentro de la misma zona.
     search_input.value = "xyzzy"
     search_input.on_change(None)
-    assert grid_box.visible is False
-    assert search_col.controls[2].visible is True
-    assert "xyzzy" in search_col.controls[2].value
+    assert grid_box.height == 96 and grid.visible is False
+    assert grid_empty.visible is True
+    assert "xyzzy" in grid_empty.value
 
-    # Tocar un resultado lo agrega, limpia el buscador y esconde la grilla.
+    # Tocar un resultado lo agrega y limpia el buscador; la zona queda.
     search_input.value = "negra"
     search_input.on_change(None)
     _click(grid.controls[0])
     assert search_input.value == ""
-    assert grid_box.visible is False
+    assert grid_box.visible is True and grid_box.height == 96
     from core import ticket_service as ts
     names = [i["product_name"] for t in ts.list_open_tickets() for i in ts.list_items(t["id"])]
     assert names == ["Cerveza Negra"]
@@ -395,12 +397,16 @@ def _cobrar_una_venta(tmp_path, monkeypatch, email_enabled, with_page=False):
     charge = _open_dialogs(page)[-1]
     recibido = next(
         c for c in charge.content.controls
-        if isinstance(c, ft.TextField) and c.label == "Monto recibido"
+        if isinstance(c, ft.TextField) and str(c.label).startswith("Monto recibido")
     )
     recibido.value = "5000"
     recibido.on_change(None)
     asyncio.run(recibido.on_submit(None))
 
+    # 0.2.13: tras cobrar no sale ningun cuadro; el comprobante se abre
+    # recien cuando la cajera toca «Último comprobante».
+    assert _open_dialogs(page) == []
+    _click(ultimo)
     if with_page:
         return _open_dialogs(page)[-1], ultimo, page
     return _open_dialogs(page)[-1], ultimo
@@ -408,9 +414,9 @@ def _cobrar_una_venta(tmp_path, monkeypatch, email_enabled, with_page=False):
 
 def test_cobro_ofrece_imprimir_comprobante_sin_correo_por_defecto(temp_db, tmp_path, monkeypatch):
     done, ultimo = _cobrar_una_venta(tmp_path, monkeypatch, email_enabled=False)
-    assert done.title.value == "Venta cobrada"
+    assert done.title.value == "Último comprobante"
     assert "Vuelto: $3.500" in done.content.value
-    assert [b.content for b in done.actions] == ["Guardar comprobante", "Imprimir", "Aceptar"]
+    assert [b.content for b in done.actions] == ["Guardar comprobante", "Imprimir", "Cerrar"]
     assert ultimo.visible is True
 
 
@@ -420,12 +426,17 @@ def test_cobro_ofrece_correo_si_esta_activado(temp_db, tmp_path, monkeypatch):
         "Guardar comprobante",
         "Imprimir",
         "Enviar por correo",
-        "Aceptar",
+        "Cerrar",
     ]
 
 
 def _avisos(page):
-    return [c.content.value for c in _open_dialogs(page)]
+    # 0.2.13: los avisos de venta/impresion viven en la pantalla de venta,
+    # no en un cuadro; se buscan entre todos los textos de la pagina.
+    from tests.test_rendimiento import _controles
+    textos = [c.value for c in _controles(page.controls)
+              if isinstance(c, ft.Text) and c.value]
+    return textos + [c.content.value for c in _open_dialogs(page)]
 
 
 def _cobrar_con_pagina(tmp_path, monkeypatch):
@@ -509,7 +520,7 @@ def test_imprimir_con_error_no_avisa_exito(temp_db, tmp_path, monkeypatch, error
     _click(_dialog_button(done, "Imprimir"))
 
     avisos = _avisos(page)
-    assert any(t.startswith("No se pudo imprimir:") for t in avisos)
+    assert any("No se pudo imprimir:" in t for t in avisos)
     assert not any("enviado a imprimir" in t for t in avisos)
 
 

@@ -93,7 +93,9 @@ def _caps(text, colors):
 class ConfigView(ft.Column):
     def __init__(self, page, colors, on_theme_change, on_saved, backend=None, licencia=None,
                  on_licencia_change=None, on_restaurado=None, on_llave=lambda: None):
-        super().__init__(expand=True, spacing=12, scroll=ft.ScrollMode.AUTO)
+        super().__init__(expand=True, spacing=12, scroll=ft.ScrollMode.AUTO,
+                         on_scroll=self._al_desplazar)
+        self._scroll = 0  # posicion, para no perderla al cambiar de tema
         self._on_restaurado = on_restaurado
         self._page = page
         self.colors = colors
@@ -1092,7 +1094,15 @@ class ConfigView(ft.Column):
             return
         if not files or not files[0].path:
             return
-        self.in_logo.value = files[0].path
+        try:
+            # 0.2.13: el logo se copia dentro de MiPOS; config guarda el
+            # nombre interno, no la ruta de Descargas.
+            self.in_logo.value = core_config.importar_logo(files[0].path)
+        except ValueError as exc:
+            self.msg.value = str(exc)
+            self.msg.color = self.colors["danger"]
+            self._page.update()
+            return
         self._refrescar_aviso_pendientes()
         self._page.update()
 
@@ -1556,9 +1566,13 @@ class ConfigView(ft.Column):
     _DTE_FIELDS = ("in_of_apikey", "in_dte_giro", "in_dte_comuna", "in_dte_sucur", "in_dte_acteco")
     _DTE_DROPS = ("dd_dte_proveedor", "dd_dte_ambiente")
 
+    def _al_desplazar(self, e):
+        self._scroll = getattr(e, "pixels", 0) or 0
+
     def snapshot(self):
         """Lo escrito (aun sin guardar), para no perderlo al cambiar de tema."""
         data = {n: getattr(self, n).value for n in self._FIELDS + self._DROPS}
+        data["_scroll"] = self._scroll
         if self._es_developer():  # la boleta solo viaja en sesión Developer
             data.update({n: getattr(self, n).value for n in self._DTE_FIELDS + self._DTE_DROPS})
             data["sw_dte"] = self.sw_dte.value
@@ -1587,6 +1601,7 @@ class ConfigView(ft.Column):
         self.sw_inventario.value = data.get("sw_inventario", self.sw_inventario.value)
         self.sw_propina.value = data.get("sw_propina", self.sw_propina.value)
         self.sw_rut.value = data.get("sw_rut", self.sw_rut.value)
+        self._scroll = data.get("_scroll", 0) or 0
         self._sync_dte_warning()
         self._sync_printer_visibility()
         self._sync_caja_visibility()

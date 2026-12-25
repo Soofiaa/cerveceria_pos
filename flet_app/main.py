@@ -201,6 +201,18 @@ def find_product(query):
     q = (query or "").strip()
     if not q:
         return "empty", None
+    if q.startswith("#"):
+        # 0.2.13 (Sofia): «#» + codigo busca SOLO por codigo exacto, sin
+        # distinguir mayusculas («#hue» encuentra el codigo HUE). El codigo
+        # guardado no lleva «#». Sin «#» la busqueda sigue como siempre.
+        codigo = q[1:].strip()
+        if not codigo:
+            return "none", None
+        exact = backend.find_product_by_exact_code_or_name(codigo)
+        if (exact is not None and not is_common_product(exact)
+                and (exact.get("barcode") or "").strip().lower() == codigo.lower()):
+            return "one", exact
+        return "none", None
     exact = backend.find_product_by_exact_code_or_name(q)
     if exact is not None and not is_common_product(exact):
         return "one", exact
@@ -219,6 +231,9 @@ def search_grid_products(query, limit=GRID_LIMIT):
     q = (query or "").strip()
     if not q:
         return [], 0
+    if q.startswith("#"):
+        kind, result = find_product(q)
+        return ([result], 1) if kind == "one" else ([], 0)
     matches = backend.list_products(q, limit=limit, excluir_comun=True)
     total = backend.count_products(q, excluir_comun=True)
     return matches, total
@@ -405,9 +420,14 @@ def find_empty_ticket(exclude_id=None):
 
 
 def cash_status(total, text):
-    """Estado del pago en efectivo: (puede_confirmar, mensaje)."""
+    """Estado del pago en efectivo: (puede_confirmar, mensaje).
+
+    0.2.13 (Sofia): el monto recibido es opcional. Vacio = pagaron el
+    minimo, o sea el total justo, vuelto $0. Con monto escrito se calcula
+    el vuelto como siempre, y si es menor que el total bloquea.
+    """
     if not (text or "").strip():
-        return False, ""
+        return True, f"Vuelto: {fmt_money(0)}"
     received = parse_price(text)
     if received >= total:
         return True, f"Vuelto: {fmt_money(received - total)}"
@@ -730,7 +750,9 @@ def main(page: ft.Page, restore=None, listo=None):
         # Fase AA: la cola de boletas pendientes se procesa al partir (nunca bloquea).
         threading.Thread(target=core_dte.procesar_cola, daemon=True).start()
 
-    current_view = {"name": "pos"}
+    # 0.2.13: al reconstruir por tema se parte en la vista restaurada, no en
+    # POS: partir en POS y corregir al final mostraba POS medio segundo.
+    current_view = {"name": restore.get("view") or "pos"}
     carga_inicial = {"pendiente": True}  # ticket y su total: recien con sesion
     stock_bajo_state = {"n": 0, "critico": False}  # insignia en Productos, sin popup
 
@@ -764,8 +786,16 @@ def main(page: ft.Page, restore=None, listo=None):
     lector = LectorRafaga()
     grid_info = ft.Text("", color=MUTED, size=12, visible=False)
     grid_empty = ft.Text("", color=MUTED, visible=False)
-    # La grilla solo se ve mientras hay texto en el buscador.
-    grid_box = ft.Container(content=grid, height=170, visible=False)
+    # 0.2.13: la zona de resultados tiene alto FIJO y siempre esta. Antes la
+    # grilla aparecia y desaparecia segun el texto: la tarjeta de busqueda
+    # crecia y se achicaba, el ticket se movia y en el local sentian que la
+    # barra «se movia / desaparecia» al hacer clic en otro lado. Ahora la
+    # barra queda siempre en el mismo lugar y nada se mueve al buscar.
+    grid_hint = ft.Text("Escanea un código o escribe el nombre o el código del producto.",
+                        color=MUTED, size=13)
+    grid_box = ft.Container(
+        content=ft.Column([grid_hint, grid_empty, grid_info, grid], spacing=2, expand=True),
+        height=96, visible=True)
     def _head(text, numeric=False):
         return ft.DataColumn(
             ft.Text(text.upper(), size=11, weight=ft.FontWeight.W_800, color=MUTED),
@@ -831,6 +861,25 @@ def main(page: ft.Page, restore=None, listo=None):
     stock_bar = ft.Container(
         content=stock_text, bgcolor=WARN_BG, padding=10, border_radius=10, visible=False
     )
+    # 0.2.13: aviso de la venta recien cobrada (vuelto incluido) SIN cuadro que
+    # cerrar: queda a la vista en la pantalla de venta y la cajera sigue con el
+    # siguiente cliente. Se reemplaza en la proxima venta o se cierra con la X.
+    venta_aviso_text = ft.Text("", color=TEXT, weight=ft.FontWeight.W_600, expand=True)
+    venta_aviso = ft.Container(
+        content=ft.Row(
+            [ft.Icon(ft.Icons.CHECK_CIRCLE, color=PRIMARY, size=20), venta_aviso_text,
+             ft.IconButton(ft.Icons.CLOSE, icon_size=18, tooltip="Cerrar aviso",
+                           on_click=lambda e: _cerrar_venta_aviso())],
+            spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=SURFACE2, border=ft.Border.all(1, BORDER),
+        padding=ft.Padding.only(left=10, right=2, top=4, bottom=4),
+        border_radius=10, visible=False,
+    )
+
+    def _cerrar_venta_aviso():
+        venta_aviso.visible = False
+        page.update()
     # Fase AS: envases retornables del ticket (depositos por linea y devoluciones del ticket).
     envases_col = ft.Column(spacing=6, tight=True)
     neto_aviso = ft.Text(NETO_NEGATIVO_MSG, color=ERROR, size=13, visible=False)
@@ -1187,7 +1236,7 @@ def main(page: ft.Page, restore=None, listo=None):
         return any(isinstance(c, ft.AlertDialog) and c.open for c in page.overlay)
 
     async def focus_search():
-        if any_dialog_open():
+        if any_dialog_open() or current_view["name"] != "pos":
             return
         try:
             await search_input.focus()
@@ -1195,6 +1244,30 @@ def main(page: ft.Page, restore=None, listo=None):
             # El foco es best-effort: si el control no esta visible, no
             # tiene que romper el flujo (tambien lo usan los tests).
             pass
+
+    def _search_blur(e=None):
+        """0.2.13: clic en otro lado no deja la barra muerta.
+
+        El lector escribe donde esta el cursor: si el foco se va de la barra,
+        escanear no agrega nada y parece que la barra desaparecio. Al perder
+        el foco vuelve solo, salvo que haya un dialogo abierto, se este en
+        otra pantalla o la cajera este escribiendo en otro campo (descuento).
+        Se espera un instante para que el clic que saco el foco termine.
+        """
+        async def volver():
+            await asyncio.sleep(0.15)
+            if escribiendo:
+                return
+            await focus_search()
+
+        run_task = getattr(page, "run_task", None)
+        if run_task is not None:
+            try:
+                run_task(volver)
+            except Exception:
+                pass
+
+    search_input.on_blur = _search_blur
 
     def open_dialog(dlg):
         # on_dismiss llega cuando Flutter termina de cerrar el dialogo (por
@@ -2116,11 +2189,12 @@ def main(page: ft.Page, restore=None, listo=None):
         if firma != grilla_pintada["firma"]:
             grilla_pintada["firma"] = firma
             grid.controls = [card(p) for p in shown]
-        grid_box.visible = bool(shown)
-        # Con pocos resultados basta una fila; si no, dos filas con scroll. Con fotos, tarjetas altas.
+        # Alto fijo siempre (0.2.13): los resultados se desplazan dentro de su
+        # zona; la barra y el ticket no se mueven. Sin resultados, la pista.
+        grid_box.visible = True
+        grid.visible = bool(shown)
+        grid_hint.visible = not shown
         grid.child_aspect_ratio = 1.1 if fotos_de else 2.1
-        fila = 180 if fotos_de else 82
-        grid_box.height = fila if len(shown) <= 3 else fila * 2 + 6
         # Siempre bool: con None Flet no manda el valor y la ventana dibuja el aviso.
         sin_conexion = backend.is_remote and not conn["online"]
         grid_empty.visible = total_matches == 0 and bool(
@@ -2130,6 +2204,8 @@ def main(page: ft.Page, restore=None, listo=None):
             grid_empty.value = error_busqueda
         elif sin_conexion:
             grid_empty.value = "Sin conexión con la Caja 1. Toca Reintentar arriba."
+        elif q.startswith("#"):
+            grid_empty.value = f'Código no encontrado: {q}. Revisa el código después del #.'
         elif q:
             grid_empty.value = f'Sin resultados para "{q}". Revisa el código o crea el producto en Productos.'
         grid_info.visible = total_matches > GRID_LIMIT
@@ -2297,7 +2373,10 @@ def main(page: ft.Page, restore=None, listo=None):
             # Código inexistente: aviso claro y campo limpio para el siguiente.
             search_input.value = ""
             refresh_grid()
-            if " " in q or backend.is_remote or read_only() or not core_session.es_admin():
+            if q.strip().startswith("#"):
+                # «#» + codigo inexistente: aviso claro, nunca crear por accidente.
+                show_message(f"Código no encontrado: {q.strip()}. Revisa el código después del #.")
+            elif " " in q or backend.is_remote or read_only() or not core_session.es_admin():
                 show_message(f"No encontrado: {q}. Revisa el código o búscalo por nombre.")
             else:
                 offer_create_with_code(q)
@@ -2492,23 +2571,27 @@ def main(page: ft.Page, restore=None, listo=None):
     def receipt_for(sale_id, received):
         return backend.receipt(sale_id, received)
 
-    async def print_sale(sale_id, received, aviso=None):
-        """Imprime. Con `aviso` (la ventana «Venta cobrada») lo dice ahi: otra ventana taparia el vuelto."""
+    async def print_sale(sale_id, received):
+        """Imprime sin frenar la venta siguiente (0.2.13).
+
+        Si la impresora falla, el aviso queda en la pantalla de venta (no un
+        cuadro que cerrar) y dice donde reintentar: «Último comprobante» o
+        Reportes > Ventas > detalle de la venta.
+        """
         _cfg, boleta_cfg, _smtp = bol.load_settings()
         try:
             data = receipt_for(sale_id, received)
             await asyncio.to_thread(bol.print_receipt, data, boleta_cfg)
-        except bol.BoletaError as exc:
-            show_message(f"No se pudo imprimir: {exc}")
-            return
-        except Exception as exc:  # driver o cola de impresion de Windows
-            show_message(f"No se pudo imprimir: {exc}")
-            return
-        if aviso is None:
-            show_message("Comprobante enviado a imprimir.")
-        else:
-            aviso.content.value += "\n\nComprobante enviado a imprimir."
+        except Exception as exc:  # BoletaError, driver o cola de impresion de Windows
+            venta_aviso_text.value = (venta_aviso_text.value + " " +
+                f"No se pudo imprimir: {exc} La venta quedó registrada; "
+                "reintenta desde «Último comprobante» o en Reportes, en el detalle de la venta.").strip()
+            venta_aviso.visible = True
             page.update()
+            return
+        venta_aviso_text.value = (venta_aviso_text.value + " Comprobante enviado a imprimir.").strip()
+        venta_aviso.visible = True
+        page.update()
 
     # FilePicker es un Service: al construirlo se registra solo en la pagina
     # (no va en page.overlay). save_file es async: quien lo llama debe ser
@@ -2612,15 +2695,23 @@ def main(page: ft.Page, restore=None, listo=None):
         ]
         open_dialog(dlg)
 
-    def show_sale_done(sale_id, summary, received, titulo="Venta cobrada"):
-        """Aviso de venta cobrada con opciones de comprobante.
+    def registrar_venta_cobrada(sale_id, summary, received, titulo="Venta cobrada"):
+        """0.2.13: tras cobrar NO sale ningun cuadro que haya que cerrar.
 
-        Aceptar tiene el foco: Enter cierra y la cajera sigue escaneando.
-        Queda guardada como "ultimo comprobante" para reimprimir o enviar
-        despues, si la cajera cerro el aviso sin hacerlo.
+        El resumen (con el vuelto) queda en el aviso de la pantalla de venta y
+        el foco vuelve a la barra de busqueda para el siguiente cliente. La
+        venta queda como "ultimo comprobante" por si hay que imprimir o
+        guardar el comprobante despues (boton en la columna derecha, y en
+        Reportes > Ventas > detalle para el admin).
         """
         last_sale.update(sale_id=sale_id, summary=summary, received=received, titulo=titulo)
         last_receipt_btn.visible = True
+        venta_aviso_text.value = summary
+        venta_aviso.visible = True
+        page.update()
+
+    def abrir_ultimo_comprobante(sale_id, summary, received, titulo="Último comprobante"):
+        """Comprobante de la ultima venta, solo cuando la cajera lo pide."""
         dlg = ft.AlertDialog(
             title=ft.Text(titulo, color=TEXT),
             content=ft.Text(summary, color=TEXT),
@@ -2653,7 +2744,7 @@ def main(page: ft.Page, restore=None, listo=None):
                               style=ft.ButtonStyle(color=PRIMARY))
             )
         actions.append(
-            ft.FilledButton("Aceptar", autofocus=True, on_click=lambda e: close_dialog(dlg),
+            ft.FilledButton("Cerrar", autofocus=True, on_click=lambda e: close_dialog(dlg),
                             style=_state_style(PRIMARY, PRIMARY_TEXT, radius=10))
         )
         dlg.actions = actions
@@ -2837,11 +2928,11 @@ def main(page: ft.Page, restore=None, listo=None):
                 deshabilitados=({op[0] for op in opciones if op[0] != "efectivo"}
                                 if neto_negativo else ()))
             recibido = ft.TextField(
-                label="Monto recibido",
+                label="Monto recibido (opcional)",
                 autofocus=True,
                 color=TEXT,
                 label_style=ft.TextStyle(color=MUTED),
-                hint_text="Ej: 1.000",
+                hint_text="Si pagaron justo, déjalo vacío",
                 hint_style=ft.TextStyle(color=MUTED),
                 bgcolor=WHITE,
                 border=_outline(),
@@ -3005,6 +3096,8 @@ def main(page: ft.Page, restore=None, listo=None):
                 propina = max(0, parse_price(propina_campo.value)) if propina_on and method != "fiado" else 0
                 neto += propina
                 _redondeo, neto = cobro_preview(neto, method)
+                if method == "efectivo" and not (recibido.value or "").strip():
+                    received = neto  # 0.2.13: vacio = pagaron el minimo (total justo, vuelto $0)
                 if confirmar_btn.disabled or descuento is None or (method == "efectivo" and received < neto):
                     # Enter con monto insuficiente: Flutter saca el foco del
                     # campo al enviar; se devuelve para que siga escribiendo.
@@ -3111,13 +3204,14 @@ def main(page: ft.Page, restore=None, listo=None):
                 else:
                     descuentos_ticket.pop(tid, None)
                     after_charge(mesa)
-                aviso = show_sale_done(
+                registrar_venta_cobrada(
                     sale_id,
                     charge_summary(sale_id, method, received - neto, sale_warnings),
                     received if method == "efectivo" else None,
                 )
                 if state.get("imprimir"):
-                    await print_sale(sale_id, received if method == "efectivo" else None, aviso)
+                    await print_sale(sale_id, received if method == "efectivo" else None)
+                await focus_search()
 
             async def confirmar_e_imprimir(e):
                 await confirmar(e, imprimir=True)
@@ -3269,7 +3363,7 @@ def main(page: ft.Page, restore=None, listo=None):
                 set_online()
             descuentos_ticket.pop(tid, None)
             after_charge(ticket_actual.get("table_name"))
-            show_sale_done(sale_id, charge_summary(sale_id, "fiado", 0, sale_warnings), None, "Venta fiada")
+            registrar_venta_cobrada(sale_id, charge_summary(sale_id, "fiado", 0, sale_warnings), None, "Venta fiada")
 
         confirmar_btn.on_click = confirmar
 
@@ -3589,7 +3683,8 @@ def main(page: ft.Page, restore=None, listo=None):
                 set_online()
             descuentos_ticket.pop(tid, None)
             after_charge(mesa)
-            show_sale_done(sale_id, charge_summary(sale_id, "dividido", 0, sale_warnings), None)
+            registrar_venta_cobrada(sale_id, charge_summary(sale_id, "dividido", 0, sale_warnings), None)
+            await focus_search()
 
         agregar(refrescar=False)
         agregar(refrescar=False)
@@ -3665,13 +3760,12 @@ def main(page: ft.Page, restore=None, listo=None):
         ),
     )
 
-    # Tarjeta de busqueda + grilla de productos.
+    # Tarjeta de busqueda + grilla de productos. Alto fijo (0.2.13): la barra
+    # queda siempre en el mismo lugar, se busque o no.
     search_card = _card(
         ft.Column(
             [
                 ft.Row([search_input]),
-                grid_info,
-                grid_empty,
                 grid_box,
             ],
             spacing=10,
@@ -3725,6 +3819,7 @@ def main(page: ft.Page, restore=None, listo=None):
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
                 conn_bar,
+                venta_aviso,
                 stock_bar,
                 envases_box,
                 neto_aviso,
@@ -3766,13 +3861,14 @@ def main(page: ft.Page, restore=None, listo=None):
             color={ft.ControlState.DISABLED: DISABLED_TEXT, ft.ControlState.DEFAULT: PRIMARY}),
     )
 
-    # Reabre el aviso de la ultima venta para imprimir o enviar el comprobante.
+    # Comprobante de la ultima venta, solo si la cajera lo pide (0.2.13: ya no
+    # sale solo tras cobrar).
     last_receipt_btn = ft.TextButton(
         "Último comprobante",
         icon=ft.Icons.RECEIPT_LONG,
         visible=False,
-        on_click=lambda e: show_sale_done(
-            last_sale["sale_id"], last_sale["summary"], last_sale["received"], last_sale["titulo"]
+        on_click=lambda e: abrir_ultimo_comprobante(
+            last_sale["sale_id"], last_sale["summary"], last_sale["received"]
         ),
         style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
     )
@@ -3999,8 +4095,9 @@ def main(page: ft.Page, restore=None, listo=None):
             "licencia": licencia_state["r"],
         }
         # Los dialogos abiertos se pierden (pertenecen a la interfaz vieja).
+        # No se limpia page.controls: main() reemplaza la raiz de una vez,
+        # sin blanco ni paso por POS (0.2.13).
         page.overlay.clear()
-        page.controls.clear()
         main(page, restore=state)
 
     def on_config_saved(cfg):
@@ -4011,6 +4108,11 @@ def main(page: ft.Page, restore=None, listo=None):
         brand_name.value = brand_name.tooltip = new_name
         ajustar_barra("nombres")
         brand_initial.value = (new_name[:1] or "M").upper()
+        _b64 = core_config.logo_b64(cfg)
+        brand_logo.visible = bool(_b64)
+        brand_initial.visible = not _b64
+        if _b64:
+            brand_logo.src = f"data:image/png;base64,{_b64}"
         nav_mes_btn.visible = tables_mode_on()
         sync_modo()
         nav_com_btn.visible = core_session.es_admin() and inventario_on(refrescar=True)
@@ -4513,6 +4615,20 @@ def main(page: ft.Page, restore=None, listo=None):
     brand_initial = ft.Text(
         (business_name[:1] or "M").upper(), color=PRIMARY_TEXT, weight=ft.FontWeight.W_800, size=15
     )
+    # 0.2.13: con logo configurado, la cabecera muestra el logo en el cuadrado
+    # (mismo tamano, sin deformar); sin logo o corrupto, la letra inicial.
+    _logo_b64 = core_config.logo_b64(cfg)
+    if not _logo_b64 and backend.is_remote:
+        try:
+            _logo_b64 = backend.config().get("logo_b64") or ""
+        except Exception:
+            _logo_b64 = ""
+    brand_logo = ft.Image(
+        src=f"data:image/png;base64,{_logo_b64}" if _logo_b64 else "data:image/png;base64,iVBORw0KGgo=",
+        width=36, height=36, fit=ft.BoxFit.CONTAIN, visible=bool(_logo_b64),
+    )
+    if _logo_b64:
+        brand_initial.visible = False
     brand_name = ft.Text(business_name, size=16, weight=ft.FontWeight.BOLD, color=TEXT, max_lines=1,
                          overflow=ft.TextOverflow.ELLIPSIS, tooltip=business_name)
     brand_sub = ft.Text("Punto de venta", size=11.5, color=MUTED)
@@ -4521,12 +4637,13 @@ def main(page: ft.Page, restore=None, listo=None):
     brand = ft.Row(
         [
             ft.Container(
-                brand_initial,
+                ft.Stack([brand_initial, brand_logo], width=36, height=36),
                 width=36,
                 height=36,
-                bgcolor=PRIMARY,
+                bgcolor=PRIMARY if not _logo_b64 else WHITE,
                 border_radius=9,
                 alignment=ft.Alignment.CENTER,
+                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
             ),
             ft.Column(
                 [brand_name, brand_sub, brand_user],
@@ -4589,10 +4706,16 @@ def main(page: ft.Page, restore=None, listo=None):
             spacing=0,
         )
     )
-    if listo is None:
+    if restore and restore.get("view") and restore["view"] != "pos" \
+            and core_session.actual() is not None:
+        # La vista restaurada (p. ej. Configuracion al cambiar el tema) se
+        # aplica ANTES de pintar: nunca se ve POS entremedio.
+        apply_view(restore["view"])
+    if listo is None and not restore:
         page.add(raiz)
     else:
         # Sin pintar todavia: sale «Abriendo Mi POS…» y entran juntos la app y el ingreso.
+        # Al reconstruir por tema tambien: reemplazo atomico, sin blanco ni POS.
         page.controls[:] = [raiz]
 
     # Si la Caja 1 esta apagada al abrir, la caja cliente abre igual y muestra
@@ -4620,6 +4743,18 @@ def main(page: ft.Page, restore=None, listo=None):
         last_receipt_btn.visible = bool(last_sale)
         if restore.get("view") and restore["view"] != "pos" and not _sin_sesion:
             apply_view(restore["view"])
+            if restore["view"] == "config" and "config" in vistas:
+                # Volver a la posicion en Configuracion donde estaba.
+                pos = getattr(vistas["config"], "_scroll", 0) or 0
+                if pos:
+                    async def _volver_posicion(v=vistas["config"], p=pos):
+                        try:
+                            await v.scroll_to(offset=p, duration=0)
+                        except Exception:
+                            pass
+                    run_task = getattr(page, "run_task", None)
+                    if run_task is not None:
+                        run_task(_volver_posicion)
         page.update()
     elif inicio_en_mesas() and not _sin_sesion:
         apply_view("mesas")  # Fase AK: el local abre en el salon

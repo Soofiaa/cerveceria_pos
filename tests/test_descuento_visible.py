@@ -176,7 +176,7 @@ def test_cobro_hereda_sin_duplicar_y_limpia_tras_venta(temp_db, tmp_path, monkey
     assert any("Subtotal $3.000" in t and "Descuento -$300" in t and "Total $2.700" in t
                for t in textos)
     recibido = next(c for c in dlg.content.controls if isinstance(c, ft.TextField)
-                    and c.label == "Monto recibido")
+                    and str(c.label).startswith("Monto recibido"))
     recibido.value = "2.700"
     recibido.on_change(None)
     assert dlg.actions[1].disabled is False
@@ -219,7 +219,7 @@ def test_cajero_sin_pin_no_cobra_y_con_pin_autoriza(temp_db, tmp_path, monkeypat
     dlg = _dialogs(page)[-1]
     _sin_controles_descuento(dlg)  # el PIN ya va en la tarjeta, no en el cuadro
     recibido = next(c for c in dlg.content.controls if isinstance(c, ft.TextField)
-                    and c.label == "Monto recibido")
+                    and str(c.label).startswith("Monto recibido"))
     recibido.value = "2.700"
     recibido.on_change(None)
     assert dlg.actions[1].disabled is False
@@ -274,7 +274,7 @@ def test_dividir_por_consumo_monto_fijo_no_se_aplica_dos_veces(temp_db, tmp_path
     textos = _sin_controles_descuento(cobro)
     assert any("Descuento -$500" in t for t in textos)
     recibido = next(c for c in cobro.content.controls if isinstance(c, ft.TextField)
-                    and c.label == "Monto recibido")
+                    and str(c.label).startswith("Monto recibido"))
     recibido.value = "2.500"
     recibido.on_change(None)
     asyncio.run(cobro.actions[1].on_click(None))
@@ -297,7 +297,7 @@ def test_cajero_sin_pin_cuadro_bloqueado_con_mensaje(temp_db, tmp_path, monkeypa
     textos = _sin_controles_descuento(dlg)
     assert any("tarjeta Descuento" in t for t in textos)
     recibido = next(c for c in dlg.content.controls if isinstance(c, ft.TextField)
-                    and c.label == "Monto recibido")
+                    and str(c.label).startswith("Monto recibido"))
     recibido.value = "2.700"
     recibido.on_change(None)
     assert dlg.actions[1].disabled is True

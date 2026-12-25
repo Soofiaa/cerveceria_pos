@@ -552,7 +552,8 @@ def test_pantalla_reabrir_sin_caja1_y_seguir_vendiendo(con_copia, abrir, red):  
     assert not _dialogs(page) and "vendiendo igual" in _textos(_conn_bar(page))
     _escanear(page, "7801")
     _cobrar(page)
-    assert "guardada en esta caja" in _textos(_dialogs(page)[0]) and cola.resumen() == {"n": 1, "total": 1000}
+    assert _dialogs(page) == [] and "guardada en esta caja" in _textos(page.controls[0]) \
+        and cola.resumen() == {"n": 1, "total": 1000}  # 0.2.13: sin cuadro tras cobrar
     page = abrir()
     assert "1 venta por enviar" in _textos(_conn_bar(page))
 
@@ -632,7 +633,8 @@ def test_pantalla_licencia_vencida_se_avisa_al_terminar_la_venta(con_copia, abri
     envio_ventas.vuelta(pos_main.backend)
     assert "vencida ayer" not in _textos(page.controls[0])
     _cobrar(page)
-    assert "cobrada" in _textos(_dialogs(page)[-1]) and "vencida ayer" in _textos(page.controls[0])
+    assert _dialogs(page) == [] and "cobrada" in _textos(page.controls[0]) \
+        and "vencida ayer" in _textos(page.controls[0])  # 0.2.13: sin cuadro tras cobrar
     envio_ventas.vuelta(pos_main.backend)
     assert _q("SELECT total FROM sales") == [(1000,)]
 
