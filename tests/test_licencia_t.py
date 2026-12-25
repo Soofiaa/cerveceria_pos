@@ -284,7 +284,7 @@ def _arrancar(cfg_aislada, contenido):
     None,
     "{roto",
     json.dumps(_firmar(_payload(vence_en="2000-01-01"))),
-])
+], ids=["sin_archivo", "archivo_roto", "vencida"])
 def test_arranque_abre_siempre_y_sin_licencia_valida_queda_en_solo_lectura(
         temp_db, cfg_aislada, escalera_real, contenido):
     page, badge = _arrancar(cfg_aislada, contenido)

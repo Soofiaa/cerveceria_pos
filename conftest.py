@@ -212,6 +212,7 @@ def _no_real_api_server(monkeypatch):
         return False
 
     monkeypatch.setattr(pos_main, "start_api_server_if_needed", fake_start)
+    monkeypatch.setattr(pos_main, "backend", pos_main.backend)  # main() lo reemplaza: no pasa a la prueba siguiente
     pos_main._api_start_calls = calls
     # 0.2.12: el hilo que copia productos tampoco; los tests llaman a copia_auto.actualizar().
     monkeypatch.setattr(pos_main, "start_copia_if_needed", lambda: None)
