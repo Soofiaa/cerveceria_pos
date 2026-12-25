@@ -297,6 +297,17 @@ def list_items(ticket_id: int) -> List[Dict[str, Any]]:
         return _items(con, "i.ticket_id=?", ticket_id)
 
 
+def _cambiar_cantidad(con, item_id: int, qty: int, monto_fijo=None, marca=None) -> None:
+    """Deja la línea en qty y, si baja, anota lo rebajado (0.2.17), en la transacción de quien llama."""
+    for item in _items(con, "i.id=?", item_id):
+        menos = borrados_service.rebaja(item, qty, monto_fijo)
+        if menos:
+            nombre = con.execute("SELECT name FROM open_tickets WHERE id=?", (item["ticket_id"],)).fetchone()[0]
+            borrados_service.anotar(con, "rebaja", nombre, [menos], marca)
+    con.execute("UPDATE open_ticket_items SET qty=?, monto_fijo=? WHERE id=?",
+                (qty, int(monto_fijo) if monto_fijo is not None else None, item_id))
+
+
 def _quitar_linea(con, item_id: int, marca=None) -> None:
     """Borra la línea y la deja anotada (0.2.17), en la transacción de quien llama."""
     for item in _items(con, "i.id=?", item_id):
@@ -469,7 +480,7 @@ def adjust_item_qty(item_id: int, delta: int, marca=None) -> Optional[int]:
             _quitar_linea(con, item_id, marca)
             final_qty = 0
         else:
-            cur.execute("UPDATE open_ticket_items SET qty=?, monto_fijo=NULL WHERE id=?", (new_qty, item_id))
+            _cambiar_cantidad(con, item_id, new_qty, None, marca)
             final_qty = new_qty
             
         _recalc_ticket_totals(con, ticket_id)
@@ -493,7 +504,7 @@ def update_item_qty(item_id: int, new_qty: int, monto_fijo=None, marca=None) -> 
         if new_qty <= 0:
             _quitar_linea(con, item_id, marca)
         else:
-            cur.execute("UPDATE open_ticket_items SET qty=?, monto_fijo=? WHERE id=?", (new_qty, int(monto_fijo) if monto_fijo is not None else None, item_id))
+            _cambiar_cantidad(con, item_id, new_qty, monto_fijo, marca)
 
         _recalc_ticket_totals(con, ticket_id)
         con.commit()

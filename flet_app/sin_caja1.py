@@ -696,6 +696,8 @@ class VentaSinCaja1(ApiClient):
             qty, monto = nueva(item)
             if qty <= 0:
                 self._anotar_borrado("linea", t.nombre, [item], borrado)
+            elif menos := borrados_service.rebaja(item, qty, monto):
+                self._anotar_borrado("rebaja", t.nombre, [menos], borrado)
             t.cambiado = True
             t.cambiar_qty(item, qty, monto)
         return max(0, qty)

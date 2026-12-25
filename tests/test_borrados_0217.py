@@ -51,11 +51,58 @@ def test_bajar_la_cantidad_a_cero_tambien_es_borrar(ticket, quitar):
     assert _filas() == [("linea", "AdminTest", "Caja 1", "Ticket 1", "Bebida", 3, 3000)]
 
 
-def test_bajar_sin_llegar_a_cero_o_cobrar_no_es_borrar(ticket):
-    tid, bebida, _ = ticket
-    ts.adjust_item_qty(bebida, -1)
+def test_subir_agregar_dejar_igual_o_cobrar_no_se_anota(ticket):
+    tid, bebida, pan = ticket
+    ts.adjust_item_qty(bebida, 1)
+    ts.update_item_qty(bebida, 6)
+    ts.update_item_qty(bebida, 6)
+    ts.add_item(tid, ts.get_item(bebida)["product_id"], 1, 1000)
+    ts.update_item_qty(pan, 750, monto_fijo=1500)
     ss.cobrar_ticket(tid, turno_id=1)
     assert _filas() == []
+
+
+# ---------- rebajas ----------
+@pytest.mark.parametrize("bajar", [lambda i: ts.adjust_item_qty(i, -9), lambda i: ts.update_item_qty(i, 1)])
+def test_rebajar_anota_lo_rebajado_y_su_valor(ticket, bajar):
+    ts.update_item_qty(ticket[1], 10)
+    bajar(ticket[1])
+    assert ts.get_item(ticket[1])["qty"] == 1
+    assert _filas() == [("rebaja", "AdminTest", "Caja 1", "Ticket 1", "Bebida", 9, 9000)]
+
+
+def test_rebajar_granel_por_peso_y_por_monto(ticket):
+    pan = ticket[2]  # 500 g a $2.000/kg = $1.000
+    ts.adjust_item_qty(pan, -50)
+    ts.update_item_qty(pan, 333)                   # $666
+    ts.update_item_qty(pan, 1000, monto_fijo=2000)  # sube
+    ts.update_item_qty(pan, 250, monto_fijo=500)
+    ts.adjust_item_qty(pan, -50)                   # una linea por monto pasa a peso: $400
+    assert [(f[0], f[5], f[6]) for f in _filas()] == [
+        ("rebaja", 50, 100), ("rebaja", 117, 234), ("rebaja", 750, 1500), ("rebaja", 50, 100)]
+
+
+def test_bajar_solo_el_monto_con_los_mismos_gramos_tambien_es_rebaja(ticket):
+    ts.update_item_qty(ticket[2], 500, monto_fijo=999)
+    assert [(f[0], f[5], f[6]) for f in _filas()] == [("rebaja", 0, 1)]
+
+
+def test_rebajar_de_a_poco_y_borrar_suma_justo_lo_que_valia(temp_db):
+    p = ps.create_product("Jamon", 9990, stock=5000, sale_mode="peso")
+    tid = ts.create_ticket("Ticket 1")
+    i = ts.add_item(tid, p, 353, 9990, monto_fijo=3530)
+    for _ in range(6):
+        ts.adjust_item_qty(i, -51)
+    ts.remove_item(i)
+    r = bs.listar(*SIEMPRE)
+    assert (r["n"], r["total"], sum(f["qty"] for f in r["filas"])) == (7, 3530, 353)
+
+
+def test_si_no_se_pudo_rebajar_no_queda_anotado(ticket, monkeypatch):
+    monkeypatch.setattr(ts, "_recalc_ticket_totals", lambda *a: (_ for _ in ()).throw(sqlite3.OperationalError("x")))
+    with pytest.raises(sqlite3.OperationalError):
+        ts.adjust_item_qty(ticket[1], -1)
+    assert _filas() == [] and ts.get_item(ticket[1])["qty"] == 3
 
 
 def test_limpiar_y_eliminar_anotan_cada_producto(ticket):
@@ -147,11 +194,13 @@ def test_sin_conexion_viaja_al_sincronizar_una_sola_vez(b, red, prods):  # noqa:
 
 @pytest.mark.parametrize("perder,accion,tipo", [
     ("/api/items/", lambda b, tid: b.remove_item(b.list_items(tid)[0]["id"]), "linea"),
+    ("/adjust", lambda b, tid: b.adjust_item_qty(b.list_items(tid)[0]["id"], -2), "rebaja"),
+    ("/api/items/", lambda b, tid: b.update_item_qty(b.list_items(tid)[0]["id"], 1), "rebaja"),
     ("/items", lambda b, tid: b.clear_ticket(tid), "limpiar"),
     ("/api/tickets/", lambda b, tid: b.delete_ticket(tid), "ticket")])
 def test_si_se_pierde_la_respuesta_no_queda_dos_veces(b, red, prods, perder, accion, tipo):  # noqa: F811
     tid = b.create_ticket("Ticket 1")
-    b.add_item(tid, prods["bebida"], 2, 0)
+    b.add_item(tid, prods["bebida"], 3 if tipo == "rebaja" else 2, 0)
     b.list_open_tickets()
     red.perder = perder
     accion(b, tid)
@@ -159,6 +208,64 @@ def test_si_se_pierde_la_respuesta_no_queda_dos_veces(b, red, prods, perder, acc
     red.alive = True
     envio_ventas.vuelta(b)
     assert [(f[0], f[6]) for f in _filas()] == [(tipo, 2000)] and cola.borrados_por_enviar() == []
+
+
+def test_caja_adicional_rebaja_con_conexion(b, red, prods):  # noqa: F811
+    tid = b.create_ticket("Ticket 1")
+    b.add_item(tid, prods["bebida"], 10, 0)
+    b.add_item(tid, prods["pan"], 503, 0, monto_fijo=1000)
+    bebida, pan = [i["id"] for i in b.list_items(tid)]
+    b.adjust_item_qty(bebida, -9)
+    b.update_item_qty(pan, 251, monto_fijo=500)
+    b.adjust_item_qty(bebida, 1)
+    assert [(f[0], f[2], f[4], f[5], f[6]) for f in _filas()] == [
+        ("rebaja", "Caja 2", "Bebida", 9, 9000), ("rebaja", "Caja 2", "Pan", 252, 500)]
+    assert cola.borrados_por_enviar() == []
+
+
+def test_rebaja_sin_conexion_llega_una_vez_y_lo_vendido_no_se_cuenta(b, red, prods):  # noqa: F811
+    """10 bebidas en la Caja 1, se cortan, se bajan a 1 y se cobra: se anotan 9, ni 10 ni 18."""
+    tid = b.create_ticket("Ticket 1")
+    b.add_item(tid, prods["bebida"], 10, 0)
+    b.add_item(tid, prods["pan"], 503, 0, monto_fijo=1000)
+    b.list_open_tickets()
+    _cortar(b, red)
+    bebida, pan = [i["id"] for i in b.list_items(tid)]
+    b.adjust_item_qty(bebida, -9)
+    b.adjust_item_qty(pan, 50)   # sube
+    b.update_item_qty(pan, 251, monto_fijo=500)
+    b.cobrar(tid, "efectivo", expected_total=1500)
+    assert _filas() == [] and len(cola.borrados_por_enviar()) == 2
+    red.alive = True
+    envio_ventas.vuelta(b)
+    envio_ventas.vuelta(b)
+    assert [(f[0], f[2], f[4], f[5], f[6]) for f in _filas()] == [
+        ("rebaja", "Caja 2", "Bebida", 9, 9000), ("rebaja", "Caja 2", "Pan", 302, 600)]
+    assert all(f["sin_conexion"] for f in bs.listar(*SIEMPRE)["filas"])
+    assert ts.get_ticket(tid) is None and cola.resumen()["n"] == 0 and not b.sin_caja1
+
+
+def test_rebajar_y_eliminar_sin_conexion_suma_el_ticket_una_vez(b, red, prods):  # noqa: F811
+    tid = b.create_ticket("Ticket 1")
+    b.add_item(tid, prods["bebida"], 10, 0)
+    b.list_open_tickets()
+    _cortar(b, red)
+    b.adjust_item_qty(b.list_items(tid)[0]["id"], -9)
+    b.delete_ticket(tid)
+    red.alive = True
+    envio_ventas.vuelta(b)
+    assert [(f[0], f[5], f[6]) for f in _filas()] == [("rebaja", 9, 9000), ("ticket", 1, 1000)]
+    assert ts.get_ticket(tid) is None
+
+
+def test_si_no_se_puede_anotar_la_rebaja_igual_se_baja_y_se_vende(b, red, prods, monkeypatch):  # noqa: F811
+    _cortar(b, red)
+    monkeypatch.setattr(cola, "encolar_borrado", lambda *a: (_ for _ in ()).throw(cola.ColaError("disco lleno")))
+    tid = b.create_ticket("Ticket 1")
+    b.add_item(tid, prods["bebida"], 3, 0)
+    b.adjust_item_qty(b.list_items(tid)[0]["id"], -2)
+    b.cobrar(tid, "efectivo", expected_total=1000)
+    assert cola.resumen()["n"] == 1
 
 
 def test_ticket_de_la_caja1_eliminado_sin_conexion_no_se_anota_de_nuevo_al_volver(b, red, prods):  # noqa: F811
@@ -222,14 +329,15 @@ def test_migracion_es_idempotente(temp_db):
 
 # ---------- Reportes ----------
 def test_reportes_muestra_los_borrados(ticket):
+    ts.adjust_item_qty(ticket[1], -2)
     ts.clear_ticket(ticket[0])
     v = ReportesView(FakePage(), get_theme("lila"), LocalBackend())
     v.load_data()
     v._mostrar_seccion("borrados")
     assert v.borrados_box.visible and not v.ventas_box.visible
     textos = [c.value for c in _controles(v.borrados_box) if isinstance(c, ft.Text)]
-    assert "Bebida" in textos and "Ticket limpiado" in textos and "$3.000" in textos
-    assert any("2 productos borrados por $4.000" in (t or "") for t in textos)
+    assert "Bebida" in textos and "Ticket limpiado" in textos and "Cantidad rebajada" in textos and "$2.000" in textos
+    assert any("3 borrados y rebajas por $4.000, sin cobrar" in (t or "") for t in textos)
 
 
 def test_reintentar_a_mano_anota_lo_que_tenia_el_ticket_al_borrarlo(b, red, prods):  # noqa: F811

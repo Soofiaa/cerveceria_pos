@@ -1,6 +1,6 @@
 """Mi POS - Registro de lo que se borra de un ticket (0.2.17).
 
-Cada producto quitado, cada ticket limpiado y cada ticket eliminado sin cobrar queda con quien, cuando, que
+Cada producto quitado o rebajado, cada ticket limpiado y cada ticket eliminado sin cobrar queda con quien, cuando, que
 producto, cuanto valia y en que caja. Solo registra: nunca impide borrar. Lo ve solo el administrador.
 
 Va en la misma transaccion que el borrado: o quedan los dos o ninguno. Cada accion lleva un identificador (grupo):
@@ -15,10 +15,10 @@ from datetime import datetime
 
 from core import db_manager, session
 from core.time_utils import now_local_str
-from core.venta_peso import SALE_MODES
+from core.venta_peso import SALE_MODES, line_total
 
 INGRESO = "ingreso_sin_pin"
-TIPOS = ("linea", "limpiar", "ticket", INGRESO)
+TIPOS = ("linea", "rebaja", "limpiar", "ticket", INGRESO)
 MAX_FILAS = 300  # las que se muestran; los totales cuentan todas
 MAX_ENVIO = 100
 _GRUPO = re.compile(r"[0-9a-f]{32}")
@@ -34,6 +34,17 @@ def linea(item):
     """De una linea de ticket (list_items) a lo que se guarda."""
     return {"product_id": item["product_id"], "producto": item["product_name"], "qty": item["qty"],
             "sale_mode": item["sale_mode"], "monto": item["line_total"]}
+
+
+def rebaja(item, qty, monto_fijo=None):
+    """La parte que se quita de una linea al dejarla en qty, con la forma de la linea. None si no baja.
+
+    El valor es la diferencia entre lo que valia la linea y lo que vale ahora: rebajar de a poco y despues borrar suma
+    justo el total original, tambien en granel por monto. Con los mismos gramos, bajar el monto es rebajar."""
+    nuevo = int(monto_fijo) if monto_fijo is not None else line_total(qty, item["unit_price"], item["sale_mode"])
+    if qty > item["qty"] or (qty == item["qty"] and nuevo >= item["line_total"]):
+        return None
+    return dict(item, qty=item["qty"] - qty, line_total=max(0, item["line_total"] - nuevo))
 
 
 def _insertar(con, e, caja, caja_id, sin_conexion):
@@ -95,7 +106,7 @@ def registrar_sin_conexion(eventos, caja, caja_id):
 
 
 def listar(desde, hasta):
-    """{"n": productos borrados, "total": su valor, "filas": [...]}, del mas nuevo al mas antiguo. Solo admin."""
+    """{"n": productos borrados y rebajas, "total": su valor, "filas": [...]}, del mas nuevo al mas antiguo. Solo admin."""
     session.exigir_admin()
     donde, args = "fecha >= ? AND fecha <= ?", (f"{desde} 00:00:00", f"{hasta} 23:59:59")
     with db_manager.get_conn() as con:

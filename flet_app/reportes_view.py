@@ -796,7 +796,7 @@ class ReportesView(ft.Column):
         self._detalle_aviso(f"Comprobante guardado en {saved}")
 
     # ---------- Borrados (0.2.17) ----------
-    _BORRADO_LABEL = {"linea": "Producto quitado", "limpiar": "Ticket limpiado", "ticket": "Ticket eliminado",
+    _BORRADO_LABEL = {"linea": "Producto quitado", "rebaja": "Cantidad rebajada", "limpiar": "Ticket limpiado", "ticket": "Ticket eliminado",
                       "ingreso_sin_pin": "Entró sin PIN (sin conexión)"}
 
     def _cargar_borrados(self, d1, d2):
@@ -809,8 +809,8 @@ class ReportesView(ft.Column):
             return
         n, filas = r["n"], r["filas"]
         self.txt_borrados.value = (
-            f"{n} producto{'' if n == 1 else 's'} borrado{'' if n == 1 else 's'} por {_fmt_money(r['total'])}, sin cobrar."
-            if n else "No se borraron productos en estas fechas.")
+            f"{n} {'borrado o rebaja' if n == 1 else 'borrados y rebajas'} por {_fmt_money(r['total'])}, sin cobrar."
+            if n else "No se borraron ni rebajaron productos en estas fechas.")
         if n > len(filas):
             self.txt_borrados.value += f" Se muestran los {len(filas)} más nuevos: elige menos días para ver el resto."
         self.borrados_table.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text(t)) for t in (
