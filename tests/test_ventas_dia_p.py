@@ -111,10 +111,11 @@ def _botones_rango(view):
     return view.btn_hoy, view.btn_7dias, view.btn_mes
 
 
-def test_botones_de_rango_estan_sobre_los_campos_de_fecha():
+def test_botones_de_rango_estan_junto_a_los_campos_de_fecha():
     view, _ = _vista()
-    fila = view.controls[0]
-    assert [b.content if hasattr(b, "content") else b.text for b in fila.controls] == ["Hoy", "Últimos 7 días", "Este mes"]
+    fila = view.controls[1]  # bajo las pestañas, en la misma linea que las fechas
+    assert [b.content for b in fila.controls[:3]] == ["Hoy", "Últimos 7 días", "Este mes"]
+    assert view.in_desde in fila.controls and view.in_hasta in fila.controls
 
 
 @pytest.mark.parametrize("boton, esperado", [

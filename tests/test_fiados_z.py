@@ -301,7 +301,8 @@ def test_ui_cobro_fiado_crea_cliente_ahi_mismo(temp_db, tmp_path, monkeypatch):
     assert ps.get_product(pid)["stock"] == 9
     assert _abiertos(page) == []  # 0.2.13: sin cuadro tras fiar
     from tests.test_respuesta_perdida_ui import _texto
-    assert "fiada" in _texto(page.controls)
+    from tests.test_venta_rapida_0213 import _ultimo
+    assert "fiada" in _ultimo(page)
 
 
 def test_ui_cobro_fiado_existente_preseleccionado_y_exclusion(temp_db, tmp_path, monkeypatch):

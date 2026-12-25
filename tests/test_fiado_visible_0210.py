@@ -105,7 +105,8 @@ def test_fiar_a_cliente_existente_muestra_las_tres_deudas(pos):
     assert _ventas()[-1] == ("fiado", 2500, 0, 0, rosa)
     # 0.2.13: sin cuadro tras fiar; el aviso queda en la pantalla de venta.
     assert _abiertos(page) == []
-    assert "fiada" in _texto(page.controls)
+    from tests.test_venta_rapida_0213 import _ultimo
+    assert "fiada" in _ultimo(page)
     assert _fiar_btn(page).visible is False  # ticket nuevo, vacio
 
 

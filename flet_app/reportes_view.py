@@ -75,6 +75,8 @@ def parse_range(desde_txt, hasta_txt):
 class ReportesView(ft.Column):
     """Vista Reportes: rango, tarjetas, tabla de ventas, top productos, CSV."""
 
+    titulo_avisos = "Reportes"
+
     def __init__(self, page, colors, backend=None):
         super().__init__(expand=True, spacing=14)
         self._page = page
@@ -82,20 +84,21 @@ class ReportesView(ft.Column):
         self.backend = backend or LocalBackend()
         self._op_anular = {}  # {sale_id: Intencion}
         self.read_only = False  # Fase U: lo fija main() segun la licencia
-        self._seccion = "ventas"  # 0.2.13: subseccion visible de Reportes
+        self._seccion = "resumen"  # subseccion visible de Reportes
         self._lista_disponible = True
         self._envases_disponible = False
         self._detalle_botones = []  # Anular/Devolver del detalle abierto (solo lectura)
         self._detalle_msg = None
+        self._con_boleta = False
         self.picker = ft.FilePicker()
 
         today = _vis(date.today())
         self.in_desde = ft.TextField(
-            label="Desde (DD-MM-AAAA)", value=today, width=200, color=colors["text"],
+            label="Desde (DD-MM-AAAA)", value=today, width=180, color=colors["text"],
             on_submit=lambda e: self.load_data(),
         )
         self.in_hasta = ft.TextField(
-            label="Hasta (DD-MM-AAAA)", value=today, width=200, color=colors["text"],
+            label="Hasta (DD-MM-AAAA)", value=today, width=180, color=colors["text"],
             on_submit=lambda e: self.load_data(),
         )
         self.dp_desde = ft.DatePicker(
@@ -121,7 +124,6 @@ class ReportesView(ft.Column):
                 ft.DataColumn(ft.Text("N° venta")),
                 ft.DataColumn(ft.Text("Total"), numeric=True),
                 ft.DataColumn(ft.Text("Acción")),
-                ft.DataColumn(ft.Text("Boleta")),
                 ft.DataColumn(ft.Text("Cobró")),
                 ft.DataColumn(ft.Text("Detalle")),
             ],
@@ -179,37 +181,39 @@ class ReportesView(ft.Column):
             ],
             spacing=14,
         )
-        # 0.2.13: subsecciones internas. Ventas es la principal y ocupa todo el
-        # ancho/alto util (antes ventas y mas vendidos compartian fila mitad y
-        # mitad, y turnos/lista empujaban desde abajo). Mas vendidos queda
-        # dentro de Ventas, compacto debajo del listado. Turnos, Lista de
-        # compras y Envases (escondidos) tienen su propia subseccion.
+        # Subsecciones. Resumen: cuadros, medios de pago y mas vendidos. Ventas:
+        # solo el listado, porque con algo de alto fijo encima quedaba en cero
+        # a 1366x768 y no se podia anular ni devolver.
         self.btn_secciones = {
             clave: ft.FilledButton(
                 etiqueta, on_click=lambda e, c=clave: self._mostrar_seccion(c))
-            for clave, etiqueta in (("ventas", "Ventas"), ("turnos", "Turnos"),
+            for clave, etiqueta in (("resumen", "Resumen"), ("ventas", "Ventas"), ("turnos", "Turnos"),
                                     ("lista", "Lista de compras"),
                                     ("envases", "Envases retornables"))
         }
         self.btn_secciones["envases"].visible = False  # solo si hay envases que mostrar
-        self.ventas_box = ft.Column([
+        self.resumen_box = ft.Column([
             self.cards,
             self.txt_medios,
             self.txt_cuadre,
-            ft.Text("Ventas del rango", size=20, weight=ft.FontWeight.BOLD),
-            ft.Column([self.sales_table], scroll=ft.ScrollMode.AUTO, expand=True),
-            ft.Text("Productos más vendidos", weight=ft.FontWeight.BOLD),
-            ft.Column([self.top_table], scroll=ft.ScrollMode.AUTO, height=170),
+            ft.Text("Productos más vendidos", size=18, weight=ft.FontWeight.BOLD),
+            ft.Column([self.top_table], scroll=ft.ScrollMode.AUTO, expand=True,
+                      horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
         ], expand=True, spacing=10)
+        self.ventas_box = ft.Column([
+            ft.Column([self.sales_table], scroll=ft.ScrollMode.AUTO, expand=True,
+                      horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+        ], expand=True, visible=False)
         self.turnos_box = ft.Column([
             ft.Text("Turnos", size=20, weight=ft.FontWeight.BOLD),
             ft.Column([ft.Row([self.turnos_table], scroll=ft.ScrollMode.AUTO)],
                       scroll=ft.ScrollMode.AUTO, expand=True),
         ], expand=True, visible=False)
         self.controls = [
-            ft.Row([self.btn_hoy, self.btn_7dias, self.btn_mes], spacing=10),
+            ft.Row(list(self.btn_secciones.values()), spacing=10),
             ft.Row(
                 [
+                    self.btn_hoy, self.btn_7dias, self.btn_mes,
                     self.in_desde,
                     ft.IconButton(ft.Icons.DATE_RANGE, tooltip="Elegir fecha desde",
                                   on_click=self._open_dp_desde),
@@ -219,10 +223,11 @@ class ReportesView(ft.Column):
                     self.btn_ver,
                     ft.TextButton("Exportar CSV...", on_click=self._export_csv, style=ft.ButtonStyle(color=self.colors["primary"])),
                 ],
-                spacing=10,
+                spacing=8, run_spacing=8, wrap=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
             self.msg,
-            ft.Row(list(self.btn_secciones.values()), spacing=10),
+            self.resumen_box,
             self.ventas_box,
             self.turnos_box,
             self.lista_compras_box,
@@ -238,10 +243,11 @@ class ReportesView(ft.Column):
         self._page.update()
 
     def _aplicar_seccion(self):
-        disponible = {"ventas": True, "turnos": True,
+        disponible = {"resumen": True, "ventas": True, "turnos": True,
                       "lista": self._lista_disponible, "envases": self._envases_disponible}
         if not disponible.get(self._seccion, False):
-            self._seccion = "ventas"
+            self._seccion = "resumen"
+        self.resumen_box.visible = self._seccion == "resumen"
         self.ventas_box.visible = self._seccion == "ventas"
         self.turnos_box.visible = self._seccion == "turnos"
         self.lista_compras_box.visible = self._seccion == "lista"
@@ -290,7 +296,7 @@ class ReportesView(ft.Column):
             ),
             padding=16,
             border_radius=14,
-            width=220,
+            expand=True,
             bgcolor=self.colors["surface"],
             border=ft.Border.all(1, color or self.colors["accent"]),
         )
@@ -339,7 +345,7 @@ class ReportesView(ft.Column):
             self.sales_table.rows = []
             self.top_table.rows = []
             self.turnos_table.rows = []
-            self._page.update()
+            self._pintar()
             return
         self.msg.color = self.colors["secondary"]
 
@@ -357,7 +363,7 @@ class ReportesView(ft.Column):
             self.sales_table.rows = []
             self.top_table.rows = []
             self.turnos_table.rows = []
-            self._page.update()
+            self._pintar()
             return
         self.turnos_table.rows = [self._build_turno_row(t) for t in turnos]
 
@@ -380,7 +386,7 @@ class ReportesView(ft.Column):
             self.txt_medios.value += f" · Propinas: {_fmt_money(s['propinas'])}"
         self.txt_cuadre.value = self._cuadre(s) if sales or s.get("devoluciones") else ""
         self.msg.value = "" if sales else f"No hay ventas entre {fmt_fecha(d1)} y {fmt_fecha(d2)}."
-        self.sales_table.rows = [self._build_sale_row(v) for v in sales]
+        self._llenar_ventas(sales)
         self.top_table.rows = [
             ft.DataRow(cells=[
                 ft.DataCell(ft.Text(p["name"])),
@@ -456,6 +462,10 @@ class ReportesView(ft.Column):
                         color=self.colors["secondary"]))
 
         self._aplicar_seccion()
+        self._pintar()
+
+    def _pintar(self):
+        self.msg.visible = bool(self.msg.value)  # vacio no ocupa una linea
         self._page.update()
 
     @staticmethod
@@ -546,6 +556,15 @@ class ReportesView(ft.Column):
             "anulada": "Anulada",
         }.get(estado, "—")
 
+    def _llenar_ventas(self, sales):
+        """La columna Boleta solo sale si alguna venta la tiene: sin DTE eran puras rayas."""
+        self._con_boleta = any(v.get("dte_estado") for v in sales)
+        fijas = [c for c in self.sales_table.columns if c.label.value != "Boleta"]
+        if self._con_boleta:
+            fijas.insert(4, ft.DataColumn(ft.Text("Boleta")))
+        self.sales_table.columns = fijas
+        self.sales_table.rows = [self._build_sale_row(v) for v in sales]
+
     def _build_sale_row(self, v):
         is_annulled = v.get("status", "pagada") == "anulada"
         cells = [
@@ -558,12 +577,13 @@ class ReportesView(ft.Column):
         else:
             cells.append(ft.DataCell(ft.Row([
                 ft.FilledButton("Anular", style=ft.ButtonStyle(bgcolor=self.colors["danger"], color=ft.Colors.WHITE),
-                                disabled=self.read_only,
+                                disabled=self.read_only, tooltip="Anula la venta entera",
                                 on_click=lambda e, id=v["id"], tot=v["total"]: self._confirm_annul(id, tot)),
-                ft.OutlinedButton("Devolver", disabled=self.read_only,
+                ft.OutlinedButton("Devolver", disabled=self.read_only, tooltip="Devuelve solo una parte de la venta",
                                   on_click=lambda e, id=v["id"]: self._open_devolucion(id)),
             ], spacing=6, tight=True)))
-        cells.append(ft.DataCell(ft.Text(self._dte_label(v.get("dte_estado")))))
+        if self._con_boleta:
+            cells.append(ft.DataCell(ft.Text(self._dte_label(v.get("dte_estado")))))
         cells.append(ft.DataCell(ft.Text(v.get("user_nombre") or "—")))  # ventas antiguas: sin usuario
         cells.append(ft.DataCell(ft.OutlinedButton(
             "Detalle", on_click=lambda e, id=v["id"]: self._open_detalle(id))))
@@ -1044,7 +1064,7 @@ class ReportesView(ft.Column):
     # ---------- Avisos (page.overlay, se quitan en on_dismiss) ----------
     def _show_message(self, text, reintentar=None, al_cerrar=None):
         dlg = ft.AlertDialog(
-            title=ft.Text("Reportes", color=self.colors["text"]),
+            title=ft.Text(self.titulo_avisos, color=self.colors["text"]),
             content=ft.Text(text, color=self.colors["text"]),
             bgcolor=self.colors["surface"],
         )
@@ -1070,4 +1090,68 @@ class ReportesView(ft.Column):
         dlg.on_dismiss = on_dismiss
         self._page.overlay.append(dlg)
         dlg.open = True
+        self._page.update()
+
+
+class VentasHoy(ReportesView):
+    """Ventas de hoy desde el POS: el mismo listado, detalle, anulacion y devolucion de Reportes."""
+
+    titulo_avisos = "Ventas de hoy"
+
+    def __init__(self, page, colors, backend, on_cambio):
+        super().__init__(page, colors, backend)
+        self._on_cambio = on_cambio  # el POS repinta «Hoy» y el stock
+        self._dlg = None
+
+    def abrir(self):
+        c = self.colors
+        alto = getattr(self._page, "height", None) or 740
+        self.vacio = ft.Text("", color=c["secondary"])
+        dlg = self._dlg = ft.AlertDialog(
+            title=ft.Text(self.titulo_avisos, color=c["text"]),
+            content=ft.Column([
+                ft.Text("Anular: la venta entera. Devolver: solo algunos productos.", color=c["secondary"], size=13),
+                self.vacio,
+                ft.Column([self.sales_table], scroll=ft.ScrollMode.AUTO, expand=True,
+                          horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+            ], width=880, height=max(260, min(560, alto - 230)), spacing=8),
+            bgcolor=c["surface"],
+        )
+
+        def cerrar(e=None):
+            dlg.open = False
+            self._page.update()
+
+        def on_dismiss(e):
+            if dlg in self._page.overlay:
+                self._page.overlay.remove(dlg)
+            self._page.update()
+
+        dlg.actions = [ft.TextButton("Cerrar", on_click=cerrar, style=ft.ButtonStyle(color=c["primary"]))]
+        dlg.on_dismiss = on_dismiss
+        if not self._leer():
+            return
+        self._page.overlay.append(dlg)
+        dlg.open = True
+        self._page.update()
+
+    def _leer(self):
+        hoy = date.today().strftime("%Y-%m-%d")
+        try:
+            sales = self.backend.report_sales(hoy, hoy)
+        except SinConexion:
+            self._show_message("Sin conexión con la Caja 1: no se pueden ver las ventas de hoy.")
+            return False
+        except (ApiError, PermissionError) as exc:
+            self._show_message(str(exc))
+            return False
+        self._llenar_ventas(sales)
+        self.vacio.value = "" if sales else "Todavía no hay ventas hoy."
+        self.vacio.visible = not sales
+        return True
+
+    def load_data(self, e=None):
+        """Lo llaman la anulacion y la devolucion al terminar."""
+        self._leer()
+        self._on_cambio()
         self._page.update()
