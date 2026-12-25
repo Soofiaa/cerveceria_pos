@@ -383,12 +383,12 @@ def test_modo_cliente_tras_cobro_ticket_activo_es_nuevo_aunque_haya_vacio(temp_d
     pos_main.main(page)
 
     # Agregar producto mediante el buscador de la app (sobre el ticket nuevo creado al arrancar)
-    search = page.controls[0].controls[1].controls[1].content.controls[0].controls[0].content.controls[0].controls[0]
+    search = page.controls[0].controls[2].controls[1].content.controls[0].controls[0].content.controls[0].controls[0]
     search.value = "7801"
     asyncio.run(search.on_submit(None))
 
     # Cobrar mediante el botón Cobrar de la app (dispara after_charge)
-    cobrar_btn = page.controls[0].controls[1].controls[1].content.controls[1].controls[1]
+    cobrar_btn = page.controls[0].controls[2].controls[1].content.controls[1].controls[1]
     cobrar_btn.on_click(None)
 
     charge = [c for c in page.overlay if isinstance(c, ft.AlertDialog) and c.open][-1]

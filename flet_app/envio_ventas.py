@@ -6,10 +6,10 @@ demas: queda guardada, se ve en el aviso y se reintenta sola. Un turno que no ll
 tenga (o diga que no es suyo) se sigue trabajando en esta caja, para no vender en el turno equivocado.
 """
 
-import sys
 import threading
 
 from core import cola_ventas as cola
+from core import registro_errores
 from flet_app import copia_auto
 from flet_app.api_client import ApiError, SinConexion
 
@@ -23,6 +23,7 @@ MSG_VERSION = ("la Caja 1 tiene una versión anterior de Mi POS y no puede recib
 _una = threading.Lock()
 _candado = threading.Lock()
 _hilo = None
+OP = "Enviar lo cobrado sin conexión"  # en el registro de errores
 
 
 def _enviar(backend):
@@ -44,12 +45,14 @@ def _enviar(backend):
                     repetida = p["op_id"]
                     break  # se perdio la respuesta y la Caja 1 sigue ahi: se repite esta misma, sin perder el orden
                 backend.envio["error"] = str(exc)
+                registro_errores.registrar(OP, exc)
                 if not venta:
                     return False
                 con_problema.add(p["op_id"])  # contesta, pero esta venta le falla
             except ApiError as exc:
                 cola.registrar_intento(p["op_id"], exc)
                 backend.envio["error"] = MSG_VERSION if exc.status == 404 else str(exc)
+                registro_errores.registrar(OP, exc)
                 if exc.status in (401, 403, 404):
                     return not cola.turnos_por_enviar()  # no es de esta venta: a todas les pasaria lo mismo
                 con_problema.add(p["op_id"])
@@ -67,6 +70,7 @@ def vuelta(backend):
             n = cola.resumen()["n"] + cola.turnos_por_enviar()
         except cola.ColaError as exc:
             n, backend.envio["error"] = 0, str(exc)
+            registro_errores.registrar(OP, exc)
         if not backend.sin_caja1 and not n:
             return
         if not backend.responde():
@@ -79,6 +83,7 @@ def vuelta(backend):
                     sigue = _enviar(backend)
                 except cola.ColaError as exc:
                     sigue, backend.envio["error"] = True, str(exc)
+                    registro_errores.registrar(OP, exc)
                 if not sigue:
                     backend.activar_sin_caja1()
                     return
@@ -109,7 +114,7 @@ class _Hilo(threading.Thread):
                 try:
                     vuelta(backend)
                 except Exception as exc:  # noqa: BLE001 - el hilo no puede morir con ventas por enviar
-                    print(f"No se enviaron las ventas: {exc!r}", file=sys.stderr)
+                    registro_errores.registrar(OP, exc)
                 espera = CON_PROBLEMA_S if backend.envio["error"] and not backend.sin_caja1 else CADA_S
             else:
                 espera = CADA_S

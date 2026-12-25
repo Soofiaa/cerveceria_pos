@@ -25,6 +25,7 @@ import flet as ft
 import base64
 from core import foto_service as fotos
 from core import product_service as ps
+from core import registro_errores
 from core import category_service as cs
 from core import config as core_config
 from core import licencia as core_licencia
@@ -486,7 +487,8 @@ class ProductosView(ft.Column):
         if inventario:
             try:
                 resumen = self.backend.resumen_stock_bajo()
-            except Exception:
+            except Exception as exc:
+                registro_errores.registrar("Contar el stock bajo", exc)
                 resumen = None
         if resumen is None:
             pass  # sin respuesta: el aviso y su filtro quedan como estaban

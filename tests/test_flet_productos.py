@@ -173,7 +173,7 @@ def test_nav_switches_views(temp_db):
     # Layout: barra superior con pestanas; debajo, tickets a la izquierda y
     # el area central (POS o Productos); al final la franja de licencia.
     root = page.controls[0]
-    top_bar, body = root.controls[0], root.controls[1]
+    top_bar, body = root.controls[0], root.controls[2]
     tickets_box = body.controls[0]
     content_area = body.controls[1].content
     _brand, _gap, pos_btn, prod_btn = top_bar.content.controls[:4]
@@ -335,7 +335,7 @@ def test_pos_grilla_solo_aparece_al_buscar(temp_db):
     page = FakePage()
     pos_main.main(page)
     root = page.controls[0]
-    content_area = root.controls[1].controls[1].content
+    content_area = root.controls[2].controls[1].content
     main_col = content_area.controls[0]
     search_col = main_col.controls[0].content
     search_input = search_col.controls[0].controls[0]
@@ -384,7 +384,7 @@ def _cobrar_una_venta(tmp_path, monkeypatch, email_enabled, with_page=False):
     page = FakePage()
     pos_main.main(page)
     root = page.controls[0]
-    content_area = root.controls[1].controls[1].content
+    content_area = root.controls[2].controls[1].content
     search_input = content_area.controls[0].controls[0].content.controls[0].controls[0]
     summary_col = content_area.controls[1].controls[0].controls[0].content
     cobrar = content_area.controls[1].controls[1]

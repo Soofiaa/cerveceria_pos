@@ -549,7 +549,7 @@ def _walk(ctrl):
 
 def _pos(page):
     root = page.controls[0]
-    content_area = root.controls[1].controls[1].content
+    content_area = root.controls[2].controls[1].content
     search = content_area.controls[0].controls[0].content.controls[0].controls[0]
     table = next(c for c in _walk(content_area) if isinstance(c, ft.DataTable))
     summary = content_area.controls[1].controls[0].controls[0].content

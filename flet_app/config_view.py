@@ -24,7 +24,7 @@ from core import cajas_service
 from core import config as core_config
 from core import licencia as core_licencia
 from core import llave_soporte
-from core import respaldo_service
+from core import registro_errores, respaldo_externo, respaldo_service
 from core import session as core_session
 from core import user_service as us
 from core.utils_format import fmt_fecha_hora, fmt_rut
@@ -32,6 +32,7 @@ from flet_app import boletas as bol
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
 from flet_app.envases_view import MOSTRAR_ENVASES, EnvasesConfig
+from flet_app.respaldo_view import RegistroErroresBox, RespaldoExternoBox
 from flet_app.theme import THEMES
 
 THEME_LABELS = {
@@ -92,7 +93,8 @@ def _caps(text, colors):
 
 class ConfigView(ft.Column):
     def __init__(self, page, colors, on_theme_change, on_saved, backend=None, licencia=None,
-                 on_licencia_change=None, on_restaurado=None, on_llave=lambda: None):
+                 on_licencia_change=None, on_restaurado=None, on_llave=lambda: None,
+                 on_respaldo_externo=lambda: None):
         super().__init__(expand=True, spacing=12, scroll=ft.ScrollMode.AUTO,
                          on_scroll=self._al_desplazar)
         self._scroll = 0  # posicion, para no perderla al cambiar de tema
@@ -459,6 +461,8 @@ class ConfigView(ft.Column):
         self.resp_list = ft.Column(spacing=4, tight=True)
         self.resp_msg = ft.Text("", size=12, visible=False)
         self.resp_picker = ft.FilePicker()
+        self.externo_box = RespaldoExternoBox(page, colors, on_cambio=self._cambio_respaldo_externo)
+        self._on_respaldo_externo = on_respaldo_externo
         self.resp_box = ft.Column(
             [_caps("Respaldos", colors),
              ft.Text("Mi POS guarda un respaldo automático cada día. Restaurar reemplaza los datos "
@@ -466,9 +470,10 @@ class ConfigView(ft.Column):
              self.resp_list,
              ft.OutlinedButton("Elegir otro archivo de respaldo", icon=ft.Icons.FOLDER_OPEN, height=48,
                                on_click=self._pick_respaldo),
-             self.resp_msg, ft.Divider()],
+             self.resp_msg, ft.Divider(), self.externo_box, ft.Divider()],
             tight=True, visible=not self.is_remote,
         )
+        self.registro_box = RegistroErroresBox(page, colors)  # cada caja tiene el suyo
         if not self.is_remote:
             self._listar_respaldos()
 
@@ -566,7 +571,7 @@ class ConfigView(ft.Column):
                 ft.Divider(), self.chk_email, self.email_box,
             ], tight=True, spacing=10, visible=False),
             "Licencia": ft.Column([
-                self.lic_box, ft.Divider(), self.cajas_box, self.resp_box,
+                self.lic_box, ft.Divider(), self.cajas_box, self.resp_box, self.registro_box,
             ], tight=True, spacing=10, visible=False),
             "Boleta electrónica": ft.Column([self.dte_locked_box, self.dte_box],
                                              tight=True, spacing=10, visible=False),
@@ -1291,7 +1296,7 @@ class ConfigView(ft.Column):
     # ---------- Respaldos (Fase AO) ----------
     def _listar_respaldos(self):
         filas = []
-        for r in respaldo_service.listar():
+        for r in sorted(respaldo_service.listar() + respaldo_externo.listar(), key=lambda r: r["fecha"], reverse=True):
             fecha = fmt_fecha_hora(r["fecha"])
             filas.append(ft.Row([
                 ft.Text(f"{fecha} · {r['bytes'] / 1024 / 1024:.1f} MB · {r['origen']}",
@@ -1301,6 +1306,16 @@ class ConfigView(ft.Column):
             ]))
         self.resp_list.controls = filas or [
             ft.Text("Aún no hay respaldos automáticos.", size=13, color=self.colors["secondary"])]
+
+    def _cambio_respaldo_externo(self):
+        self._listar_respaldos()
+        self._on_respaldo_externo()
+
+    def respaldo_externo_listo(self):
+        """Termino una copia hecha sola: estado y lista al dia (quien llama actualiza la pagina)."""
+        if not self.is_remote:
+            self.externo_box.al_terminar()
+            self._listar_respaldos()
 
     async def _pick_respaldo(self, e=None):
         try:
@@ -1362,6 +1377,7 @@ class ConfigView(ft.Column):
                            ok=False)
             return
         except Exception as exc:
+            registro_errores.registrar("Restaurar un respaldo", exc)
             self._resp_msg(f"No se restauró ({exc}). Los datos no cambiaron.", ok=False)
             return
         self._resp_msg(f"{respaldo_service.MENSAJE_REINICIAR} Copia de los datos anteriores: {r['previo']}",

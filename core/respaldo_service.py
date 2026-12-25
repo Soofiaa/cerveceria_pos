@@ -20,7 +20,7 @@ import tempfile
 from datetime import datetime
 
 from core import config as core_config
-from core import db_manager, foto_service, licencia, session
+from core import db_manager, foto_service, licencia, registro_errores, session
 
 MENSAJE_REINICIAR = ("Se restauró un respaldo. Cierra y vuelve a abrir Mi POS para seguir; "
                      "mientras tanto no se puede vender.")
@@ -171,10 +171,12 @@ def reemplazar_base(copia):
 
 def _traer_fotos(origen):
     """Agrega las fotos que usa la base restaurada y faltan en fotos/. No borra ni recopia.
-    Busca en respaldos/fotos y en fotos/ junto al archivo elegido. Falta o dañada: se salta."""
+    Busca en respaldos/fotos, en fotos/ junto al archivo elegido y, por los respaldos externos, un nivel mas
+    arriba. Falta o dañada: se salta."""
     with db_manager.get_conn() as con:
         hashes = {r[0] for r in con.execute("SELECT foto FROM products WHERE foto IS NOT NULL")}
-    fuentes = [os.path.join(carpeta(), "fotos"), os.path.join(os.path.dirname(origen), "fotos")]
+    junto = os.path.dirname(origen)
+    fuentes = [os.path.join(d, "fotos") for d in (carpeta(), junto, os.path.dirname(junto))]
     traidas = 0
     for h in hashes:
         if not foto_service.es_hash(h) or foto_service.ruta(h):
@@ -218,7 +220,8 @@ def restaurar(origen, user_id=None):
     licencia.bloquear_hasta_reiniciar(MENSAJE_REINICIAR)
     try:
         fotos = _traer_fotos(origen)
-    except Exception:
+    except Exception as exc:
+        registro_errores.registrar("Traer las fotos al restaurar", exc)
         fotos = 0  # las fotos que falten se ven como producto sin foto
     _registrar(f"restaurado por {quien.get('nombre')} (id {quien.get('id')}) desde {origen}; "
                f"respaldo previo {previo}; fotos agregadas {fotos}")

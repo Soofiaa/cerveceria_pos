@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core import config as core_config
 from core import db_manager
-from core import licencia
+from core import licencia, registro_errores
 from core.time_utils import now_local_str
 from core.venta_peso import line_total
 
@@ -369,8 +369,8 @@ def procesar_cola() -> None:
         return
     try:
         procesar_pendientes()
-    except Exception:
-        pass
+    except Exception as exc:
+        registro_errores.registrar("Boletas pendientes al abrir", exc)
 
 
 def tras_cobro(sale_id: int, emisor: Optional[Any] = None) -> None:
@@ -385,8 +385,8 @@ def tras_cobro(sale_id: int, emisor: Optional[Any] = None) -> None:
         if core_config.load_config().get("dte_enabled"):
             registrar_documento(sale_id)
         procesar_pendientes(emisor)  # la venta nueva y lo que haya quedado pendiente
-    except Exception:  # el DTE jamas bloquea la caja: el doc queda 'pendiente' o 'error'
-        pass
+    except Exception as exc:  # el DTE jamas bloquea la caja: el doc queda 'pendiente' o 'error'
+        registro_errores.registrar("Boleta tras el cobro", exc)
 
 
 def tras_anulacion(sale_id: int, emisor: Optional[Any] = None) -> None:
@@ -396,8 +396,8 @@ def tras_anulacion(sale_id: int, emisor: Optional[Any] = None) -> None:
     try:
         anular_documento(sale_id)
         procesar_pendientes(emisor)
-    except Exception:
-        pass
+    except Exception as exc:
+        registro_errores.registrar("Nota de crédito tras anular", exc)
 
 
 def tras_devolucion(sale_id: int, emisor: Optional[Any] = None) -> None:
@@ -408,8 +408,8 @@ def tras_devolucion(sale_id: int, emisor: Optional[Any] = None) -> None:
     try:
         encolar_notas_devolucion(sale_id)
         procesar_pendientes(emisor)
-    except Exception:
-        pass
+    except Exception as exc:
+        registro_errores.registrar("Nota de crédito tras devolver", exc)
 
 
 def encolar_notas_devolucion(sale_id: int) -> List[Dict[str, Any]]:

@@ -696,7 +696,7 @@ def test_pantalla_descuento_elegido_no_se_aplica_y_se_dice(pantalla, red):
     red.alive = False
     _escanear(page, "7801")
     assert "$2.000" in _cobrar_btn(page).content.value
-    assert "Sin conexión con la Caja 1" in _textos(page.controls[0].controls[1].controls[1].content.controls[1])
+    assert "Sin conexión con la Caja 1" in _textos(page.controls[0].controls[2].controls[1].content.controls[1])
 
 
 def test_pantalla_disco_lleno_no_cobra(pantalla, red, monkeypatch):

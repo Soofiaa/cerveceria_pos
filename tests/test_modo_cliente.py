@@ -97,7 +97,7 @@ def cliente(caja1, monkeypatch):
 
 # ---------- helpers de UI ----------
 def _area(page):
-    return page.controls[0].controls[1].controls[1].content
+    return page.controls[0].controls[2].controls[1].content
 
 
 def _summary(page):

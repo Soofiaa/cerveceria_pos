@@ -87,7 +87,7 @@ def test_pagina_mesas_las_muestra_libres(pan, monkeypatch):
 def _lista_local(page):
     core_config.save_config(core_config.aplicar_modo(core_config.load_config(), "local"))
     asyncio.run(_pestana(page, "POS").on_click(None))
-    filas = page.controls[0].controls[1].controls[0].content.controls[1].controls
+    filas = page.controls[0].controls[2].controls[0].content.controls[1].controls
     return {f.content.controls[1].value: f.bgcolor == SURFACE2 for f in filas}
 
 

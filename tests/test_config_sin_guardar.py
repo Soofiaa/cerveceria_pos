@@ -55,7 +55,7 @@ def _pestanas(page):
 
 
 def _area(page):
-    return page.controls[0].controls[1].controls[1].content
+    return page.controls[0].controls[2].controls[1].content
 
 
 def test_app_parte_maximizada(temp_db, cfg_file):
