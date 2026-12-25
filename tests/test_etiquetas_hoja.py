@@ -346,7 +346,7 @@ def test_impresora_con_papel_carta_preselecciona_la_hoja_y_se_puede_cambiar(pant
     assert d.combo("Hoja o rollo").value == "carta"
     d.boton("Imprimir").on_click(None)
     (ets, impresora, hoja, tamano), = pantalla.impresos
-    assert (impresora, hoja, tamano, [e["nombre"] for e in ets]) == ("Canon G3000", "carta", "alto_34", ["Arroz"]) and not d.dlg.open
+    assert (impresora, hoja, tamano, [e["nombre"] for e in ets]) == ("Canon G3000", "carta", 34.0, ["Arroz"]) and not d.dlg.open
     d.elegir("Hoja o rollo", "oficio")
     assert d.combo("Hoja o rollo").value == "oficio"
 

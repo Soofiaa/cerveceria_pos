@@ -113,7 +113,8 @@ def movimientos_caja_dialog(page, backend, read_only=False):
     monto = ft.TextField(label='Monto', width=200, keyboard_type=ft.KeyboardType.NUMBER, autofocus=True)
     motivo = ft.TextField(label='Motivo (obligatorio)', width=320)
     error = ft.Text('', color=ft.Colors.RED)
-    lista = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=180)
+    lista = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO,
+                      height=min(180, max(100, (getattr(page, 'height', None) or 768) - 460)))
     admin = session.es_admin()
     op = Intencion()  # se renueva con cada movimiento registrado
     op_anular = {}    # {mov_id: Intencion}

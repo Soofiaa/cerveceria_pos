@@ -241,7 +241,8 @@ def abrir_ayuda(page, colors):
     aviso = ft.Text(error_manual, size=14, color=colors.get("danger", "#b00020"),
                     visible=bool(error_manual))
     visor = ft.Column(
-        [aviso, ft.Row([imagen], alignment=ft.MainAxisAlignment.CENTER)],
+        [aviso, ft.Row([imagen], alignment=ft.MainAxisAlignment.CENTER,
+                       scroll=ft.ScrollMode.AUTO)],
         scroll=ft.ScrollMode.AUTO, expand=True,
     )
     dlg.title = ft.Text("Manual de Mi POS", color=colors["text"])
@@ -250,7 +251,8 @@ def abrir_ayuda(page, colors):
             ft.Column([buscador, lista], width=250, spacing=8),
             ft.Column([barra, visor], expand=True, spacing=6),
         ],
-        width=1040, height=600, spacing=16,
+        width=min(1040, max(640, (getattr(page, "width", None) or 1366) - 80)),
+        height=min(600, max(360, (getattr(page, "height", None) or 768) - 180)), spacing=16,
         vertical_alignment=ft.CrossAxisAlignment.START,
     )
     dlg.actions = [

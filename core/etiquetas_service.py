@@ -65,6 +65,40 @@ TAMANO_DEFECTO = "alto_34"
 def tamano_valido(clave):
     return clave if clave in TAMANOS_HOJA else TAMANO_DEFECTO
 
+
+# 0.2.22 (Sofia): el alto lo escribe la usuaria en cm, no solo de la lista.
+# Los atajos de TAMANOS_HOJA quedan como valores sugeridos.
+ALTO_MIN_CM, ALTO_MAX_CM = 1.5, 6.0
+ANCHO_ETIQUETA_MM = 58.0
+
+
+def parse_alto_etiqueta(texto):
+    """Alto escrito en cm (coma o punto decimal) -> mm. ValueError claro."""
+    limpio = str(texto or "").strip().replace(",", ".")
+    try:
+        cm = float(limpio)
+    except ValueError:
+        cm = None
+    if cm is None or not (ALTO_MIN_CM <= cm <= ALTO_MAX_CM):
+        raise ValueError(
+            "Escribe el alto de la etiqueta entre 1,5 y 6,0 cm, por ejemplo 2,8.")
+    return round(cm * 10, 1)
+
+
+def alto_mm_de(tamano):
+    """Alto en mm desde un atajo («alto_23»), un número en mm o texto en cm."""
+    if isinstance(tamano, (int, float)) and not isinstance(tamano, bool):
+        mm = float(tamano)
+        if not (ALTO_MIN_CM * 10 <= mm <= ALTO_MAX_CM * 10):
+            raise ValueError(
+                "Escribe el alto de la etiqueta entre 1,5 y 6,0 cm, por ejemplo 2,8.")
+        return mm
+    if tamano in TAMANOS_HOJA:
+        return TAMANOS_HOJA[tamano]["etiqueta"][1]
+    if tamano in (None, "", "normal"):
+        return TAMANOS_HOJA[TAMANO_DEFECTO]["etiqueta"][1]
+    return parse_alto_etiqueta(tamano)
+
 MAX_COPIAS_POR_PRODUCTO = 100
 MAX_ETIQUETAS_TOTAL = 1000
 MAX_PRODUCTOS = 500

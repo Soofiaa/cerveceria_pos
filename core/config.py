@@ -57,6 +57,9 @@ DEFAULT_CONFIG = {
     "dte_cdg_sii_sucur": "",
     # Ultima hoja o rollo de etiquetas elegido en esta maquina (preferencia local). None: nunca se eligio.
     "etiquetas_plantilla": None,
+    # 0.2.22: tamaños de etiqueta predefinidos por el negocio [{nombre, alto_cm}].
+    # None = nunca se guardaron: se ofrecen los de fábrica sin duplicar.
+    "etiquetas_tamanos": None,
 }
 
 MOSTRADOR = "Mostrador"
@@ -292,6 +295,72 @@ def guardar_plantilla_etiquetas(clave):
     cfg = load_config()
     cfg["etiquetas_plantilla"] = plantilla_valida(clave)
     save_config(cfg, interno=True)
+
+
+TAMANOS_ETIQUETA_FABRICA = [
+    {"nombre": "Congelador", "alto_cm": 2.3},
+    {"nombre": "2,5 cm", "alto_cm": 2.5},
+    {"nombre": "3,0 cm", "alto_cm": 3.0},
+    {"nombre": "3,4 cm", "alto_cm": 3.4},
+]
+MAX_TAMANOS_ETIQUETA = 20
+
+
+def tamanos_etiquetas(cfg=None):
+    """Tamaños predefinidos guardados en config.json de esta caja.
+
+    Sin guardar nunca (None): los de fábrica. Una vez guardada una lista,
+    manda esa lista tal cual, así un tamaño de fábrica borrado no vuelve.
+    Entradas corruptas se descartan sin romper la ventana."""
+    from core.etiquetas_service import parse_alto_etiqueta
+    cfg = load_config() if cfg is None else cfg
+    guardados = cfg.get("etiquetas_tamanos")
+    if not isinstance(guardados, list):
+        return [dict(t) for t in TAMANOS_ETIQUETA_FABRICA]
+    out, vistos = [], set()
+    for t in guardados:
+        if not isinstance(t, dict):
+            continue
+        nombre = " ".join(str(t.get("nombre") or "").split())[:40]
+        try:
+            alto_mm = parse_alto_etiqueta(t.get("alto_cm"))
+        except ValueError:
+            continue
+        if nombre and nombre.lower() not in vistos:
+            vistos.add(nombre.lower())
+            out.append({"nombre": nombre, "alto_cm": alto_mm / 10})
+    return out
+
+
+def guardar_tamano_etiqueta(nombre, alto):
+    """Crea un tamaño predefinido con el alto escrito (cm, coma o punto)."""
+    from core.etiquetas_service import parse_alto_etiqueta
+    nombre = " ".join(str(nombre or "").split())
+    if not nombre:
+        raise ValueError("Escribe un nombre para el tamaño, por ejemplo «Repisa licores».")
+    if len(nombre) > 40:
+        raise ValueError("El nombre del tamaño es muy largo (máximo 40 letras).")
+    alto_cm = parse_alto_etiqueta(alto) / 10
+    cfg = load_config()
+    actuales = tamanos_etiquetas(cfg)
+    if any(t["nombre"].lower() == nombre.lower() for t in actuales):
+        raise ValueError(f"Ya existe un tamaño llamado «{nombre}».")
+    if len(actuales) >= MAX_TAMANOS_ETIQUETA:
+        raise ValueError(f"Demasiados tamaños guardados (máximo {MAX_TAMANOS_ETIQUETA}).")
+    cfg["etiquetas_tamanos"] = actuales + [{"nombre": nombre, "alto_cm": alto_cm}]
+    save_config(cfg, interno=True)
+    return cfg["etiquetas_tamanos"]
+
+
+def borrar_tamano_etiqueta(nombre):
+    cfg = load_config()
+    actuales = tamanos_etiquetas(cfg)
+    quedan = [t for t in actuales if t["nombre"].lower() != str(nombre or "").strip().lower()]
+    if len(quedan) == len(actuales):
+        raise ValueError(f"No existe un tamaño llamado «{nombre}».")
+    cfg["etiquetas_tamanos"] = quedan
+    save_config(cfg, interno=True)
+    return quedan
 
 
 def guardar_impresora_etiquetas(nombre):

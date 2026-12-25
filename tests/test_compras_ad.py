@@ -376,7 +376,10 @@ def test_ui_kardex_muestra_fecha_y_registra_merma(temp_db):
     view = ComprasView(page, get_theme("lila"), LocalBackend())
     view.buscar_kardex.value = "Q1"
     view.show_kardex_buscar()
-    tabla = next(c for c in view.detalle.controls if isinstance(c, ft.DataTable))
+    # La tabla va en una fila con scroll horizontal (auditoría 0.2.22).
+    tabla = next(c.controls[0] for c in view.detalle.controls
+                 if isinstance(c, ft.Row) and c.controls
+                 and isinstance(c.controls[0], ft.DataTable))
     fecha = tabla.rows[0].cells[0].content.value
     assert len(fecha) == 10 and fecha[2] == "-" and fecha[5] == "-"  # dd-mm-aaaa
     assert "kg" in tabla.rows[0].cells[3].content.value

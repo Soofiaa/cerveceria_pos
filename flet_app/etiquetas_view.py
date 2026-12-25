@@ -17,6 +17,8 @@ from flet_app.etiquetas_diseno import ASCENSO, BORDE_MM, disenar, medidas_de, pa
 from flet_app.etiquetas_pdf import abrir_pdf, generar_pdf_etiquetas
 
 ANCHO_PREVIA = 440
+ALTO_FILA_MANUAL = 36
+ALTO_MANUALES_MAX = 2 * ALTO_FILA_MANUAL + 2  # 2 visibles; el resto se desplaza
 MSG_100 = "Imprime al 100% (tamaño real), sin «ajustar a la página»: si no, las etiquetas salen corridas."
 _NEGRO, _BLANCO = "#000000", "#ffffff"  # papel y tinta: no cambian con el tema
 
@@ -59,10 +61,12 @@ def abrir(vista):
     categorias = {str(p["category_id"]): p.get("category_name") or "Categoría"
                   for p in productos if p.get("category_id") is not None}
     orden = {p["id"]: i for i, p in enumerate(productos)}
+    buscable = {p["id"]: (sin_tildes(p["name"]), (p.get("barcode") or "").lower())
+                for p in productos}
     elegidos = {}  # id -> copias (texto del campo)
     manuales = []  # 0.2.20: etiquetas escritas a mano [{etiqueta, copias}], sin producto
     datos = {}     # id -> lo que va en la etiqueta, tal como lo entrego la base
-    est = {"papel": None, "hoja": 0, "etiquetas": []}
+    est = {"papel": None, "hoja": 0, "etiquetas": [], "alto_mm": 34.0, "alto_ok": True}
 
     gris = ft.TextStyle(color=pv.MUTED)
     caja = dict(color=pv.TEXT, bgcolor=pv.WHITE, height=48, label_style=gris)
@@ -80,24 +84,37 @@ def abrir(vista):
     in_hoja = ft.Dropdown(
         label="Hoja o rollo", expand=True, **caja, value=core_config.plantilla_etiquetas(),
         options=[ft.DropdownOption(key=k, text=v["nombre"]) for k, v in etq.PLANTILLAS.items()])
-    # 0.2.21 (Sofia): alto de la etiqueta en hoja; «Congelador» (2,3 cm)
-    # calza en el porta precios del congelador. En rollo no aplica.
-    in_tamano = ft.Dropdown(
-        label="Alto de la etiqueta", expand=True, **caja, value=etq.TAMANO_DEFECTO,
-        options=[ft.DropdownOption(key=k, text=v["nombre"]) for k, v in etq.TAMANOS_HOJA.items()])
+    # 0.2.22 (Sofia): el alto se escribe libremente en cm; los atajos de
+    # 0.2.21 quedan como botones. En rollo no aplica.
+    in_tamano = ft.TextField(
+        label="Alto de la etiqueta (cm)", expand=True, value="3,4",
+        keyboard_type=ft.KeyboardType.NUMBER, **caja)
+    # Una sola fila con desplazamiento: muchos tamaños guardados no
+    # deben sumar filas y aplastar la lista de productos.
+    atajos_alto = ft.Row(spacing=6, tight=True, scroll=ft.ScrollMode.AUTO,
+                         height=40, data="atajos_alto")
+    in_preset_nombre = ft.TextField(label="Nombre del tamaño a guardar", expand=True,
+                                    **dict(caja, height=40))
+    fila_preset = ft.Row(spacing=8, tight=True)
     # Etiqueta manual: nombre y precio escritos a mano, sin crear producto.
     in_manual_nombre = ft.TextField(label="Nombre de la etiqueta manual", expand=True, **caja)
     in_manual_precio = ft.TextField(label="Precio manual", width=130,
                                     keyboard_type=ft.KeyboardType.NUMBER, **caja)
     in_manual_copias = ft.TextField(label="Copias manuales", value="1", width=120,
                                     keyboard_type=ft.KeyboardType.NUMBER, **caja)
-    lista_manuales = ft.Column(spacing=4, tight=True)
-    contador = ft.Text("", color=pv.TEXT, size=13.5)
+    # Alto acotado con desplazamiento propio (Sofia, foto 2026-12-25):
+    # con 4 manuales la lista de productos quedaba en un solo producto.
+    lista_manuales = ft.Column(spacing=2, tight=True, scroll=ft.ScrollMode.AUTO,
+                               height=0, visible=False, data="manuales")
+    contador = ft.Text("", color=pv.TEXT, size=13.5, expand=True, no_wrap=True,
+                       overflow=ft.TextOverflow.ELLIPSIS)
     aviso = ft.Text("", color=pv.ERROR, size=13)
-    lista = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO, expand=True)
+    caja_aviso = ft.Column([aviso], height=36, scroll=ft.ScrollMode.AUTO, visible=False)
+    lista = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO, height=168, data="productos")
     previa = ft.Container(alignment=ft.Alignment.CENTER, bgcolor=pv.SURFACE2, border_radius=10, expand=True,
                           padding=6, data="previa")
-    resumen = ft.Text("", color=pv.TEXT, size=13.5, weight=ft.FontWeight.BOLD)
+    resumen = ft.Text("", color=pv.TEXT, size=13.5, weight=ft.FontWeight.BOLD,
+                      no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS)
     al_100 = ft.Text(MSG_100, color=pv.TEXT, size=12.5, visible=False)
     cual = ft.Text("", color=pv.TEXT, size=13)
 
@@ -112,7 +129,7 @@ def abrir(vista):
 
     alto_ventana = getattr(page, "height", None) or 740
     ancho_ventana = getattr(page, "width", None) or 1366
-    alto = max(400, min(760, alto_ventana - 195))  # titulo y botones de la ventana
+    alto = max(400, min(760, alto_ventana - 165))  # titulo y botones de la ventana
     alto_previa = alto - 70  # el resumen y el paso de hojas van debajo
 
     def calcular():
@@ -147,20 +164,35 @@ def abrir(vista):
             est["etiquetas"] = calcular()
         except (ValueError, ApiError, SinConexion, PermissionError) as exc:
             est["etiquetas"], motivo = [], str(getattr(exc, "mensaje", exc))
+        est["alto_ok"] = True
+        if etq.PLANTILLAS[etq.plantilla_valida(in_hoja.value)]["tipo"] == "hoja":
+            try:
+                est["alto_mm"] = etq.parse_alto_etiqueta(in_tamano.value)
+            except ValueError as exc:
+                est["alto_ok"] = False
+                motivo = motivo or str(exc)
         if not motivo and in_impresora.value and est["papel"]:
             motivo = etiquetas_impresora.no_calza(in_impresora.value, est["papel"], in_hoja.value) or ""
         aviso.value = motivo
-        aviso.visible = bool(motivo)
+        caja_aviso.visible = bool(motivo)
         pintar_previa()
 
+    def ajustar_alto_lista():
+        # Filas fijas de la columna izquierda según hoja/rollo y manuales.
+        es_hoja = etq.PLANTILLAS[etq.plantilla_valida(in_hoja.value)]["tipo"] == "hoja"
+        fijas = (368 if es_hoja else 254) + (lista_manuales.height or 0) \
+            + (42 if caja_aviso.visible else 0)
+        lista.height = max(168, alto - fijas)
+
     def pintar_previa():
-        m, ets = medidas_de(in_hoja.value, est["papel"], in_tamano.value), est["etiquetas"]
+        m, ets = medidas_de(in_hoja.value, est["papel"], est["alto_mm"]), est["etiquetas"]
         hojas = paginar(ets, m) or [[]]
         est["hoja"] = max(0, min(est["hoja"], len(hojas) - 1))
         esc = min((alto_previa - 14) / m["pagina_alto"], (ANCHO_PREVIA - 20) / m["pagina_ancho"], 6.5)
         previa.content = dibujar_hoja(hojas[est["hoja"]], m, esc)
         es_hoja = m["tipo"] == "hoja"
-        in_tamano.visible = es_hoja
+        ajustar_alto_lista()
+        in_tamano.visible = atajos_alto.visible = fila_preset.visible = es_hoja
         total = _n(len(ets), "etiqueta", "etiquetas")
         elegidos_txt = _n(len(elegidos), 'producto elegido', 'productos elegidos')
         if manuales:
@@ -176,14 +208,14 @@ def abrir(vista):
         cual.value = f"{'Hoja' if es_hoja else 'Etiqueta'} {est['hoja'] + 1} de {len(hojas)}"
         anterior.disabled, siguiente.disabled = est["hoja"] == 0, est["hoja"] == len(hojas) - 1
         al_100.visible = es_hoja
-        btn_imprimir.disabled = btn_pdf.disabled = not ets
+        btn_imprimir.disabled = btn_pdf.disabled = not ets or not est["alto_ok"]
         page.update()
 
     def visibles():
         q = (in_buscar.value or "").strip().lower()
         q_nombre, cat = sin_tildes(q), in_categoria.value
         return [p for p in productos
-                if (not q or q_nombre in sin_tildes(p["name"]) or q in (p.get("barcode") or "").lower())
+                if (not q or q_nombre in buscable[p["id"]][0] or q in buscable[p["id"]][1])
                 and (cat in (None, "all") or (p.get("category_id") is None if cat == ""
                                               else str(p.get("category_id")) == cat))]
 
@@ -207,7 +239,8 @@ def abrir(vista):
                 refrescar()
         chk.on_change, copias.on_change = al_marcar, al_copias
         return ft.Row([chk, ft.Text(f"{p['name']} · {fmt_precio(p['sale_price'], p.get('sale_mode') or UNIDAD)}",
-                                    color=pv.TEXT, expand=True), copias], spacing=6)
+                                    color=pv.TEXT, expand=True, no_wrap=True,
+                                    overflow=ft.TextOverflow.ELLIPSIS), copias], spacing=6)
 
     def pintar_manuales():
         def quitar(i):
@@ -218,10 +251,16 @@ def abrir(vista):
             return handler
         lista_manuales.controls = [
             ft.Row([ft.Text(f"Manual: {m['etiqueta']['nombre']} · {m['etiqueta']['precio']} "
-                            f"× {m['copias']}", color=pv.TEXT, size=13, expand=True),
-                    ft.IconButton(ft.Icons.CLOSE, icon_size=16, tooltip="Quitar etiqueta manual",
-                                  on_click=quitar(i))], spacing=4)
+                            f"× {m['copias']}", color=pv.TEXT, size=13, expand=True,
+                            no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS),
+                    ft.IconButton(ft.Icons.CLOSE, icon_size=16, width=36, height=36,
+                                  tooltip="Quitar etiqueta manual",
+                                  on_click=quitar(i))], spacing=4, height=ALTO_FILA_MANUAL)
             for i, m in enumerate(manuales)]
+        visibles = min(len(manuales), 2)
+        lista_manuales.height = min(ALTO_MANUALES_MAX,
+                                    visibles * ALTO_FILA_MANUAL + max(0, visibles - 1) * 2)
+        lista_manuales.visible = bool(manuales)
 
     def agregar_manual(e=None):
         try:
@@ -244,20 +283,39 @@ def abrir(vista):
         style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=10),
                              side=ft.BorderSide(width=1.5, color=pv.PRIMARY), color=pv.PRIMARY))
 
-    def pintar_lista(e=None):
+    def pintar_lista(con_previa=True):
         # Tanda acotada: buscar para acotar.
-        lista.controls = [fila(p) for p in visibles()[:100]] or [
-            ft.Text("No hay productos para etiquetar.", color=pv.MUTED)]
-        refrescar()
+        calzan = visibles()
+        lista.controls = [fila(p) for p in calzan[:100]]
+        if len(calzan) > 100:
+            lista.controls.append(ft.Text(
+                f"Mostrando 100 de {len(calzan)}: busca o elige categoría para acotar.",
+                color=pv.MUTED, size=12.5))
+        elif not calzan:
+            lista.controls = [ft.Text(
+                "Ningún producto calza con la búsqueda." if productos
+                else "No hay productos para etiquetar.", color=pv.MUTED)]
+        if con_previa:
+            refrescar()
+        else:
+            page.update()
 
     def todos(marcar):
         def handler(e):
-            for p in visibles():
-                if marcar:
+            calzan = visibles()
+            motivo = ""
+            if marcar:
+                for p in calzan[:etq.MAX_PRODUCTOS]:
                     elegidos.setdefault(p["id"], "1")
-                else:
+                if len(calzan) > etq.MAX_PRODUCTOS:
+                    motivo = (f"Se marcaron los primeros {etq.MAX_PRODUCTOS} de {len(calzan)}: "
+                              "acota con el buscador o la categoría para elegir otros.")
+            else:
+                for p in calzan:
                     elegidos.pop(p["id"], None)
             pintar_lista()
+            if motivo:
+                refrescar(motivo)
         return handler
 
     def leer_papel():
@@ -285,8 +343,61 @@ def abrir(vista):
         segun_impresora()
         refrescar(motivo)
 
-    in_buscar.on_change = in_categoria.on_select = pintar_lista
-    in_hoja.on_select = in_tamano.on_select = lambda e: refrescar()
+    def poner_alto(texto):
+        def handler(e):
+            in_tamano.value = texto
+            refrescar()
+        return handler
+
+    def pintar_presets():
+        # Tamaños predefinidos del negocio (config.json local): tocar uno
+        # pone su alto; la X lo borra. Vienen los de fábrica sin duplicar.
+        def borrar(nombre):
+            def handler(e):
+                try:
+                    core_config.borrar_tamano_etiqueta(nombre)
+                except ValueError as exc:
+                    refrescar(str(exc))
+                    return
+                pintar_presets()
+                refrescar()
+            return handler
+        controles = [ft.Text("Tamaños guardados:", color=pv.MUTED, size=12.5)]
+        for t in core_config.tamanos_etiquetas():
+            # Sin redondear a un decimal: 2,85 guardado se muestra y se
+            # aplica como 2,85 (28,5 mm), no como 2,9 (29 mm).
+            alto_txt = f"{t['alto_cm']:.10f}".rstrip("0")
+            if alto_txt.endswith("."):
+                alto_txt += "0"
+            alto_txt = alto_txt.replace(".", ",")
+            controles.append(ft.Row([
+                ft.OutlinedButton(f"{t['nombre']} · {alto_txt} cm",
+                                  on_click=poner_alto(alto_txt), height=36),
+                ft.IconButton(ft.Icons.CLOSE, icon_size=14,
+                              tooltip=f"Borrar tamaño {t['nombre']}",
+                              on_click=borrar(t["nombre"])),
+            ], spacing=0, tight=True))
+        atajos_alto.controls = controles
+
+    def guardar_preset(e=None):
+        try:
+            core_config.guardar_tamano_etiqueta(in_preset_nombre.value, in_tamano.value)
+        except ValueError as exc:
+            refrescar(str(exc))
+            return
+        in_preset_nombre.value = ""
+        pintar_presets()
+        refrescar()
+
+    fila_preset.controls = [
+        in_preset_nombre,
+        ft.OutlinedButton("Guardar tamaño con el alto escrito", icon=ft.Icons.BOOKMARK_ADD,
+                          on_click=guardar_preset, height=40)]
+    pintar_presets()
+
+    in_buscar.on_change = in_categoria.on_select = lambda e: pintar_lista(con_previa=False)
+    in_hoja.on_select = lambda e: refrescar()
+    in_tamano.on_change = lambda e: refrescar()
     in_impresora.on_select = al_elegir_impresora
 
     def confirmar():
@@ -324,11 +435,11 @@ def abrir(vista):
             return
         ets = est["etiquetas"]
         try:
-            etiquetas_impresora.imprimir(ets, in_impresora.value, in_hoja.value, in_tamano.value)
+            etiquetas_impresora.imprimir(ets, in_impresora.value, in_hoja.value, est["alto_mm"])
         except ValueError as exc:
             refrescar(str(exc))
             return
-        m = medidas_de(in_hoja.value, tamano=in_tamano.value)
+        m = medidas_de(in_hoja.value, tamano=est["alto_mm"])
         if m["tipo"] == "hoja":
             terminar(f"{_n(len(paginar(ets, m)), 'hoja enviada', 'hojas enviadas')} a «{in_impresora.value}».")
         else:
@@ -341,7 +452,7 @@ def abrir(vista):
         os.makedirs(carpeta, exist_ok=True)
         path = os.path.join(carpeta, f"etiquetas-{datetime.now():%Y%m%d-%H%M%S}.pdf")
         try:
-            generar_pdf_etiquetas(est["etiquetas"], in_hoja.value, path, est["papel"], in_tamano.value)
+            generar_pdf_etiquetas(est["etiquetas"], in_hoja.value, path, est["papel"], est["alto_mm"])
         except OSError as exc:
             refrescar(f"No se pudo guardar el PDF: {exc}")
             return
@@ -362,19 +473,21 @@ def abrir(vista):
         content=ft.Row([
             ft.Column([
                 ft.Row([in_impresora, in_hoja, in_tamano], spacing=10),
+                atajos_alto,
+                fila_preset,
                 ft.Row([in_buscar, in_categoria], spacing=10),
                 ft.Text("Etiqueta manual (sin crear producto)", color=pv.TEXT, size=13,
                         weight=ft.FontWeight.BOLD),
                 ft.Row([in_manual_nombre, in_manual_precio, in_manual_copias, btn_manual], spacing=8),
                 lista_manuales,
                 ft.Row([contador,
-                        ft.Row([ft.TextButton("Marcar todos", on_click=todos(True), height=40, style=enlace),
-                                ft.TextButton("Desmarcar", on_click=todos(False), height=40, style=enlace)],
+                        ft.Row([ft.TextButton("Marcar todos", on_click=todos(True), height=32, style=enlace),
+                                ft.TextButton("Desmarcar", on_click=todos(False), height=32, style=enlace)],
                                spacing=0)], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 lista,
                 al_100,
-                aviso,
-            ], width=izquierda, height=alto, spacing=8),
+                caja_aviso,
+            ], width=izquierda, height=alto, spacing=6, scroll=ft.ScrollMode.AUTO, data="izquierda"),
             ft.Column([previa, resumen, navegar], width=ANCHO_PREVIA, height=alto, spacing=2,
                       horizontal_alignment=ft.CrossAxisAlignment.CENTER),
         ], spacing=20, tight=True, vertical_alignment=ft.CrossAxisAlignment.START),

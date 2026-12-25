@@ -30,7 +30,7 @@ class ClientesView(ft.Column):
 
         self.search = ft.TextField(
             label="Buscar por nombre, teléfono o nota", prefix_icon=ft.Icons.SEARCH,
-            dense=True, width=340, on_change=lambda e: self.load_data(),
+            dense=True, width=340, on_change=lambda e: self.load_data(con_detalle=False),
         )
         self.nuevo_btn = ft.FilledButton("Nuevo cliente", icon=ft.Icons.PERSON_ADD,
                                          on_click=lambda e: self.open_cliente_form())
@@ -61,7 +61,7 @@ class ClientesView(ft.Column):
             pass  # vista aun no montada
 
     # ---------- lista ----------
-    def load_data(self, e=None):
+    def load_data(self, e=None, con_detalle=True):
         self.msg.value = ""
         try:
             clientes = self.backend.list_clientes_fiado(self.search.value or "")
@@ -70,7 +70,9 @@ class ClientesView(ft.Column):
             clientes = []
         self.lista.controls = [self._fila(c) for c in clientes] or [
             ft.Text("No hay clientes. Crea uno con «Nuevo cliente».", color=self.c["secondary"])]
-        if self.selected is not None:
+        # Buscar no recarga la ficha abierta: era re-consultar todo su
+        # historial por tecla.
+        if con_detalle and self.selected is not None:
             self.show_detalle(self.selected)
         self._update()
 

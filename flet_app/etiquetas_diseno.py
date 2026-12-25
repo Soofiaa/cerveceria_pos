@@ -6,7 +6,7 @@ muestran lo mismo. Las letras se miden como Helvetica, que calza con la Arial de
 
 from functools import lru_cache
 
-from core.etiquetas_service import PLANTILLAS, TAMANOS_HOJA, plantilla_valida, tamano_valido
+from core.etiquetas_service import ANCHO_ETIQUETA_MM, PLANTILLAS, alto_mm_de, plantilla_valida
 
 BORDE_MM = 0.3
 ALTO_LINEA = 1.15     # de una línea del nombre a la siguiente
@@ -49,8 +49,7 @@ def medidas_de(clave, papel=None, tamano="normal"):
     mx, my = tpl["margen"]
     if tpl.get("etiqueta"):
         # Etiqueta de medida fija (hoja): la grilla va centrada en la página.
-        t = TAMANOS_HOJA[tamano_valido(tamano)]
-        w, h = t["etiqueta"]
+        w, h = ANCHO_ETIQUETA_MM, alto_mm_de(tamano)
         filas = int((alto - 2 * my) // h)  # las que caben con ese alto
         mx, my = (ancho - col * w) / 2, (alto - filas * h) / 2
     else:

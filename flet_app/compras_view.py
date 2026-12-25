@@ -432,7 +432,7 @@ class ComprasView(ft.Column):
             ft.DataCell(self._t(fmt_qty(m["saldo"], modo))),
             ft.DataCell(self._t(m.get("usuario") or "")),
             ft.DataCell(self._t(m.get("motivo") or "")),
-        ]) for m in reversed(k["movimientos"])]
+        ]) for m in list(reversed(k["movimientos"]))[:200]]  # tope: miles de filas congelan
         tabla = ft.DataTable(columns=[ft.DataColumn(self._t(t)) for t in
                                       ("Fecha", "Tipo", "Cantidad", "Saldo", "Usuario", "Motivo")], rows=filas)
         self.detalle.controls = [
@@ -442,7 +442,11 @@ class ComprasView(ft.Column):
                                       on_click=lambda e: self._dialogo_ajuste(p, merma=False)),
                     ft.OutlinedButton("Merma", icon=ft.Icons.DELETE_SWEEP, disabled=self.read_only,
                                       on_click=lambda e: self._dialogo_ajuste(p, merma=True))]),
-            tabla if filas else self._t("Sin movimientos.", color=self.c["secondary"]),
+            *([self._t(f"Se muestran los 200 movimientos más nuevos de {len(k['movimientos'])}.",
+                        color=self.c["secondary"], size=12)]
+              if len(k["movimientos"]) > 200 else []),
+            ft.Row([tabla], scroll=ft.ScrollMode.AUTO) if filas
+            else self._t("Sin movimientos.", color=self.c["secondary"]),
         ]
         self._update()
 
