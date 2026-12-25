@@ -111,6 +111,9 @@ def _insert_ticket(cur, name, table_name):
     return cur.lastrowid
 
 
+MAX_NOMBRE = 40
+
+
 def create_ticket(name: Optional[str] = None, table_name: Optional[str] = None) -> int:
     session.exigir_no_developer()
     """Con table_name el nombre visible es el de la mesa. Para no duplicar una mesa usa ticket_for_table."""
@@ -161,18 +164,24 @@ def tables_state() -> List[Dict[str, Any]]:
                     "vacia": bool(r[4]) if r else True})
     return out
 
+def limpiar_nombre(name: Optional[str]) -> str:
+    """Nombre de un ticket como se guarda: una linea, sin espacios de mas y corto."""
+    limpio = " ".join(str(name or "").split())[:MAX_NOMBRE].strip()
+    if not limpio:
+        raise ValueError("Escribe un nombre para el ticket.")
+    return limpio
+
+
 def rename_ticket(ticket_id: int, name: Optional[str]) -> None:
+    """Nombre opcional de un ticket (0.2.18). Una mesa conserva el suyo. No reordena la lista."""
     session.exigir_no_developer()
     exigir_escritura()
+    limpio = limpiar_nombre(name)
     with get_conn() as con:
-        cur = con.cursor()
-        cur.execute("""
-            UPDATE open_tickets
-               SET name=?,
-                   updated_at=?
-             WHERE id=?
-        """, (name, now_local_str(), ticket_id))
+        cur = con.execute("UPDATE open_tickets SET name=? WHERE id=? AND table_name IS NULL", (limpio, int(ticket_id)))
         con.commit()
+    if cur.rowcount == 0:
+        raise ValueError("Ese ticket ya no está abierto o es una mesa.")
 
 def set_pay_method(ticket_id: int, pay_method: Optional[str]) -> None:
     session.exigir_no_developer()

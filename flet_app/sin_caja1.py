@@ -30,6 +30,7 @@ from datetime import timedelta
 from core import borrados_service, cola_ventas, licencia, registro_errores, session, ticket_a_medias
 from core import copia_caja1 as copia
 from core.sales_service import redondeo_efectivo, validar_mixto
+from core.ticket_service import limpiar_nombre
 from core.utils_format import fmt_money
 from core.venta_peso import line_total
 from flet_app.api_client import ApiClient, ApiError, ReintentoInseguro, RespuestaPerdida, SinConexion, _intencion, con_intencion
@@ -137,6 +138,7 @@ class VentaSinCaja1(ApiClient):
         self._vistos, self._locales, self._cobros = {}, {}, {}
         self._apartados = None                  # {id: creado} de la Caja 1, ya cobrados aqui y por enviar
         self._dudosos, self._por_borrar = set(), {}
+        self._por_nombrar = {}                  # {id: (creado, nombre)} puestos sin conexion a tickets de la Caja 1
         self._vendido = {}                      # {product_id: cantidad} vendida aqui que la copia no descuenta
         self._ultimo_id = 0
 
@@ -357,6 +359,14 @@ class VentaSinCaja1(ApiClient):
                     del self._locales[tid]
             self._dudosos.clear()
             borrar, self._por_borrar = self._por_borrar, {}
+            nombrar, self._por_nombrar = self._por_nombrar, {}
+        for tid, (creado, nombre) in nombrar.items():
+            try:
+                fila = super().get_ticket(tid)
+                if fila and fila["created_at"] == creado:
+                    super().rename_ticket(tid, nombre)
+            except (SinConexion, ApiError, ValueError):
+                pass  # conserva el nombre que tenia en la Caja 1
         if borrar:  # antes que el borrado de abajo: vale lo que el ticket tenia en esta caja
             try:
                 self._enviar_borrados_si_se_puede()
@@ -573,6 +583,23 @@ class VentaSinCaja1(ApiClient):
                 self._anotar_borrado("limpiar", t.nombre, t.items, borrado)
                 t.items.clear()
                 t.cambiado = True
+
+    @_anota
+    def rename_ticket(self, ticket_id, name):
+        nombre = limpiar_nombre(name)
+        if ticket_id not in self._locales and not self.sin_caja1:
+            try:
+                return super().rename_ticket(ticket_id, nombre)
+            except SinConexion:
+                if not self.activar_sin_caja1():
+                    raise
+        with self._candado:
+            t = self._locales.get(ticket_id)
+            if t is None or t.mesa:
+                raise ValueError("Ese ticket ya no está abierto o es una mesa.")
+            t.nombre = nombre
+            if t.de_caja1:
+                self._por_nombrar[ticket_id] = (t.creado, nombre)
 
     def set_pay_method(self, ticket_id, method):
         if ticket_id not in self._locales:

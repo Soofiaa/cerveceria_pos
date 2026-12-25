@@ -488,7 +488,7 @@ class ConfigView(ft.Column):
              self.resp_msg, ft.Divider(), self.externo_box, ft.Divider()],
             tight=True, visible=not self.is_remote,
         )
-        self.registro_box = RegistroErroresBox(page, colors)  # cada caja tiene el suyo
+        self.registro_box = RegistroErroresBox(page, colors, backend)  # cada caja tiene el suyo
         if not self.is_remote:
             self._listar_respaldos()
 

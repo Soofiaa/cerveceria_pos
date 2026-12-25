@@ -350,6 +350,17 @@ class ApiClient:
                 raise ValueError(str(exc)) from exc
             raise
 
+    def rename_ticket(self, ticket_id, name):
+        """ValueError si no se puede, con el texto para la persona."""
+        try:
+            self._request("PUT", f"/api/tickets/{int(ticket_id)}/nombre", json={"nombre": str(name or "")})
+        except ApiError as exc:
+            if exc.status in (404, 405):
+                raise ValueError("Actualiza Mi POS en la Caja 1 para ponerles nombre a los tickets.") from exc
+            if exc.status in (400, 409):
+                raise ValueError(str(exc)) from exc
+            raise
+
     def clear_ticket(self, ticket_id, borrado=None):
         """Quita todos los productos del ticket de una vez."""
         try:

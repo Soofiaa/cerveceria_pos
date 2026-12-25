@@ -43,4 +43,5 @@ jobs:
 
       # Lo unico que no corre: pruebas que necesitan la pantalla Qt, una por linea en tests/excluidas_qt.txt.
       - name: Correr todas las pruebas
-        run: python -m pytest -q --tb=short -n auto --dist loadfile "@tests/excluidas_qt.txt"
+        timeout-minutes: 12
+        run: python -m pytest -v --tb=short -n auto --dist loadfile -o faulthandler_timeout=60 "@tests/excluidas_qt.txt"

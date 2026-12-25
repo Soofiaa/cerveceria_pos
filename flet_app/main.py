@@ -50,6 +50,8 @@ from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logi
 from core import product_service as core_products  # noqa: E402
 from flet_app import copia_auto, turnos_view  # noqa: E402
 from flet_app import arranque, ayuda, primer_inicio, usuarios_view  # noqa: E402
+from core import version  # noqa: E402
+from core.ticket_service import MAX_NOMBRE  # noqa: E402
 from core.utils_format import fmt_money, parse_money  # noqa: E402
 from core.venta_peso import (  # noqa: E402
     PASO_GRAMOS, PESO, UNIDAD, fmt_linea, fmt_precio, fmt_qty, parse_peso, resumen_cantidades, total_parcial,
@@ -58,7 +60,7 @@ from core.venta_peso import (  # noqa: E402
 from flet_app import boletas as bol  # noqa: E402
 from flet_app.api_client import ApiError, RespuestaPerdida, SinConexion  # noqa: E402
 from flet_app.backend import LocalBackend, make_backend  # noqa: E402
-from flet_app import envio_ventas, respaldo_auto, sin_caja1  # noqa: E402
+from flet_app import acerca, envio_ventas, respaldo_auto, sin_caja1, version_auto  # noqa: E402
 from flet_app.backend import inventario_enabled as backend_inventario_enabled  # noqa: E402
 from flet_app.backend import propina_enabled as backend_propina_enabled  # noqa: E402
 from flet_app.intencion import Intencion  # noqa: E402
@@ -178,6 +180,14 @@ def get_next_ticket_number(prefix="Ticket"):
     while n in taken:
         n += 1
     return n
+
+
+DOBLE_CLIC_S = 0.5
+_ahora_clic = time.monotonic
+
+
+def es_nombre_automatico(nombre):
+    return re.fullmatch(r"(Ticket|Mesa) \d+", nombre or "") is not None
 
 
 def new_ticket_name():
@@ -662,6 +672,11 @@ def start_respaldo_externo_if_needed(al_cambiar):
     """0.2.16: solo la Caja 1 respalda; una caja adicional no tiene base propia."""
     if not backend.is_remote:
         respaldo_auto.iniciar(al_cambiar)
+
+
+def start_version_if_needed(al_cambiar):
+    """0.2.18: en todas las cajas, cada una mira por su cuenta si hay una version nueva."""
+    version_auto.iniciar(al_cambiar)
 
 
 # ---------- Servidor de la Caja 1 ----------
@@ -1574,12 +1589,60 @@ def main(page: ft.Page, restore=None, listo=None):
             page.update()
 
     # ---------- Tickets ----------
+    ultimo_clic = {"tid": None, "t": 0.0}
+
     def make_load_handler(tid):
+        """Un clic abre el ticket al tiro. Un segundo clic seguido en el mismo pide el nombre (0.2.18): se cuenta aqui
+        porque el doble clic de Flet demora todos los clics, y porque el primero vuelve a pintar la lista."""
         async def handler(e):
+            if ultimo_clic["tid"] == tid and _ahora_clic() - ultimo_clic["t"] <= DOBLE_CLIC_S:
+                ultimo_clic["tid"] = None
+                ask_ticket_name(tid)
+                return
             load_ticket(tid)
             await focus_search()
+            ultimo_clic.update(tid=tid, t=_ahora_clic())  # desde que termino: con red lenta el segundo llega despues
 
         return handler
+
+    @guarded
+    def ask_ticket_name(tid):
+        if blocked():
+            return
+        ticket = backend.get_ticket(tid)
+        if ticket is None or ticket.get("table_name"):
+            return
+        actual = ticket["name"] or ""
+        automatico = es_nombre_automatico(actual)
+        campo = _field("Nombre del ticket (opcional)", "" if automatico else actual, autofocus=True,
+                       max_length=MAX_NOMBRE, hint_text=actual if automatico else "Ej.: Señora Rosa")
+        error = ft.Text("", color=ERROR)
+
+        @guarded
+        def guardar(e=None):
+            nombre = (campo.value or "").strip()
+            try:
+                if nombre and nombre != actual:
+                    backend.rename_ticket(tid, nombre)
+                elif not nombre and not automatico:
+                    backend.rename_ticket(tid, new_ticket_name())
+            except ValueError as exc:
+                error.value = str(exc)
+                page.update()
+                return
+            close_dialog(dlg)
+            refresh_ui()
+
+        campo.on_submit = guardar
+        dlg = ft.AlertDialog(
+            title=ft.Text("Nombre del ticket", color=TEXT), bgcolor=WHITE,
+            content=ft.Column([campo, ft.Text("Déjalo vacío para usar el nombre de siempre.", size=12, color=MUTED), error],
+                              tight=True, width=340),
+            actions=[ft.TextButton("Cancelar (Esc)", on_click=lambda e: close_dialog(dlg),
+                                   style=ft.ButtonStyle(color=PRIMARY)),
+                     ft.FilledButton("Guardar", on_click=guardar, style=_state_style(PRIMARY, PRIMARY_TEXT))],
+        )
+        open_dialog(dlg)
 
     # Fiados (Fase Z).
     def fiados_enabled():
@@ -1730,7 +1793,8 @@ def main(page: ft.Page, restore=None, listo=None):
                                 color=TEXT,
                                 weight=ft.FontWeight.BOLD if is_current else ft.FontWeight.W_600,
                                 expand=True,
-                                no_wrap=True,
+                                max_lines=2,
+                                overflow=ft.TextOverflow.ELLIPSIS,
                             ),
                             ft.Text(
                                 fmt_money(t["pending_total"]),
@@ -1746,6 +1810,7 @@ def main(page: ft.Page, restore=None, listo=None):
                     border_radius=10,
                     padding=ft.Padding.symmetric(horizontal=12, vertical=10),
                     on_click=make_load_handler(tid),
+                    tooltip=None if t.get("table_name") else f'{t["name"]} · doble clic para ponerle nombre',
                     ink=True,
                 )
             )
@@ -3773,6 +3838,9 @@ def main(page: ft.Page, restore=None, listo=None):
         on_click=lambda e: ask_delete_ticket(),
         style=ft.ButtonStyle(color=ERROR, shape=ft.RoundedRectangleBorder(radius=10)),
     )
+    version_btn = ft.TextButton(f"Mi POS {version.VERSION}", tooltip="Acerca de Mi POS y diagnóstico", height=32,
+                                on_click=lambda e: acerca.abrir(page, _colors(), backend),
+                                style=ft.ButtonStyle(color=MUTED, text_style=ft.TextStyle(size=12)))
     tickets_box = ft.Container(
         width=220,
         bgcolor=WHITE,
@@ -3784,6 +3852,7 @@ def main(page: ft.Page, restore=None, listo=None):
                 ticket_list,
                 new_ticket_btn,
                 delete_ticket_btn,
+                version_btn,
             ],
             expand=True,
             spacing=10,
@@ -4181,6 +4250,37 @@ def main(page: ft.Page, restore=None, listo=None):
     def paint_respaldo_externo():
         resp_banner_text.value = "" if backend.is_remote else respaldo_externo.aviso()
         resp_banner.visible = bool(resp_banner_text.value)
+
+    # 0.2.18: hay una version nueva publicada. Se cierra con «Ahora no» y vuelve a salir al abrir el programa.
+    version_banner_text = ft.Text("", color=TEXT, size=13, expand=True)
+
+    def cerrar_aviso_version(e=None):
+        version_auto.descartar()
+        paint_version()
+        page.update()
+
+    version_banner = ft.Container(
+        content=ft.Row([ft.Icon(ft.Icons.SYSTEM_UPDATE, color=PRIMARY, size=20), version_banner_text,
+                        ft.TextButton("Ver descarga", style=ft.ButtonStyle(color=PRIMARY),
+                                      on_click=lambda e: webbrowser.open(version.enlace(version_auto.nueva()))),
+                        ft.TextButton("Ahora no", style=ft.ButtonStyle(color=PRIMARY), on_click=cerrar_aviso_version)],
+                       spacing=8),
+        bgcolor=SURFACE2, padding=ft.Padding.symmetric(horizontal=16, vertical=0), visible=False,
+    )
+
+    def paint_version():
+        v = version_auto.por_avisar()
+        version_banner_text.value = (f"Hay una versión nueva de Mi POS: {v} (esta caja tiene la {version.VERSION}). "
+                                     "Puedes seguir vendiendo." if v else "")
+        version_banner.visible = bool(v)
+
+    def version_lista():
+        """Corre en el hilo que busca versiones: la pantalla se toca solo desde el suyo."""
+        async def pintar():
+            paint_version()
+            page.update()
+
+        page.run_task(pintar)
 
     def respaldo_externo_listo():
         """Termino una copia (bien o mal). Corre en el hilo del respaldo: la pantalla se toca solo desde el suyo."""
@@ -4742,6 +4842,8 @@ def main(page: ft.Page, restore=None, listo=None):
 
     paint_respaldo_externo()
     start_respaldo_externo_if_needed(respaldo_externo_listo)
+    paint_version()
+    start_version_if_needed(version_lista)
     ajustar_barra("inicio")
     barra["lista"] = True
     page.on_resize = ajustar_barra
@@ -4749,7 +4851,7 @@ def main(page: ft.Page, restore=None, listo=None):
         ft.Column(
             [
                 top_bar,
-                resp_banner,  # arriba: en un notebook de poca altura lo de abajo queda fuera de la pantalla
+                ft.Column([resp_banner, version_banner], spacing=0, tight=True),  # arriba: en un notebook de poca altura lo de abajo queda fuera de la pantalla
                 ft.Row(
                     [tickets_box, ft.Container(content_area, padding=16, expand=True)],
                     expand=True,

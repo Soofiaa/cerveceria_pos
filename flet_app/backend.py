@@ -123,6 +123,7 @@ class LocalBackend:
     adjust_item_qty = staticmethod(ts.adjust_item_qty)
     remove_item = staticmethod(ts.remove_item)
     clear_ticket = staticmethod(ts.clear_ticket)
+    rename_ticket = staticmethod(ts.rename_ticket)
     stock_warnings_for_ticket = staticmethod(ss.stock_warnings_for_ticket)
     report_summary = staticmethod(rs.summary)
     detalle_venta = staticmethod(rs.detalle_venta)

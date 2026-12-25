@@ -15,9 +15,11 @@ import flet as ft
 from core import config as core_config
 from core import limite_pin, session
 from core import user_service as us
-from flet_app import multicaja
+from core import version
+from flet_app import acerca, multicaja
 from flet_app.api_client import ApiError, SinConexion
 from flet_app.sin_caja1 import IngresoSinConexion, motivo_ingreso
+from flet_app.theme import get_theme
 
 
 def _open(page, dlg):
@@ -213,11 +215,23 @@ def open_login(page, backend, on_done, on_cancel=None):
         # Sin sesion solo se puede corregir la conexion; el resto de Configuracion es de admin.
         actions.insert(0, ft.TextButton("Conexión con la Caja 1", icon=ft.Icons.LAN,
                                         on_click=lambda e: open_connection(page, backend, dlg, reintentar)))
+    def ver_acerca(e=None):
+        # Sin ingresar tambien: si no se puede entrar es cuando mas se necesita el diagnostico.
+        dlg.open = False
+        acerca.abrir(page, get_theme(core_config.load_config().get("theme")), backend, al_cerrar=volver)
+
+    def volver():
+        if dlg not in page.overlay:
+            page.overlay.append(dlg)
+        dlg.open = True
+        page.update()
+
     pin.on_submit = pin2.on_submit = entrar
+    btn_acerca = ft.TextButton(f"Mi POS {version.VERSION}", tooltip="Acerca de Mi POS y diagnóstico", on_click=ver_acerca)
     dlg = ft.AlertDialog(
         modal=True,
         title=ft.Text("Iniciar sesión"),
-        content=ft.Column([elegido, nombre_manual, pin, pin2, btn_otro_nombre, error], tight=True, width=320),
+        content=ft.Column([elegido, nombre_manual, pin, pin2, btn_otro_nombre, error, btn_acerca], tight=True, width=320),
         actions=actions,
     )
     _open(page, dlg)

@@ -53,7 +53,7 @@ from core import session
 from core import turno_service
 from core import ventas_sin_caja1
 from core import ticket_service as ts
-from core import user_service
+from core import user_service, version
 from flet_app import respaldo_auto
 from flet_app.multicaja import ensure_api_session_secret, ensure_api_token, ensure_inventory_key
 
@@ -432,6 +432,7 @@ def create_app():
         cfg = core_config.load_config()
         return {
             "operaciones": True,
+            "version": version.VERSION,  # 0.2.18: la caja adicional avisa si tiene otra
             "business_name": str(cfg.get("business_name") or "Mi POS"),
             "logo_b64": core_config.logo_b64(cfg),  # viaja a caja adicional y a la copia sin conexion
             "rut": str(cfg.get("rut") or ""),
@@ -718,6 +719,17 @@ def create_app():
         if ts.get_ticket(ticket_id) is None:
             return _err("Ticket no existe.", 404)
         ts.set_pay_method(ticket_id, method)
+        return jsonify(ts.get_ticket(ticket_id))
+
+    @app.put("/api/tickets/<int:ticket_id>/nombre")
+    def ticket_nombre(ticket_id):
+        nombre = _json_body().get("nombre")
+        if not isinstance(nombre, str):
+            return _err("nombre debe ser texto.", 400)
+        try:
+            ts.rename_ticket(ticket_id, nombre)
+        except ValueError as exc:
+            return _err(str(exc), 409)
         return jsonify(ts.get_ticket(ticket_id))
 
     @app.put("/api/tickets/<int:ticket_id>/cliente")
