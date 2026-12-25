@@ -81,7 +81,7 @@ def test_nunca_lanza(monkeypatch):
 
 def test_queda_lo_que_nadie_atrapa(monkeypatch):
     raiz = logging.getLogger()
-    monkeypatch.setattr(raiz, "handlers", list(raiz.handlers))
+    monkeypatch.setattr(raiz, "handlers", [h for h in raiz.handlers if h is not reg._oyente])
     monkeypatch.setattr(reg.sys, "excepthook", lambda *a: None)
     monkeypatch.setattr(threading, "excepthook", lambda a: None)
     reg.instalar()

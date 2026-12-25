@@ -123,6 +123,7 @@ class LocalBackend:
     adjust_item_qty = staticmethod(ts.adjust_item_qty)
     remove_item = staticmethod(ts.remove_item)
     clear_ticket = staticmethod(ts.clear_ticket)
+    rename_ticket = staticmethod(ts.rename_ticket)
     stock_warnings_for_ticket = staticmethod(ss.stock_warnings_for_ticket)
     report_summary = staticmethod(rs.summary)
     detalle_venta = staticmethod(rs.detalle_venta)
@@ -197,10 +198,10 @@ class LocalBackend:
     def list_users(self):
         return us.list_users(solo_activos=True)
 
-    def login(self, nombre, pin="", crear=False):
+    def login(self, nombre, pin="", crear=False, pin_admin=None):
         """Usuario o None. 0.2.17: mismo tope de intentos que en caja adicional (limite_pin.PinBloqueado)."""
         if crear:
-            return us.crear_pin_cajero(nombre, pin)
+            return us.crear_pin_cajero(nombre, pin, pin_admin)
         if not us.pide_pin(nombre):
             return us.authenticate(nombre, pin)
         try:

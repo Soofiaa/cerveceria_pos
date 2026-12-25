@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Una linea por cada 100 caracteres: con los saltos de Windows el manual pesa mas de lo que admite test_ayuda.
+assets/manual/manual.b64 text eol=lf

@@ -144,7 +144,7 @@ def test_muere_el_programa_justo_despues_de_cobrar():
     r = _proceso("""
         for _ in range(3): cola.encolar(venta(), "o")
         os.kill(os.getpid(), 9)""")
-    assert r.returncode == -9, r.stderr
+    assert r.returncode in (-9, 9), r.stderr  # 9: asi lo informa Windows
     assert cola.resumen() == {"n": 3, "total": 12240}
 
 
@@ -156,7 +156,7 @@ def test_muere_a_mitad_de_guardar_no_deja_media_venta():
         con.execute("INSERT INTO ventas (op_id, origen, datos, total, turno, guardada_en) "
                     "VALUES ('x', 'o', '{}', 1, 1, 'z')")
         os.kill(os.getpid(), 9)""")
-    assert r.returncode == -9, r.stderr
+    assert r.returncode in (-9, 9), r.stderr  # 9: asi lo informa Windows
     assert cola.resumen()["n"] == 1
     cola.encolar(venta(), "o")  # y se puede seguir vendiendo
     assert cola.resumen()["n"] == 2

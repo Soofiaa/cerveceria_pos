@@ -441,11 +441,11 @@ def load_config(config_path=None):
     try:
         with open(config_path, 'r', encoding='utf-8') as f:
             data = json.load(f)
-            if not isinstance(data, dict):
-                raise ValueError("JSON no es un diccionario.")
-            cfg = {**copy.deepcopy(DEFAULT_CONFIG), **data}
-            cfg.pop("redondeo_efectivo", None)  # clave vieja: el redondeo legal ya no se apaga
-            return _migrar_logo(cfg, config_path)
+        if not isinstance(data, dict):
+            raise ValueError("JSON no es un diccionario.")
+        cfg = {**copy.deepcopy(DEFAULT_CONFIG), **data}
+        cfg.pop("redondeo_efectivo", None)  # clave vieja: el redondeo legal ya no se apaga
+        return _migrar_logo(cfg, config_path)  # fuera del with: en Windows no se reemplaza un archivo abierto
     except (json.JSONDecodeError, ValueError, UnicodeDecodeError):
         # Se conserva el archivo dañado como evidencia (fuera del with: en Windows no se renombra abierto).
         stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")

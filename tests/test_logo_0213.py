@@ -62,6 +62,26 @@ def test_migracion_ruta_externa_existente_y_muerta(datos):
     assert core_config.ruta_logo(cfg) is None
 
 
+def test_migra_el_logo_con_config_ya_cerrado(datos, monkeypatch):
+    """0.2.18: Windows no deja reemplazar config.json mientras se lee; el logo antiguo se perdia sin aviso."""
+    tmp_path, cfg_path = datos
+    cfg_path.write_text(json.dumps({"logo_path": _logo_png(tmp_path / "viejo.png")}), encoding="utf-8")
+    abiertos, reemplazar = [], os.replace
+
+    def abrir(*a, **k):
+        abiertos.append(open(*a, **k))
+        return abiertos[-1]
+
+    def como_windows(origen, destino):
+        if any(not f.closed and f.name == destino for f in abiertos):
+            raise PermissionError(13, "en uso", destino)
+        reemplazar(origen, destino)
+    monkeypatch.setattr(core_config, "open", abrir, raising=False)
+    monkeypatch.setattr(os, "replace", como_windows)
+    assert core_config.load_config()["logo_path"] == "logo.png"
+    assert json.loads(cfg_path.read_text(encoding="utf-8"))["logo_path"] == "logo.png"
+
+
 def _data_con_logo(tmp_path):
     origen = _logo_png(tmp_path / "logo.png")
     b64 = base64.b64encode(open(origen, "rb").read()).decode()

@@ -1,13 +1,12 @@
 """Mi POS - Configuracion › Respaldos: carpeta externa y registro de errores (0.2.16)."""
 
 import os
-import webbrowser
 
 import flet as ft
 
 from core import registro_errores
 from core import respaldo_externo as externo
-from flet_app import respaldo_auto
+from flet_app import acerca, respaldo_auto
 
 _HORAS = {0: "No copiar por horas", 1: "Cada hora", 2: "Cada 2 horas", 4: "Cada 4 horas", 8: "Cada 8 horas",
           24: "Una vez al día"}
@@ -115,21 +114,16 @@ class RespaldoExternoBox(ft.Column):
 
 
 class RegistroErroresBox(ft.Column):
-    def __init__(self, page, colors):
+    def __init__(self, page, colors, backend):
         ruta = registro_errores.ruta()
-
-        def abrir(e=None):
-            carpeta = os.path.dirname(ruta)
-            try:
-                os.startfile(carpeta)  # noqa: S606 - carpeta de datos de la app
-            except (AttributeError, OSError):
-                webbrowser.open("file://" + os.path.abspath(carpeta))
-
         super().__init__([
             _titulo("Registro de errores", colors),
             ft.Text("Si algo falla, queda anotado aquí con la fecha y la hora. Sirve para mostrárselo a soporte. No guarda "
-                    "PIN, claves ni datos de clientes, y no se envía a ninguna parte.",
+                    "PIN, claves ni datos de clientes, y Mi POS no lo envía solo: «Enviar diagnóstico» prepara un archivo "
+                    "para que tú se lo mandes a soporte.",
                     size=12.5, color=colors["secondary"]),
             ft.Text(ruta, size=13, color=colors["text"], selectable=True),
-            ft.OutlinedButton("Abrir la carpeta", icon=ft.Icons.FOLDER_OPEN, height=48, on_click=abrir),
+            ft.OutlinedButton("Abrir la carpeta", icon=ft.Icons.FOLDER_OPEN, height=48,
+                              on_click=lambda e: acerca.abrir_carpeta(os.path.dirname(ruta))),
+            acerca.BotonDiagnostico(page, colors, backend),
         ], tight=True, spacing=8)

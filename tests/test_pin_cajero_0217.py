@@ -41,7 +41,7 @@ def caja2(b, red):  # noqa: F811
     us.create_user("Vale", "cajero")
     us.create_user("Leo", "cajero")
     _pin()
-    us.crear_pin_cajero("Vale", "2468")
+    us.crear_pin_cajero("Vale", "2468", "1234")
     assert copia_auto.actualizar(b)
     return b
 
@@ -66,8 +66,8 @@ def test_encendido_crea_su_pin_la_primera_vez_y_despues_se_lo_piden(local):
     assert u["requiere_pin"] and u["crear_pin"]
     assert local.login("Vale", "") is None and local.login("Vale", "2468") is None
     with pytest.raises(ValueError, match="4 y 6"):
-        local.login("Vale", "12", crear=True)
-    assert local.login("Vale", "2468", crear=True)["nombre"] == "Vale"
+        local.login("Vale", "12", crear=True, pin_admin="1234")
+    assert local.login("Vale", "2468", crear=True, pin_admin="1234")["nombre"] == "Vale"
     assert local.login("Vale", "") is None and local.login("Vale", "1111") is None
     assert local.login("Vale", "2468")["nombre"] == "Vale"
     assert not next(x for x in local.list_users() if x["nombre"] == "Vale")["crear_pin"]
@@ -75,15 +75,15 @@ def test_encendido_crea_su_pin_la_primera_vez_y_despues_se_lo_piden(local):
 
 def test_nadie_le_pisa_el_pin_a_otro(local):
     _pin()
-    us.crear_pin_cajero("Vale", "2468")
+    us.crear_pin_cajero("Vale", "2468", "1234")
     for nombre in ("Vale", "Ana", "Developer", "Nadie"):
         with pytest.raises(ValueError):
-            us.crear_pin_cajero(nombre, "9999")
+            us.crear_pin_cajero(nombre, "9999", "1234")
     assert local.login("Vale", "2468") and local.login("Ana", "1234")
     _pin(False)
     us.create_user("Leo", "cajero")
     with pytest.raises(ValueError):
-        us.crear_pin_cajero("Leo", "9999")
+        us.crear_pin_cajero("Leo", "9999", "1234")
 
 
 def test_un_hash_viejo_no_cuenta_como_pin_creado(local):
@@ -93,12 +93,12 @@ def test_un_hash_viejo_no_cuenta_como_pin_creado(local):
         con.commit()
     _pin()
     assert local.login("Vale", "1111") is None
-    assert local.login("Vale", "2468", crear=True)
+    assert local.login("Vale", "2468", crear=True, pin_admin="1234")
 
 
 def test_apagar_y_volver_a_encender_conserva_el_pin(local):
     _pin()
-    us.crear_pin_cajero("Vale", "2468")
+    us.crear_pin_cajero("Vale", "2468", "1234")
     _pin(False)
     assert local.login("Vale", "")
     _pin()
@@ -107,10 +107,10 @@ def test_apagar_y_volver_a_encender_conserva_el_pin(local):
 
 def test_si_lo_olvida_el_admin_lo_borra_y_crea_otro(local):
     _pin()
-    us.crear_pin_cajero("Vale", "2468")
+    us.crear_pin_cajero("Vale", "2468", "1234")
     uid = local.login("Vale", "2468")["id"]
     us.borrar_pin_cajero(uid)
-    assert local.login("Vale", "2468") is None and local.login("Vale", "1357", crear=True)
+    assert local.login("Vale", "2468") is None and local.login("Vale", "1357", crear=True, pin_admin="1234")
     session.iniciar(us.get_user(uid))
     with pytest.raises(PermissionError):
         us.borrar_pin_cajero(uid)
@@ -119,7 +119,7 @@ def test_si_lo_olvida_el_admin_lo_borra_y_crea_otro(local):
 def test_cambiar_de_rol_no_deja_un_pin_a_medias(local):
     _pin()
     uid = next(u["id"] for u in us.list_users() if u["nombre"] == "Vale")
-    us.crear_pin_cajero("Vale", "2468")
+    us.crear_pin_cajero("Vale", "2468", "1234")
     us.update_user_role(uid, "admin", "7777")
     us.update_user_role(uid, "cajero")
     assert next(u for u in us.list_users() if u["id"] == uid)["crear_pin"]
@@ -129,7 +129,7 @@ def test_cambiar_de_rol_no_deja_un_pin_a_medias(local):
 @pytest.mark.parametrize("nombre,bueno", [("Vale", "2468"), ("Ana", "1234")])
 def test_caja1_cinco_fallos_bloquean_a_esa_persona_y_no_a_las_demas(local, nombre, bueno):
     _pin()
-    us.crear_pin_cajero("Vale", "2468")
+    us.crear_pin_cajero("Vale", "2468", "1234")
     for _ in range(5):
         assert local.login(nombre, "0000") is None
     with pytest.raises(limite_pin.PinBloqueado) as exc:
@@ -154,7 +154,7 @@ def test_caja_adicional_crea_y_pide_el_pin(caja2):
     por = {u["nombre"]: u for u in caja2._request("GET", "/api/users")}
     assert por["Leo"]["crear_pin"] and "crear_pin" not in por["Vale"]
     assert caja2.login("Leo", "") is None
-    assert caja2.login("Leo", "1357", crear=True)["nombre"] == "Leo" and caja2._session_token
+    assert caja2.login("Leo", "1357", crear=True, pin_admin="1234")["nombre"] == "Leo" and caja2._session_token
     assert caja2.login("Leo", "1357") and caja2.login("Vale", "") is None and caja2.login("Vale", "2468")
 
 
@@ -251,24 +251,30 @@ def test_pantalla_crea_el_pin_repitiendolo(local):
     page, listo, dlg, dd, campos, cs = _abrir(local)
     dd.value = "Vale"
     dd.on_select(None)
-    pin, pin2 = [c for c in campos if c.password]
-    assert pin.visible and pin2.visible and not listo and "Crea tu PIN" in pin.label
+    pin, pin2, admin = [c for c in campos if c.password]
+    assert pin.visible and pin2.visible and admin.visible and not listo and "Crea tu PIN" in pin.label
     pin.value, pin2.value = "2468", "2469"
     _entrar(dlg)
     assert not listo and any("no coinciden" in (c.value or "") for c in cs if isinstance(c, ft.Text))
     pin2.value = "2468"
+    _entrar(dlg)
+    assert not listo and any("PIN de un administrador" in (c.value or "") for c in cs if isinstance(c, ft.Text))
+    admin.value = "0000"
+    _entrar(dlg)
+    assert not listo and admin.value == "" and pin.value == "2468"  # solo se repite el del administrador
+    admin.value = "1234"
     _entrar(dlg)
     assert listo[0]["nombre"] == "Vale"
 
 
 def test_pantalla_con_pin_creado_pide_uno_solo_y_dice_el_bloqueo(local):
     _pin()
-    us.crear_pin_cajero("Vale", "2468")
+    us.crear_pin_cajero("Vale", "2468", "1234")
     page, listo, dlg, dd, campos, cs = _abrir(local)
     dd.value = "Vale"
     dd.on_select(None)
-    pin, pin2 = [c for c in campos if c.password]
-    assert pin.visible and not pin2.visible and pin.label == "PIN"
+    pin, pin2, admin = [c for c in campos if c.password]
+    assert pin.visible and not pin2.visible and not admin.visible and pin.label == "PIN"
     for _ in range(6):
         pin.value = "0000"
         _entrar(dlg)
@@ -305,7 +311,113 @@ def test_pantalla_error_del_servidor_al_crear_se_lee(caja2):
     page, listo, dlg, dd, campos, cs = _abrir(caja2)
     dd.value = "Leo"
     dd.on_select(None)
-    pin, pin2 = [c for c in campos if c.password]
-    pin.value = pin2.value = "12"
+    pin, pin2, admin = [c for c in campos if c.password]
+    pin.value, pin2.value, admin.value = "12", "12", "1234"
     _entrar(dlg)
     assert not listo and any("4 y 6" in (c.value or "") for c in cs if isinstance(c, ft.Text))
+
+
+# ---------- 0.2.18: el primer PIN lo aprueba un administrador ----------
+def _sin_pin(nombre):
+    return next(u for u in us.list_users() if u["nombre"] == nombre)["crear_pin"]
+
+
+@pytest.mark.parametrize("aprobacion", [None, "", "0000", "2468", 1234, ["1234"]])
+def test_caja1_sin_aprobacion_no_se_crea(local, aprobacion):
+    _pin()
+    with pytest.raises(ValueError, match="administrador"):
+        local.login("Vale", "2468", crear=True, pin_admin=aprobacion)
+    assert _sin_pin("Vale") and local.login("Vale", "2468") is None
+
+
+@pytest.mark.parametrize("extra", [{}, {"pin_admin": ""}, {"pin_admin": "0000"}, {"pin_admin": "1357"}, {"pin_admin": 1234},
+                                   {"pin_admin": {"x": 1}}])
+def test_api_rechaza_crear_pin_sin_aprobacion(caja2, red, extra):  # noqa: F811
+    with pytest.raises(ApiError) as exc:
+        caja2._request("POST", "/api/login", json={"nombre": "Leo", "pin": "1357", "crear_pin": True, **extra})
+    assert exc.value.status == 400 and "administrador" in str(exc.value)
+    assert _sin_pin("Leo") and caja2.login("Leo", "1357") is None
+
+
+def test_api_con_aprobacion_crea_y_despues_entra_solo_con_su_pin(caja2):
+    r = caja2._request("POST", "/api/login", json={"nombre": "Leo", "pin": "1357", "crear_pin": True, "pin_admin": "1234"})
+    assert r["nombre"] == "Leo" and r["rol"] == "cajero" and r["session_token"] and "1234" not in str(r)
+    assert caja2.login("Leo", "1357")["nombre"] == "Leo" and caja2.login("Leo", "1234") is None
+
+
+def test_no_aprueba_un_admin_desactivado_ni_un_cajero(local):
+    _pin()
+    otro = us.create_user("Eva", "admin", "5555")
+    us.update_user_status(otro, 0)
+    us.create_user("Leo", "cajero")
+    us.crear_pin_cajero("Leo", "3333", "1234")
+    for pin in ("5555", "3333"):
+        with pytest.raises(ValueError, match="administrador"):
+            us.crear_pin_cajero("Vale", "2468", pin)
+    assert _sin_pin("Vale")
+
+
+def test_adivinar_el_pin_del_administrador_se_bloquea(local):
+    _pin()
+    for _ in range(limite_pin.MAX_FALLOS):
+        with pytest.raises(ValueError):
+            us.crear_pin_cajero("Vale", "2468", "0000")
+    with pytest.raises(limite_pin.PinBloqueado):
+        us.crear_pin_cajero("Vale", "2468", "1234")
+    assert _sin_pin("Vale") and local.login("Ana", "1234")  # el admin igual entra
+
+
+def test_api_adivinar_responde_429(caja2):
+    for _ in range(limite_pin.MAX_FALLOS):
+        with pytest.raises(ApiError):
+            caja2.login("Leo", "1357", crear=True, pin_admin="0000")
+    with pytest.raises(ApiError) as exc:
+        caja2.login("Leo", "1357", crear=True, pin_admin="1234")
+    assert exc.value.status == 429 and "Espera" in str(exc.value)
+
+
+def test_equivocarse_en_el_pin_propio_no_gasta_intentos_del_administrador(local):
+    _pin()
+    for _ in range(8):
+        with pytest.raises(ValueError, match="4 y 6"):
+            us.crear_pin_cajero("Vale", "12", "0000")
+    assert us.crear_pin_cajero("Vale", "2468", "1234")
+
+
+def test_restablecer_tambien_pide_aprobacion(local):
+    _pin()
+    uid = us.crear_pin_cajero("Vale", "2468", "1234")["id"]
+    us.borrar_pin_cajero(uid)
+    with pytest.raises(ValueError, match="administrador"):
+        local.login("Vale", "1357", crear=True)
+    assert local.login("Vale", "1357", crear=True, pin_admin="1234") and local.login("Vale", "1357")
+
+
+def test_tras_un_corte_quien_no_tenia_pin_lo_crea_con_aprobacion(caja2, red, prods):  # noqa: F811
+    red.alive = False
+    b2 = _reabrir(red)
+    session.iniciar(b2.login("Leo", ""))
+    _vender(b2, prods["bebida"])
+    red.alive = True
+    envio_ventas.vuelta(b2)
+    assert b2.falta_pin
+    with pytest.raises(ApiError):
+        b2.login("Leo", "1357", crear=True)
+    assert b2.falta_pin and cola.resumen()["n"] == 1
+    _vender(b2, prods["bebida"])  # mientras tanto se sigue vendiendo
+    session.iniciar(b2.login("Leo", "1357", crear=True, pin_admin="1234"))
+    envio_ventas.vuelta(b2)
+    assert not b2.sin_caja1 and cola.resumen()["n"] == 0
+
+
+def test_pantalla_caja_adicional_dice_que_falta_la_aprobacion(caja2):
+    page, listo, dlg, dd, campos, cs = _abrir(caja2)
+    dd.value = "Leo"
+    dd.on_select(None)
+    pin, pin2, admin = [c for c in campos if c.password]
+    pin.value, pin2.value, admin.value = "1357", "1357", "0000"
+    _entrar(dlg)
+    assert not listo and any("administrador" in (c.value or "") for c in cs if isinstance(c, ft.Text))
+    admin.value = "1234"
+    _entrar(dlg)
+    assert listo[0]["nombre"] == "Leo" and admin.value == ""

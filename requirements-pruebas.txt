@@ -1,0 +1,5 @@
+# Lo que instala GitHub para correr las pruebas (.github/workflows/pruebas.yml). Sin PySide6.
+-r flet_app/requirements.txt
+qrcode==7.4.2
+pytest==9.1.1
+pytest-xdist==3.9.0

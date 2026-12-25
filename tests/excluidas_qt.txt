@@ -1,0 +1,10 @@
+--ignore=tests/test_apply_theme.py
+--ignore=tests/test_config.py
+--deselect=tests/test_qa_fixes.py::test_g1_add_item_by_search_no_usa_cand0_ciegamente
+--deselect=tests/test_qa_fixes.py::test_m5_load_data_avisa_si_desde_mayor_que_hasta
+--deselect=tests/test_qa_fixes.py::test_g4_pos_actions_no_vacia_sin_confirmacion
+--deselect=tests/test_qa_fixes.py::test_g4_columna_x_usa_el_camino_con_confirmacion
+--deselect=tests/test_qa_fixes.py::test_g2_supr_solo_actua_con_foco_en_tabla
+--deselect=tests/test_qa_fixes.py::test_grafito_primario_se_distingue_del_fondo_y_texto_legible
+--deselect=tests/test_qa_fixes.py::test_m6_modern_date_edit_no_tiene_blanco_fijo
+--ignore=tests/test_theme.py
