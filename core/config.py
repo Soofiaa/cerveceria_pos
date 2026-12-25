@@ -33,6 +33,9 @@ DEFAULT_CONFIG = {
     "inventario_enabled": True,
     # Propina opcional (restoran): apagada por defecto; no es venta ni ganancia.
     "propina_enabled": False,
+    # 0.2.15: contar el efectivo al cerrar turno (conteo ciego). Encendido por
+    # defecto; apagado, el cierre no pide monto y queda «sin conteo», sin diferencia.
+    "contar_efectivo_cierre_enabled": True,
     # Envases retornables: escondidos por decision de Sofia (2026-12-22).
     # Apagado no cobra deposito ni muestra la columna, aunque un producto
     # conserve una asignacion vieja; los datos quedan guardados. Solo un
@@ -159,6 +162,12 @@ def propina_enabled(cfg=None):
     interruptor haya quedado encendido: el dato se conserva y vuelve a regir en Modo restorán."""
     cfg = load_config() if cfg is None else cfg
     return cfg.get("propina_enabled", False) is True and modo_de_config(cfg) != "local"
+
+
+def contar_efectivo_cierre(cfg=None):
+    """0.2.15: conteo ciego al cerrar turno; solo un False explícito lo apaga."""
+    cfg = load_config() if cfg is None else cfg
+    return cfg.get("contar_efectivo_cierre_enabled", True) is not False
 
 
 def inventario_enabled(cfg=None):

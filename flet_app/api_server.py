@@ -435,6 +435,7 @@ def create_app():
             # Fase AN: la caja cliente esconde compras, stock y avisos igual que la Caja 1.
             "inventario_enabled": core_config.inventario_enabled(cfg),
             "propina_enabled": core_config.propina_enabled(cfg),
+            "contar_efectivo_cierre_enabled": core_config.contar_efectivo_cierre(cfg),
             "envases_enabled": core_config.envases_enabled(cfg),  # sin conexion no se cobra el deposito
             "tables": core_config.get_tables(cfg),
             # Fase AK: la caja cliente abre en la misma pagina y ve el mismo diagrama (no lo edita).
@@ -1227,7 +1228,8 @@ def create_app():
         body = _json_body()
         turno_id, por_enviar = body.get("turno_id"), body.get("por_enviar") or []
         try:
-            contado = _int(body.get("contado"), "contado", 0)
+            # 0.2.15: contado null = cierre sin conteo (lo valida la Caja 1 segun su interruptor).
+            contado = None if body.get("contado") is None else _int(body.get("contado"), "contado", 0)
             if turno_id is not None:
                 _int(turno_id, "turno_id", 1)
             cola_ventas.validar_por_enviar(por_enviar)  # 0.2.12: cobradas en esta caja y aun no llegan

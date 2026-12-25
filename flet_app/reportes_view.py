@@ -785,11 +785,14 @@ class ReportesView(ft.Column):
             return ft.DataRow(cells=[txt(t["usuario"]), txt(t["caja"]), txt(fmt_fecha_hora(t["abierto"])),
                                      txt("Abierto"), txt(_fmt_money(t["fondo"])), txt("—"), txt("—"), txt("—"),
                                      txt("")])
+        sin_conteo = t.get("sin_conteo")  # 0.2.15: sin conteo no hay diferencia que mostrar
         dif = t["diferencia"] or 0
         return ft.DataRow(cells=[
             txt(t["usuario"]), txt(t["caja"]), txt(fmt_fecha_hora(t["abierto"])), txt(fmt_fecha_hora(t["cerrado"])),
-            txt(_fmt_money(t["fondo"])), txt(_fmt_money(t["esperado"] or 0)), txt(_fmt_money(t["contado"] or 0)),
-            txt(_fmt_money(dif), self.colors["danger"] if dif < 0 else None),
+            txt(_fmt_money(t["fondo"])), txt(_fmt_money(t["esperado"] or 0)),
+            txt("Sin conteo" if sin_conteo else _fmt_money(t["contado"] or 0)),
+            txt("—" if sin_conteo else _fmt_money(dif),
+                None if sin_conteo else self.colors["danger"] if dif < 0 else None),
             ft.DataCell(ft.TextButton("Detalle", on_click=lambda e, tid=t["id"]: self._open_turno(tid))),
         ])
 
@@ -807,9 +810,11 @@ class ReportesView(ft.Column):
             ft.Text(f'{d["usuario"]} · {d["caja"]} · {fmt_fecha_hora(d["abierto"])} a {fmt_fecha_hora(d["cerrado"])}',
                     color=c),
             ft.Text(f'Fondo: {_fmt_money(d["fondo"])} · Esperado: {_fmt_money(d["esperado"] or 0)} · '
-                    f'Contado: {_fmt_money(d["contado"] or 0)}', color=c),
-            ft.Text(f'Diferencia: {_fmt_money(d["diferencia"] or 0)}',
-                    color=self.colors["danger"] if (d["diferencia"] or 0) < 0 else c),
+                    + ('Contado: sin conteo' if d.get("sin_conteo")
+                       else f'Contado: {_fmt_money(d["contado"] or 0)}'), color=c),
+            *([] if d.get("sin_conteo") else [
+                ft.Text(f'Diferencia: {_fmt_money(d["diferencia"] or 0)}',
+                        color=self.colors["danger"] if (d["diferencia"] or 0) < 0 else c)]),
             ft.Text(f'Cerró: {d.get("cerrado_por") or "—"}', color=c),
             ft.Text(f'Tarjeta: {_fmt_money(d["tarjeta"])}' + (" (calculada)" if d["tarjeta_calculada"] else ""),
                     color=c),

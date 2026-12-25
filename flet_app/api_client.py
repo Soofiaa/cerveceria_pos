@@ -533,7 +533,7 @@ class ApiClient:
     def abrir_turno(self, fondo):
         return self._request("POST", "/api/turno/abrir", json={"fondo": fondo})["id"]
 
-    def cerrar_turno(self, contado, **datos):
+    def cerrar_turno(self, contado=None, **datos):
         """datos: turno_id y por_enviar (0.2.12), ver turno_service.cerrar_turno_propio."""
         return self._request("POST", "/api/turno/cerrar", json={"contado": contado, **datos})
 

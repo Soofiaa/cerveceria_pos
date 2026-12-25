@@ -179,7 +179,8 @@ def validar_turno(evento):
     if evento["tipo"] == "abrir":
         _entero(evento, "fondo", 0)
         return
-    _entero(evento, "contado", 0)
+    if evento["contado"] is not None:  # 0.2.15: None = cierre sin conteo
+        _entero(evento, "contado", 0)
     _validar_turno(evento)
     validar_por_enviar(evento["por_enviar"])
 

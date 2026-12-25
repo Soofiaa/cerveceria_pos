@@ -173,6 +173,11 @@ def movimientos_caja_dialog(page, backend, read_only=False):
     page.update()
 
 
+def _contar(backend):
+    from flet_app.backend import contar_efectivo_cierre
+    return contar_efectivo_cierre(backend)
+
+
 def close_turn_dialog(page, on_done, backend=None, confirmado=False):
     """Cierre de turno con conteo ciego (no ve el esperado hasta despues).
     Fase AR: en una caja cliente el turno y su cierre viven en la Caja 1 (API).
@@ -203,8 +208,9 @@ def close_turn_dialog(page, on_done, backend=None, confirmado=False):
             content=ft.Text(
                 f'Este turno tiene {cuantas_ventas(pend)} por {fmt_money(pend["total"])} que todavía no '
                 f'llega{"" if pend["n"] == 1 else "n"} a la Caja 1.\n\n'
-                'Puedes cerrar igual: están guardadas en esta caja, se envían solas y quedan en este turno. '
-                'Al contar el efectivo, incluye todo lo que hay en el cajón, también el de esas ventas.', width=420),
+                'Puedes cerrar igual: están guardadas en esta caja, se envían solas y quedan en este turno.'
+                + (' Al contar el efectivo, incluye todo lo que hay en el cajón, también el de esas ventas.'
+                   if _contar(backend) else ''), width=420),
             actions=[ft.TextButton('Volver', on_click=lambda e: _salir(False)),
                      ft.FilledButton('Cerrar igual', on_click=lambda e: _salir(True))])
         page.overlay.append(aviso_dlg)
@@ -212,6 +218,7 @@ def close_turn_dialog(page, on_done, backend=None, confirmado=False):
         page.update()
         return
 
+    contar = _contar(backend)  # 0.2.15: apagado, no se pide monto y el cierre queda «sin conteo»
     contado = ft.TextField(label='Efectivo contado (conteo ciego)', value='0', width=220, keyboard_type=ft.KeyboardType.NUMBER, autofocus=True)
     error = ft.Text('', color=ft.Colors.RED)
     op = Intencion()
@@ -224,16 +231,21 @@ def close_turn_dialog(page, on_done, backend=None, confirmado=False):
 
     def cerrar(e):
         try:
-            val = _monto(contado.value)
+            val = _monto(contado.value) if contar else None
             res = op.ejecutar(backend.cerrar_turno, val)
             # Mostrar resultado con esperado, contado y diferencia
             dlg.open = False
             page.update()
             if res.get('sin_conexion'):
                 p = res['por_enviar']
-                lineas = [ft.Text(f'Efectivo contado: {fmt_money(res["efectivo_contado"])}', weight=ft.FontWeight.BOLD),
-                          ft.Text('El esperado y la diferencia se calculan solos cuando vuelva la Caja 1. El resultado '
-                                  'aparece en el aviso de arriba y en Reportes › Turnos.')]
+                if res.get('sin_conteo'):
+                    lineas = [ft.Text('Cierre sin conteo', weight=ft.FontWeight.BOLD),
+                              ft.Text('El efectivo esperado se calcula solo cuando vuelva la Caja 1, sin diferencia. '
+                                      'El resultado aparece en el aviso de arriba y en Reportes › Turnos.')]
+                else:
+                    lineas = [ft.Text(f'Efectivo contado: {fmt_money(res["efectivo_contado"])}', weight=ft.FontWeight.BOLD),
+                              ft.Text('El esperado y la diferencia se calculan solos cuando vuelva la Caja 1. El resultado '
+                                      'aparece en el aviso de arriba y en Reportes › Turnos.')]
                 if p['n']:
                     lineas.insert(1, ft.Text(f'Quedó anotado que faltan por enviar {cuantas_ventas(p)} por {fmt_money(p["total"])}.'))
             else:
@@ -244,11 +256,13 @@ def close_turn_dialog(page, on_done, backend=None, confirmado=False):
                 title=ft.Text('Turno cerrado en esta caja' if lineas else 'Resumen de Cierre de Turno'),
                 content=ft.Column(lineas or [
                     ft.Text(f'Efectivo esperado: {fmt_money(res["efectivo_esperado"])}'),
-                    ft.Text(f'Efectivo contado: {fmt_money(res["efectivo_contado"])}'),
+                    ft.Text('Efectivo contado: sin conteo' if res.get('sin_conteo')
+                            else f'Efectivo contado: {fmt_money(res["efectivo_contado"])}'),
                     ft.Text(f'Tarjeta (aparte, no va en caja): {fmt_money(res["tarjeta"])}'),
                     *[ft.Text(linea) for linea in lineas_medios(res)],
-                    ft.Text(f'Diferencia: {fmt_money(res["diferencia"])}', weight=ft.FontWeight.BOLD, 
-                            color=ft.Colors.RED if res["diferencia"] != 0 else ft.Colors.GREEN),
+                    *([] if res.get('sin_conteo') else [
+                        ft.Text(f'Diferencia: {fmt_money(res["diferencia"])}', weight=ft.FontWeight.BOLD,
+                                color=ft.Colors.RED if res["diferencia"] != 0 else ft.Colors.GREEN)]),
                     *[ft.Text(linea) for linea in linea_por_enviar(res.get('por_enviar'))],
                     *_resumen_movimientos(res.get("movimientos") or []),
                 ], width=420 if lineas else None, tight=True, scroll=None if lineas else ft.ScrollMode.AUTO),
@@ -263,8 +277,11 @@ def close_turn_dialog(page, on_done, backend=None, confirmado=False):
 
     dlg = ft.AlertDialog(
         modal=True,
-        title=ft.Text('Cerrar Turno (Ciego)'),
-        content=ft.Column([ft.Text('Ingresa el efectivo contado en caja sin ver el esperado:', size=13), contado, error], tight=True),
+        title=ft.Text('Cerrar Turno (Ciego)' if contar else 'Cerrar Turno'),
+        content=ft.Column(([ft.Text('Ingresa el efectivo contado en caja sin ver el esperado:', size=13), contado]
+                           if contar else
+                           [ft.Text('Se cierra sin contar el efectivo: queda guardado lo que debería haber, '
+                                    'sin diferencia.', size=13)]) + [error], tight=True),
         actions=[ft.TextButton('Cancelar', on_click=cancelar),
                  ft.FilledButton('Cerrar Turno', on_click=cerrar)]
     )

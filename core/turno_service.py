@@ -6,6 +6,7 @@ from core.db_manager import get_conn
 from core.licencia import exigir_escritura
 from core import session
 from core import caja_service, propinas
+from core import config as core_config
 
 # Parte en efectivo y en tarjeta de cada venta (Fase AC: la mixta aporta a las dos).
 # Fase AM: la dividida por monto suma solo desde venta_pagos (sus campos de medio unico quedan NULL).
@@ -108,19 +109,27 @@ def open_turn(user_id: int, caja: str, fondo_inicial: int, caja_id: Optional[str
         con.commit()
         return tid
 
-def cerrar_turno_propio(user_id: int, efectivo_contado: int, caja: str = "Caja 1",
+def cerrar_turno_propio(user_id: int, efectivo_contado: Optional[int], caja: str = "Caja 1",
                         caja_id: Optional[str] = None, op_id: Optional[str] = None,
                         turno_id: Optional[int] = None, por_enviar=()) -> Dict[str, Any]:
     """Fase AR: cierra el turno abierto de la caja (conteo ciego), lo haya
     abierto quien lo haya abierto; queda registrado quien lo cerro.
 
     0.2.12: op_id identifica este cierre (repetirlo devuelve el mismo); turno_id es el que la caja cree estar
-    cerrando, para que un pedido atrasado no cierre el siguiente; por_enviar, ver close_turn."""
+    cerrando, para que un pedido atrasado no cierre el siguiente; por_enviar, ver close_turn.
+
+    0.2.15: la Caja 1 manda en el conteo. Con el interruptor apagado el cierre va sin conteo
+    (efectivo_contado None) aunque la caja mande un monto; encendido, el monto es obligatorio."""
     if op_id:
         with get_conn() as con:
             previo = con.execute("SELECT id FROM turnos WHERE op_cierre = ? AND caja_id IS ?", (op_id, caja_id)).fetchone()
         if previo:
             return resumen_cierre(previo[0])
+    if core_config.contar_efectivo_cierre():
+        if type(efectivo_contado) is not int or efectivo_contado < 0:
+            raise ValueError("Escribe el efectivo contado para cerrar el turno.")
+    else:
+        efectivo_contado = None
     turno = get_open_turn(user_id, caja, caja_id)
     if not turno:
         raise ValueError("No hay ningún turno abierto en esta caja.")
@@ -209,7 +218,9 @@ def _cerrar(cur, turno_id, efectivo_contado, cerrado_por, cerrado_en, op_id, por
             op_cierre = ?,
             por_enviar_cierre = ?
         WHERE id = ? AND cerrado_en IS NULL
-    """, (cerrado_en, efectivo_contado, esperado, efectivo_contado - esperado, cerrado_por, tarjeta, json.dumps(medios),
+    """, (cerrado_en, efectivo_contado, esperado,
+          None if efectivo_contado is None else efectivo_contado - esperado,
+          cerrado_por, tarjeta, json.dumps(medios),
           op_id, marca, turno_id))
     if cur.rowcount == 0:
         raise ValueError("El turno no existe o ya está cerrado.")
@@ -230,11 +241,12 @@ def resumen_cierre(turno_id: int) -> Dict[str, Any]:
         r = con.execute("SELECT efectivo_esperado, efectivo_contado, diferencia, tarjeta_total, medios_cierre, "
                         "por_enviar_cierre FROM turnos WHERE id = ?", (turno_id,)).fetchone()
         por_enviar = _por_enviar_dict(con, r[5])
-    return {"efectivo_esperado": r[0], "efectivo_contado": r[1], "diferencia": r[2], "tarjeta": r[3],
+    return {"efectivo_esperado": r[0], "efectivo_contado": r[1], "diferencia": r[2],
+            "sin_conteo": r[1] is None, "tarjeta": r[3],
             **json.loads(r[4]), "movimientos": caja_service.list_turno(turno_id), "por_enviar": por_enviar}
 
 
-def close_turn(turno_id: int, efectivo_contado: int, cerrado_por: int, op_id: Optional[str] = None,
+def close_turn(turno_id: int, efectivo_contado: Optional[int], cerrado_por: int, op_id: Optional[str] = None,
                por_enviar=()) -> Dict[str, Any]:
     """por_enviar: ventas de este turno cobradas sin conexion que aun no llegan (0.2.12), cada una con
     op_id, total, pay_method, monto_efectivo y monto_tarjeta."""
@@ -266,7 +278,9 @@ def _turno_dict(r) -> Dict[str, Any]:
     d = {"id": r[0], "usuario": r[1], "caja": r[2], "fondo": r[3], "abierto": r[4], "cerrado": r[5],
          "estado": "cerrado" if r[5] else "abierto"}
     if r[5]:
-        d.update(contado=r[6], esperado=r[7], diferencia=r[8], cerrado_por=r[9])
+        # 0.2.15: contado NULL en un turno cerrado = se cerro sin conteo (sin diferencia).
+        d.update(contado=r[6], esperado=r[7], diferencia=r[8], cerrado_por=r[9],
+                 sin_conteo=r[6] is None)
     return d
 
 

@@ -183,9 +183,14 @@ def _cerrar(con, e, avisos):
     if cerrado is None:
         turno_service._cerrar(con.cursor(), tid, e["contado"], e["user_id"], e["fecha"], e["op_id"], e["por_enviar"])
     r = turno_service.resumen_cierre(tid)
+    def _contado_txt(v):
+        return "sin conteo" if v is None else f"con {fmt_money(v)} contados"
     if cerrado and (op != e["op_id"] or r["efectivo_contado"] != e["contado"]):
-        avisos.append(f"El turno {tid} ya estaba cerrado en la Caja 1 con {fmt_money(r['efectivo_contado'])} contados, y en "
-                      f"esta caja se contaron {fmt_money(e['contado'])}. No se cambió: revisa cuál es el correcto.")
+        avisos.append(f"El turno {tid} ya estaba cerrado en la Caja 1 {_contado_txt(r['efectivo_contado'])}, y en "
+                      f"esta caja se cerró {_contado_txt(e['contado'])}. No se cambió: revisa cuál es el correcto.")
+    elif r["sin_conteo"]:
+        avisos.append(f"El turno que se cerró sin conexión el {fmt_fecha_hora(e['fecha'])} ya está en la Caja 1: esperado "
+                      f"{fmt_money(r['efectivo_esperado'])}, cerrado sin conteo.")
     else:
         avisos.append(f"El turno que se cerró sin conexión el {fmt_fecha_hora(e['fecha'])} ya está en la Caja 1: esperado "
                       f"{fmt_money(r['efectivo_esperado'])}, contado {fmt_money(r['efectivo_contado'])}, "
