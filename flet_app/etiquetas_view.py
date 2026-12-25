@@ -50,7 +50,9 @@ def abrir(vista):
     from flet_app import productos_view as pv  # sus colores siguen el tema
     page, backend = vista._page, vista.backend
     try:
-        productos = [p for p in backend.list_products("") if not pv.is_common_product(p)]
+        # El producto común fuera de etiquetas, también sin tilde («Producto
+        # comun» con precio se colaba). Sigue en la base y en el POS igual.
+        productos = [p for p in backend.list_products("") if not etq.es_producto_comun(p.get("name"))]
     except (ApiError, SinConexion) as exc:
         vista._show_message(str(exc))
         return
@@ -58,6 +60,7 @@ def abrir(vista):
                   for p in productos if p.get("category_id") is not None}
     orden = {p["id"]: i for i, p in enumerate(productos)}
     elegidos = {}  # id -> copias (texto del campo)
+    manuales = []  # 0.2.20: etiquetas escritas a mano [{etiqueta, copias}], sin producto
     datos = {}     # id -> lo que va en la etiqueta, tal como lo entrego la base
     est = {"papel": None, "hoja": 0, "etiquetas": []}
 
@@ -77,6 +80,13 @@ def abrir(vista):
     in_hoja = ft.Dropdown(
         label="Hoja o rollo", expand=True, **caja, value=core_config.plantilla_etiquetas(),
         options=[ft.DropdownOption(key=k, text=v["nombre"]) for k, v in etq.PLANTILLAS.items()])
+    # Etiqueta manual: nombre y precio escritos a mano, sin crear producto.
+    in_manual_nombre = ft.TextField(label="Nombre de la etiqueta manual", expand=True, **caja)
+    in_manual_precio = ft.TextField(label="Precio manual", width=130,
+                                    keyboard_type=ft.KeyboardType.NUMBER, **caja)
+    in_manual_copias = ft.TextField(label="Copias manuales", value="1", width=120,
+                                    keyboard_type=ft.KeyboardType.NUMBER, **caja)
+    lista_manuales = ft.Column(spacing=4, tight=True)
     contador = ft.Text("", color=pv.TEXT, size=13.5)
     aviso = ft.Text("", color=pv.ERROR, size=13)
     lista = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO, expand=True)
@@ -102,7 +112,7 @@ def abrir(vista):
 
     def calcular():
         """Etiquetas a imprimir segun lo elegido. ValueError con el motivo."""
-        if not elegidos:
+        if not elegidos and not manuales:
             return []
         copias = {}
         for pid, texto in elegidos.items():
@@ -116,7 +126,15 @@ def abrir(vista):
         if nuevos:
             datos.update({d["id"]: d for d in backend.datos_etiquetas(nuevos)})
         hoy = f"{date.today():%d-%m-%Y}"  # la fecha en que se hace la etiqueta
-        return etq.expandir_etiquetas([dict(datos[i], fecha=hoy) for i in ids], copias)
+        de_catalogo = (etq.expandir_etiquetas([dict(datos[i], fecha=hoy) for i in ids], copias)
+                       if ids else [])
+        de_manuales = []
+        for m in manuales:  # mismo formato y tamaños; solo cambia el origen
+            de_manuales.extend([dict(m["etiqueta"], fecha=hoy)] * etq.validar_copias(m["copias"]))
+        todas = de_catalogo + de_manuales
+        if len(todas) > etq.MAX_ETIQUETAS_TOTAL:
+            raise ValueError(f"Demasiadas etiquetas de una vez (máximo {etq.MAX_ETIQUETAS_TOTAL}).")
+        return todas
 
     def refrescar(motivo=""):
         """Todo cambio pasa por aqui: la previa queda al dia al tiro."""
@@ -138,7 +156,10 @@ def abrir(vista):
         previa.content = dibujar_hoja(hojas[est["hoja"]], m, esc)
         es_hoja = m["tipo"] == "hoja"
         total = _n(len(ets), "etiqueta", "etiquetas")
-        contador.value = f"{_n(len(elegidos), 'producto elegido', 'productos elegidos')} · {total}"
+        elegidos_txt = _n(len(elegidos), 'producto elegido', 'productos elegidos')
+        if manuales:
+            elegidos_txt += f" · {_n(len(manuales), 'manual', 'manuales')}"
+        contador.value = f"{elegidos_txt} · {total}"
         nombre = etq.PLANTILLAS[in_hoja.value]["corto"]
         if es_hoja:
             resumen.value = (f"{nombre}: {m['por_hoja']} por hoja ({m['columnas']} por fila, {m['filas']} filas) · "
@@ -181,6 +202,41 @@ def abrir(vista):
         chk.on_change, copias.on_change = al_marcar, al_copias
         return ft.Row([chk, ft.Text(f"{p['name']} · {fmt_precio(p['sale_price'], p.get('sale_mode') or UNIDAD)}",
                                     color=pv.TEXT, expand=True), copias], spacing=6)
+
+    def pintar_manuales():
+        def quitar(i):
+            def handler(e):
+                manuales.pop(i)
+                pintar_manuales()
+                refrescar()
+            return handler
+        lista_manuales.controls = [
+            ft.Row([ft.Text(f"Manual: {m['etiqueta']['nombre']} · {m['etiqueta']['precio']} "
+                            f"× {m['copias']}", color=pv.TEXT, size=13, expand=True),
+                    ft.IconButton(ft.Icons.CLOSE, icon_size=16, tooltip="Quitar etiqueta manual",
+                                  on_click=quitar(i))], spacing=4)
+            for i, m in enumerate(manuales)]
+
+    def agregar_manual(e=None):
+        try:
+            etiqueta = etq.etiqueta_manual(in_manual_nombre.value, in_manual_precio.value)
+            texto_copias = str(in_manual_copias.value or "").strip()
+            if not texto_copias.isdigit():
+                raise ValueError("Las copias manuales deben ser un número entero.")
+            copias = etq.validar_copias(int(texto_copias))
+        except ValueError as exc:
+            refrescar(str(exc))
+            return
+        manuales.append({"etiqueta": etiqueta, "copias": copias})
+        in_manual_nombre.value = in_manual_precio.value = ""
+        in_manual_copias.value = "1"
+        pintar_manuales()
+        refrescar()
+
+    btn_manual = ft.OutlinedButton(
+        "Agregar etiqueta manual", icon=ft.Icons.EDIT_NOTE, on_click=agregar_manual, height=48,
+        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=10),
+                             side=ft.BorderSide(width=1.5, color=pv.PRIMARY), color=pv.PRIMARY))
 
     def pintar_lista(e=None):
         # Tanda acotada: buscar para acotar.
@@ -232,11 +288,13 @@ def abrir(vista):
         if not est["etiquetas"]:
             refrescar()
             return False
-        try:
-            frescos = {d["id"]: d for d in backend.datos_etiquetas(sorted(elegidos, key=orden.get))}
-        except (ValueError, ApiError, SinConexion, PermissionError, core_licencia.SoloLecturaError) as exc:
-            refrescar(str(getattr(exc, "mensaje", exc)))
-            return False
+        frescos = {}
+        if elegidos:  # las manuales no están en la base: nada que refrescar
+            try:
+                frescos = {d["id"]: d for d in backend.datos_etiquetas(sorted(elegidos, key=orden.get))}
+            except (ValueError, ApiError, SinConexion, PermissionError, core_licencia.SoloLecturaError) as exc:
+                refrescar(str(getattr(exc, "mensaje", exc)))
+                return False
         cambiados = [frescos[i]["nombre"] for i in elegidos if frescos[i] != datos.get(i)]
         datos.update(frescos)
         if cambiados:
@@ -299,6 +357,10 @@ def abrir(vista):
             ft.Column([
                 ft.Row([in_impresora, in_hoja], spacing=10),
                 ft.Row([in_buscar, in_categoria], spacing=10),
+                ft.Text("Etiqueta manual (sin crear producto)", color=pv.TEXT, size=13,
+                        weight=ft.FontWeight.BOLD),
+                ft.Row([in_manual_nombre, in_manual_precio, in_manual_copias, btn_manual], spacing=8),
+                lista_manuales,
                 ft.Row([contador,
                         ft.Row([ft.TextButton("Marcar todos", on_click=todos(True), height=40, style=enlace),
                                 ft.TextButton("Desmarcar", on_click=todos(False), height=40, style=enlace)],

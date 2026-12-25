@@ -292,10 +292,12 @@ def receipt_blocks(data, cols=42):
         for chunk in textwrap.wrap(text, cols):
             out.append((chunk.center(cols).rstrip(), style))
 
-    def pair(left, right, style="left"):
+    def pair(left, right, style="left", sangria=0):
         """Texto a la izquierda y monto a la derecha. Un texto largo sigue abajo, sin entrar a la
-        columna del monto."""
-        primera, *resto = textwrap.wrap(left, max(1, cols - len(right) - 1)) or [""]
+        columna del monto y con `sangria` espacios: la continuacion del nombre de un producto
+        queda bajo el nombre, no bajo la cantidad (0.2.20, foto de Sofia)."""
+        primera, *resto = textwrap.wrap(left, max(1, cols - len(right) - 1),
+                                        subsequent_indent=" " * sangria) or [""]
         out.append((primera + right.rjust(cols - len(primera)), style))
         out.extend((chunk, style) for chunk in resto)
 
@@ -314,8 +316,9 @@ def receipt_blocks(data, cols=42):
     for it in data["items"]:
         modo = it.get("sale_mode") or "unidad"
         cantidad = fmt_qty(it["qty"], modo)
+        # En peso el nombre va primero (sangria 0); en unidad, tras el «N x ».
         pair(f"{it['name']} {cantidad}" if modo == "peso" else f"{cantidad} x {it['name']}",
-             fmt_money(it["line_total"]))
+             fmt_money(it["line_total"]), sangria=0 if modo == "peso" else len(cantidad) + 3)
     if any(data.get(k) for k in ("descuento", "redondeo", "deposito_envases", "devolucion_envases", "propina")):
         pair("Subtotal", fmt_money(data["subtotal"]))
     if data.get("descuento"):
@@ -382,8 +385,12 @@ def _logo_imagen(data, max_ancho_px, max_alto_px):
 
 
 def _logo_mm(paper_mm):
-    """(ancho max, alto max) en mm segun papel: acotado, sin gastar papel."""
-    return (32.0, 18.0) if int(paper_mm) <= 58 else (40.0, 22.0)
+    """(ancho max, alto max) en mm segun papel: acotado, sin gastar papel.
+
+    0.2.20: un poco mas grande que en 0.2.13 (40x22 y 32x18): en el comprobante
+    real el logo se veia chico y el texto dentro del logo no se leia.
+    """
+    return (38.0, 21.0) if int(paper_mm) <= 58 else (48.0, 26.0)
 
 
 # ---------- PDF ----------

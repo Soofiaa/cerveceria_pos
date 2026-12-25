@@ -248,6 +248,39 @@ def search_grid_products(query, limit=GRID_LIMIT):
     return matches, total
 
 
+CONSULTA_LIMITE = 8
+
+
+def consultar_precio_buscar(query, limit=CONSULTA_LIMITE):
+    """0.2.20 «Consultar precio»: misma búsqueda del POS, solo lectura.
+
+    Devuelve (los que se muestran, cuantos son). Reutiliza backend, así que en
+    caja adicional consulta la Caja 1 y sin conexión su copia local, igual que
+    al vender. "Producto común" no se consulta: su precio lo pone la cajera.
+    """
+    return search_grid_products(query, limit=limit)
+
+
+def consultar_precio_detalle(product, inventario=True):
+    """Lo que muestra la consulta de un producto, ya formateado. Solo lectura."""
+    modo = product.get("sale_mode") or UNIDAD
+    codigo = (product.get("barcode") or "").strip()
+    con_stock = (inventario and not product.get("es_pack")
+                 and product.get("lleva_inventario", True))
+    stock = None
+    if con_stock:
+        aprox = "aprox. " if product.get("stock_estimado") else ""
+        stock = f"Stock {aprox}{fmt_qty(int(product.get('stock') or 0), modo)}"
+    return {
+        "nombre": product.get("name") or "",
+        "precio": fmt_precio(product.get("sale_price") or 0, modo),
+        "codigo": codigo or None,
+        "categoria": (product.get("category_name") or "").strip() or None,
+        "stock": stock,
+        "pack": bool(product.get("es_pack")),
+    }
+
+
 class LectorRafaga:
     """Detecta la pistola lectora: ráfaga de caracteres + Enter.
 
@@ -480,9 +513,9 @@ def totales_cobro(subtotal_productos, descuento, env_neto):
 
 
 def atajo_accion(key, dialogo_abierto=False, vista="pos", cobrando=False):
-    """Atajos de caja: F2 buscar, F3 Productos, F12 cobrar (F4 tambien, de antes), Suprimir quita la
-    linea marcada, Escape cierra el dialogo. `cobrando`: la ventana de Cobrar tiene los suyos.
-    Con otro dialogo abierto solo Escape actua; las demas teclas escriben normal."""
+    """Atajos de caja: F2 buscar, F3 Productos, F6 consultar precio, F12 cobrar (F4 tambien, de
+    antes), Suprimir quita la linea marcada, Escape cierra el dialogo. `cobrando`: la ventana de
+    Cobrar tiene los suyos. Con otro dialogo abierto solo Escape actua; las demas teclas escriben normal."""
     k = str(key or "").strip().lower()
     if cobrando:
         return {"f1": "cobrar_imprimir", "f2": "cobrar_sin_imprimir",
@@ -497,6 +530,8 @@ def atajo_accion(key, dialogo_abierto=False, vista="pos", cobrando=False):
         return None
     if k == "f2":
         return "buscar"
+    if k == "f6":
+        return "consultar_precio"
     if k in ("f12", "f4"):
         return "cobrar"
     if k == "delete":
@@ -2524,6 +2559,152 @@ def main(page: ft.Page, restore=None, listo=None):
     search_input.on_submit = add_item_by_search
     search_input.on_change = on_search_change
 
+    # ---------- Consultar precio (0.2.20, solo lectura) ----------
+    def open_consultar_precio(e=None):
+        """«¿Cuánto cuesta esto?» sin agregar al ticket ni modificar nada.
+
+        Busca por nombre o código, o escaneando con el lector; al elegir (o al
+        escanear un código exacto) el precio se ve grande. Cerrar vuelve al POS
+        tal como estaba: open_dialog devuelve el foco al buscador al cerrarse.
+        Para cajero y admin; en caja adicional consulta la Caja 1 o, sin
+        conexión, la copia local, igual que la búsqueda para vender.
+        """
+        lector_consulta = LectorRafaga()
+        campo = ft.TextField(
+            label="Buscar por nombre o código",
+            hint_text="Escribe o pasa el lector…",
+            autofocus=True, color=TEXT, bgcolor=WHITE,
+            label_style=ft.TextStyle(color=MUTED), hint_style=ft.TextStyle(color=MUTED),
+            prefix_icon=ft.Icons.SEARCH, border=_outline(),
+        )
+        aviso = ft.Text("Escribe el nombre o el código, o pasa el producto por el lector.",
+                        color=MUTED, size=13)
+        resultados = ft.Column(spacing=4, tight=True)
+        detalle = ft.Column(spacing=2, tight=True, visible=False)
+        dlg = ft.AlertDialog(
+            modal=True, bgcolor=WHITE,
+            title=ft.Text("Consultar precio", color=TEXT),
+            content=ft.Column([campo, aviso, resultados, detalle], spacing=10, tight=True, width=420),
+        )
+
+        def mostrar_detalle(product):
+            d = consultar_precio_detalle(product, inventario=inventario_on())
+            partes = [f"Cód. {d['codigo']}"] if d["codigo"] else []
+            if d["categoria"]:
+                partes.append(d["categoria"])
+            if d["stock"]:
+                partes.append(d["stock"])
+            if d["pack"]:
+                partes.append("Pack")
+            detalle.controls = [
+                ft.Text(d["nombre"], color=TEXT, size=18, weight=ft.FontWeight.BOLD),
+                ft.Text(d["precio"], color=PRIMARY, size=44, weight=ft.FontWeight.BOLD,
+                        font_family=MONO),
+                ft.Text(" · ".join(partes), color=MUTED, size=13.5, visible=bool(partes)),
+            ]
+            detalle.visible = True
+            resultados.controls = []
+            aviso.value = "Consulta otro producto o cierra para volver a vender."
+            page.update()
+
+        def fila_resultado(p):
+            d = consultar_precio_detalle(p, inventario=inventario_on())
+            sub = " · ".join(x for x in (f"Cód. {d['codigo']}" if d["codigo"] else None,
+                                         d["categoria"], d["stock"]) if x)
+            return ft.Container(
+                content=ft.Row(
+                    [ft.Column([ft.Text(d["nombre"], color=TEXT, weight=ft.FontWeight.BOLD, size=14,
+                                        max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                ft.Text(sub, color=MUTED, size=12, visible=bool(sub))],
+                               spacing=0, tight=True, expand=True),
+                     ft.Text(d["precio"], color=PRIMARY, weight=ft.FontWeight.BOLD, size=15,
+                             font_family=MONO)],
+                    spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                bgcolor=SURFACE2, border=ft.Border.all(1, BORDER), border_radius=10,
+                padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                on_click=lambda e, p=p: mostrar_detalle(p), ink=True)
+
+        def buscar(texto, exacto=False):
+            """exacto=True al Enter/escanear: un solo producto se muestra al tiro."""
+            q = (texto or "").strip()
+            detalle.visible = False
+            if not q:
+                resultados.controls = []
+                aviso.value = "Escribe el nombre o el código, o pasa el producto por el lector."
+                page.update()
+                return
+            try:
+                if exacto:
+                    kind, result = find_product(q)
+                    if kind == "one":
+                        mostrar_detalle(result)
+                        return
+                    if kind == "none":
+                        resultados.controls = []
+                        aviso.value = f"No encontrado: {q}. Revisa el código o búscalo por nombre."
+                        page.update()
+                        return
+                mostrados, total = consultar_precio_buscar(q)
+            except (SinConexion, ApiError) as exc:
+                if isinstance(exc, ApiError) and exc.status != 401:
+                    raise
+                set_offline(str(exc) if isinstance(exc, ApiError) else None)
+                resultados.controls = []
+                aviso.value = "Sin conexión con la Caja 1 y sin copia en esta caja: no se puede consultar."
+                page.update()
+                return
+            except Exception as exc:
+                registro_errores.registrar("Consultar precio", exc)
+                resultados.controls = []
+                aviso.value = "No se pudo consultar. Revisa la conexión con la Caja 1 y vuelve a escribir."
+                page.update()
+                return
+            resultados.controls = [fila_resultado(p) for p in mostrados]
+            if not mostrados:
+                aviso.value = f'Sin resultados para "{q}". Revisa el nombre o el código.'
+            elif total > len(mostrados):
+                aviso.value = (f"Mostrando {len(mostrados)} de {total} coincidencias. "
+                               "Escribe más del nombre o el código para acotar.")
+            else:
+                aviso.value = "Toca un producto para ver su precio en grande."
+            page.update()
+
+        def on_change_consulta(e=None):
+            import time as _time
+            if lector_consulta.feed(campo.value, _time.monotonic()) == "ocultar":
+                if campo.value:
+                    campo.value = ""
+                    page.update()
+                return
+            buscar(campo.value)
+
+        async def on_submit_consulta(e=None):
+            q = lector_consulta.tomar_codigo(campo.value)
+            campo.value = ""
+            buscar(q, exacto=True)
+            try:
+                await campo.focus()
+            except Exception:
+                pass
+
+        async def consultar_otro(e=None):
+            campo.value = ""
+            buscar("")
+            try:
+                await campo.focus()
+            except Exception:
+                pass
+
+        campo.on_change = on_change_consulta
+        campo.on_submit = on_submit_consulta
+        dlg.actions = [
+            ft.TextButton("Consultar otro", on_click=consultar_otro,
+                          style=ft.ButtonStyle(color=PRIMARY)),
+            ft.TextButton("Cerrar (Esc)", on_click=lambda e: close_dialog(dlg),
+                          style=ft.ButtonStyle(color=PRIMARY)),
+        ]
+        open_dialog(dlg)
+
     # ---------- Cobro ----------
     @guarded
     def after_charge(mesa=None):
@@ -3845,10 +4026,22 @@ def main(page: ft.Page, restore=None, listo=None):
 
     # Tarjeta de busqueda + grilla de productos. Alto fijo (0.2.13): la barra
     # queda siempre en el mismo lugar, se busque o no.
+    consultar_precio_btn = ft.OutlinedButton(
+        "Consultar precio",
+        icon=ft.Icons.PRICE_CHECK,
+        tooltip="Ver cuánto cuesta un producto sin agregarlo al ticket (F6)",
+        on_click=lambda e: open_consultar_precio(),
+        height=48,
+        style=ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=10),
+            side=ft.BorderSide(width=1.5, color=PRIMARY),
+            color=PRIMARY,
+        ),
+    )
     search_card = _card(
         ft.Column(
             [
-                ft.Row([search_input]),
+                ft.Row([search_input, consultar_precio_btn], spacing=10),
                 grid_box,
             ],
             spacing=10,
@@ -4624,6 +4817,8 @@ def main(page: ft.Page, restore=None, listo=None):
         accion = atajo_accion(getattr(e, "key", ""), any_dialog_open(), current_view["name"], bool(teclas))
         if accion == "buscar":
             await focus_search()
+        elif accion == "consultar_precio":
+            open_consultar_precio()
         elif accion == "cobrar":
             if not cobrar_btn.disabled:
                 open_charge_dialog(None)
