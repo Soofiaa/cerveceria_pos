@@ -168,7 +168,7 @@ def _area(page):
 
 
 def _hoy_lbl(page):
-    cabecera = _area(page).controls[0].controls[1].content.controls[0]
+    cabecera = _area(page).controls[0].controls[1].content.controls[0].controls[0]
     return next(c for c in cabecera.controls if isinstance(c, ft.Text) and c.value.startswith("Hoy:"))
 
 

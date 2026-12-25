@@ -66,7 +66,7 @@ def abrir(vista):
     elegidos = {}  # id -> copias (texto del campo)
     manuales = []  # 0.2.20: etiquetas escritas a mano [{etiqueta, copias}], sin producto
     datos = {}     # id -> lo que va en la etiqueta, tal como lo entrego la base
-    est = {"papel": None, "hoja": 0, "etiquetas": [], "alto_mm": 34.0, "alto_ok": True}
+    est = {"papel": None, "hoja": 0, "etiquetas": [], "alto_mm": 34.0, "alto_ok": True, "tipo": None}
 
     gris = ft.TextStyle(color=pv.MUTED)
     caja = dict(color=pv.TEXT, bgcolor=pv.WHITE, height=48, label_style=gris)
@@ -85,9 +85,14 @@ def abrir(vista):
         label="Hoja o rollo", expand=True, **caja, value=core_config.plantilla_etiquetas(),
         options=[ft.DropdownOption(key=k, text=v["nombre"]) for k, v in etq.PLANTILLAS.items()])
     # 0.2.22 (Sofia): el alto se escribe libremente en cm; los atajos de
-    # 0.2.21 quedan como botones. En rollo no aplica.
+    # 0.2.21 quedan como botones. 0.2.23: tambien aplica a los rollos
+    # chicos; al elegir un rollo parte en el alto de ese rollo.
+    _tpl_inicial = etq.PLANTILLAS[etq.plantilla_valida(in_hoja.value)]
+    _alto_inicial = (_tpl_inicial["pagina_alto"] / 10
+                     if _tpl_inicial["tipo"] == "rollo" else 3.4)
     in_tamano = ft.TextField(
-        label="Alto de la etiqueta (cm)", expand=True, value="3,4",
+        label="Alto de la etiqueta (cm)", expand=True,
+        value=f"{_alto_inicial:.1f}".replace(".", ","),
         keyboard_type=ft.KeyboardType.NUMBER, **caja)
     # Una sola fila con desplazamiento: muchos tamaños guardados no
     # deben sumar filas y aplastar la lista de productos.
@@ -165,12 +170,11 @@ def abrir(vista):
         except (ValueError, ApiError, SinConexion, PermissionError) as exc:
             est["etiquetas"], motivo = [], str(getattr(exc, "mensaje", exc))
         est["alto_ok"] = True
-        if etq.PLANTILLAS[etq.plantilla_valida(in_hoja.value)]["tipo"] == "hoja":
-            try:
-                est["alto_mm"] = etq.parse_alto_etiqueta(in_tamano.value)
-            except ValueError as exc:
-                est["alto_ok"] = False
-                motivo = motivo or str(exc)
+        try:
+            est["alto_mm"] = etq.parse_alto_etiqueta(in_tamano.value)
+        except ValueError as exc:
+            est["alto_ok"] = False
+            motivo = motivo or str(exc)
         if not motivo and in_impresora.value and est["papel"]:
             motivo = etiquetas_impresora.no_calza(in_impresora.value, est["papel"], in_hoja.value) or ""
         aviso.value = motivo
@@ -179,8 +183,7 @@ def abrir(vista):
 
     def ajustar_alto_lista():
         # Filas fijas de la columna izquierda según hoja/rollo y manuales.
-        es_hoja = etq.PLANTILLAS[etq.plantilla_valida(in_hoja.value)]["tipo"] == "hoja"
-        fijas = (368 if es_hoja else 254) + (lista_manuales.height or 0) \
+        fijas = 368 + (lista_manuales.height or 0) \
             + (42 if caja_aviso.visible else 0)
         lista.height = max(168, alto - fijas)
 
@@ -191,8 +194,9 @@ def abrir(vista):
         esc = min((alto_previa - 14) / m["pagina_alto"], (ANCHO_PREVIA - 20) / m["pagina_ancho"], 6.5)
         previa.content = dibujar_hoja(hojas[est["hoja"]], m, esc)
         es_hoja = m["tipo"] == "hoja"
+        est["tipo"] = m["tipo"]
         ajustar_alto_lista()
-        in_tamano.visible = atajos_alto.visible = fila_preset.visible = es_hoja
+        in_tamano.visible = atajos_alto.visible = fila_preset.visible = True
         total = _n(len(ets), "etiqueta", "etiquetas")
         elegidos_txt = _n(len(elegidos), 'producto elegido', 'productos elegidos')
         if manuales:
@@ -329,14 +333,28 @@ def abrir(vista):
             return str(exc)
         return ""
 
+    def _alto_segun_papel(anterior):
+        """Al pasar a rollo el alto parte en el del rollo; al volver a
+        hoja, en 3,4 cm. De ahi la usuaria lo cambia libre o con un
+        tamaño guardado."""
+        tpl = etq.PLANTILLAS[etq.plantilla_valida(in_hoja.value)]
+        if tpl["tipo"] == "rollo":
+            in_tamano.value = f"{tpl['pagina_alto'] / 10:.1f}".replace(".", ",")
+        elif anterior == "rollo":
+            in_tamano.value = "3,4"
+        est["tipo"] = tpl["tipo"]
+
     def segun_impresora():
         """La hoja o el rollo que la impresora tiene puesto queda elegido."""
         papel = est["papel"]
+        anterior = est.get("tipo")
         if papel and papel["tipo"] == "rollo":
             if etq.PLANTILLAS[in_hoja.value or etq.PLANTILLA_DEFECTO]["tipo"] != "rollo" or not in_hoja.value:
                 in_hoja.value = "rollo_58x40" if papel["ancho"] >= 55 else "rollo_50x30"
         elif papel and papel["tipo"]:
             in_hoja.value = papel["tipo"]
+        if papel and papel["tipo"]:
+            _alto_segun_papel(anterior)
 
     def al_elegir_impresora(e):
         motivo = leer_papel()
@@ -395,8 +413,12 @@ def abrir(vista):
                           on_click=guardar_preset, height=40)]
     pintar_presets()
 
+    def al_elegir_hoja(e=None):
+        _alto_segun_papel(est.get("tipo"))
+        refrescar()
+
     in_buscar.on_change = in_categoria.on_select = lambda e: pintar_lista(con_previa=False)
-    in_hoja.on_select = lambda e: refrescar()
+    in_hoja.on_select = al_elegir_hoja
     in_tamano.on_change = lambda e: refrescar()
     in_impresora.on_select = al_elegir_impresora
 

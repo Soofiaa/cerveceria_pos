@@ -8,7 +8,7 @@ import re
 
 import requests
 
-VERSION = "0.2.22"
+VERSION = "0.2.23"
 DESCARGAS = "soofiaa/cerveceria_pos"  # repositorio publico donde estan los instaladores
 _ESPERA = (5, 10)  # segundos: conectar, leer
 

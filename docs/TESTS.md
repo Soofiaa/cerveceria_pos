@@ -4,7 +4,7 @@
 
 Generado el 25-12-2026.
 
-**2794 pruebas** en 134 archivos. Son las que corren en Linux y en Windows en cada pull request y en `main`.
+**2807 pruebas** en 135 archivos. Son las que corren en Linux y en Windows en cada pull request y en `main`.
 
 ```bash
 python -m pytest -q "@tests/excluidas_qt.txt"
@@ -16,6 +16,7 @@ Fuera de esa cuenta, y declaradas en `tests/excluidas_qt.txt`, quedan 3 archivos
 |---|---:|---|
 | `tests/test_0221_comun_y_etiquetas.py` | 4 | 0.2.21: hallazgo Codex PR #89 y etiquetas de hoja más chicas. |
 | `tests/test_0222_alto_libre.py` | 18 | 0.2.22: el alto de la etiqueta de hoja lo escribe la usuaria en cm. |
+| `tests/test_0223_experiencia_caja.py` | 13 | 0.2.23: experiencia de caja (Sofia, 2026-12-25). |
 | `tests/test_anulacion_o.py` | 4 | Tests de la Fase O: anulación de venta (core, reportes, API y paridad). |
 | `tests/test_api_client.py` | 29 | Tests del cliente de la API (flet_app/api_client.py) y de multicaja.py. |
 | `tests/test_api_server.py` | 42 | Tests de la API de la Caja 1 (flet_app/api_server.py). |

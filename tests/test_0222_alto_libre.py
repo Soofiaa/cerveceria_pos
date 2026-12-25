@@ -29,8 +29,10 @@ def test_medidas_con_alto_libre_recalcula_por_hoja():
     assert medidas_de("oficio", tamano="alto_23")["alto"] == 23.0
 
 
-def test_rollo_ignora_alto_libre():
-    assert medidas_de("rollo_58x40", tamano=28.0)["alto"] == 38.4
+def test_rollo_aplica_alto_libre():
+    # 0.2.23 (Sofia): el tamaño tambien aplica a los rollos chicos.
+    assert medidas_de("rollo_58x40", tamano=28.0)["alto"] == 26.4
+    assert medidas_de("rollo_58x40")["alto"] == 38.4  # sin elegir, el de siempre
 
 
 def test_tamanos_predefinidos_persisten_y_se_borran(temp_db):

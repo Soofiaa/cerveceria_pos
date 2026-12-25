@@ -114,7 +114,7 @@ def _search_input(page):
 
 def _conn_bar(page):
     ticket_card = _area(page).controls[0].controls[1]
-    return ticket_card.content.controls[1]
+    return ticket_card.content.controls[0].controls[1]  # Stack: columna + aviso flotante
 
 
 def _badge(page):

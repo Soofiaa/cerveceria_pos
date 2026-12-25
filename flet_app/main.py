@@ -48,7 +48,7 @@ from core import licencia as core_licencia  # noqa: E402
 from core import session as core_session  # noqa: E402
 from core import sales_service as core_sales  # noqa: E402  (validar_mixto: logica pura, sin base)
 from flet_app import copia_auto, turnos_view  # noqa: E402
-from flet_app import arranque, ayuda, primer_inicio, usuarios_view  # noqa: E402
+from flet_app import arranque, ayuda, primer_inicio, sonido, usuarios_view  # noqa: E402
 from core import version  # noqa: E402
 from core.ticket_service import MAX_NOMBRE  # noqa: E402
 from core.utils_format import fmt_money, parse_money  # noqa: E402
@@ -437,11 +437,11 @@ def low_stock_message(product, remaining):
     """Aviso de stock bajo, en kg si el producto es por peso."""
     modo = product.get("sale_mode") or UNIDAD
     minimo = int(product.get("min_stock") or 0)
+    # 0.2.23: aviso breve de una linea, flotante sobre el ticket: no
+    # empuja nada ni bloquea la venta.
     if remaining <= 0 and minimo <= 0:
-        return (f'Sin stock registrado: "{product["name"]}". '
-                "Se vende igual; revisa el inventario cuando puedas.")
-    return (f'Stock bajo: "{product["name"]}" quedaría con {fmt_qty(remaining, modo)} '
-            f'(mínimo {fmt_qty(minimo, modo)}). La venta sigue normal.')
+        return f'Sin stock: "{product["name"]}" (se vende igual)'
+    return f'Stock bajo: "{product["name"]}" quedaría con {fmt_qty(remaining, modo)}'
 
 
 def hoy_label(total, tickets):
@@ -803,6 +803,19 @@ def main(page: ft.Page, restore=None, listo=None):
     last_sale = dict(restore.get("last_sale") or {})
 
     # ---------- Componentes ----------
+    # 0.2.23: logo del local mas presente dentro de la app (cabecera
+    # grande y ticket vacio). En caja adicional viaja de la Caja 1.
+    _logo_b64 = core_config.logo_b64(cfg)
+    if not _logo_b64 and backend.is_remote:
+        try:
+            _logo_b64 = backend.config().get("logo_b64") or ""
+        except Exception:
+            _logo_b64 = ""
+    sonido_state = {"on": core_config.sonido_escaneo(cfg)}
+
+    def _sonar(ok):
+        sonido.sonar(ok, {"sonido_escaneo_enabled": sonido_state["on"]})
+
     search_input = ft.TextField(
         hint_text="Buscar producto o código (Enter)",
         autofocus=True,
@@ -858,9 +871,13 @@ def main(page: ft.Page, restore=None, listo=None):
             _head(""),
         ],
     )
+    logo_vacio = ft.Image(
+        src=f"data:image/png;base64,{_logo_b64}" if _logo_b64 else "data:image/png;base64,iVBORw0KGgo=",
+        width=150, height=92, fit=ft.BoxFit.CONTAIN, visible=bool(_logo_b64))
     ticket_empty = ft.Container(
         content=ft.Column(
             [
+                logo_vacio,
                 ft.Text("Ticket vacío.", color=MUTED, size=14, weight=ft.FontWeight.W_600),
                 ft.Text(
                     "Escanea un código o escribe el nombre: los productos aparecen al buscar.",
@@ -869,7 +886,7 @@ def main(page: ft.Page, restore=None, listo=None):
                 ),
             ],
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=2,
+            spacing=6,
         ),
         alignment=ft.Alignment.CENTER,
         padding=ft.Padding.symmetric(vertical=22),
@@ -899,10 +916,16 @@ def main(page: ft.Page, restore=None, listo=None):
         ),
         bgcolor=WARN_BG, padding=10, border_radius=10, visible=False,
     )
-    stock_text = ft.Text("", color=WARN_TEXT)
+    stock_text = ft.Text("", color=WARN_TEXT, size=13, weight=ft.FontWeight.W_600,
+                         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    # 0.2.23: aviso flotante sobre el ticket (Stack en la tarjeta): aparece
+    # sin mover ni achicar la lista, y la venta sigue normal.
     stock_bar = ft.Container(
-        content=ft.Column([stock_text], height=64, scroll=ft.ScrollMode.AUTO),
-        bgcolor=WARN_BG, padding=10, border_radius=10, visible=False
+        content=ft.Row([ft.Icon(ft.Icons.WARNING_AMBER, color=WARN_TEXT, size=17), stock_text],
+                       spacing=6, tight=True),
+        bgcolor=WARN_BG, padding=ft.Padding.symmetric(horizontal=12, vertical=7),
+        border_radius=999, visible=False, left=12, right=12, bottom=10,
+        alignment=ft.Alignment.CENTER,
     )
     # Solo sobre el comprobante (fallo la impresora, o se pidio imprimir de nuevo): una venta cobrada no deja aviso (lo
     # pidio el local); su vuelto queda en «Último comprobante». Se va con la X o
@@ -929,7 +952,7 @@ def main(page: ft.Page, restore=None, listo=None):
     envases_box = ft.Container(content=envases_col, bgcolor=SURFACE2, padding=10, border_radius=10,
                                visible=False)
     # Estado del ticket: envases que corresponden por linea y neto (lo lee el cobro para bloquear medios).
-    env_state = {"neto": 0, "deposito": 0, "devoluciones": 0, "lineas": []}
+    env_state = {"neto": 0, "deposito": 0, "devoluciones": 0, "lineas": [], "activo": False}
     total_lbl = ft.Text(
         "$0", size=34, weight=ft.FontWeight.BOLD, color=TEXT, font_family=MONO
     )
@@ -1327,6 +1350,25 @@ def main(page: ft.Page, restore=None, listo=None):
                 pass
 
     search_input.on_blur = _search_blur
+
+    def _tarea(fn):
+        """Corre una corrutina sin frenar el escaneo (foco, desplazamiento)."""
+        run_task = getattr(page, "run_task", None)
+        if run_task is not None:
+            try:
+                run_task(fn)
+                return
+            except Exception:
+                pass
+        try:
+            asyncio.get_running_loop().create_task(fn())
+        except RuntimeError:
+            asyncio.run(fn())
+
+    def _volver_al_buscador():
+        # 0.2.23: tras cada accion el foco vuelve solo al buscador, para
+        # que el siguiente escaneo nunca caiga en un campo equivocado.
+        _tarea(focus_search)
 
     def open_dialog(dlg):
         # on_dismiss llega cuando Flutter termina de cerrar el dialogo (por
@@ -1784,6 +1826,7 @@ def main(page: ft.Page, restore=None, listo=None):
             new_ticket_btn.visible = False
             return
         new_ticket_btn.visible = True
+        tarjetas_ticket.clear()
         try:
             open_tickets_now = backend.list_open_tickets()
         except (SinConexion, ApiError) as exc:
@@ -1796,6 +1839,13 @@ def main(page: ft.Page, restore=None, listo=None):
             is_current = tid == current_ticket_id
             if mesa_sin_uso(t) and not is_current:
                 continue  # mesa que solo se toco en Modo restorán: no hay nada que cobrar
+            texto_total = ft.Text(
+                fmt_money(t["pending_total"]),
+                color=TEXT if is_current else MUTED,
+                font_family=MONO,
+                size=13,
+            )
+            tarjetas_ticket[tid] = texto_total
             ticket_list.controls.append(
                 ft.Container(
                     content=ft.Row(
@@ -1813,12 +1863,7 @@ def main(page: ft.Page, restore=None, listo=None):
                                 max_lines=2,
                                 overflow=ft.TextOverflow.ELLIPSIS,
                             ),
-                            ft.Text(
-                                fmt_money(t["pending_total"]),
-                                color=TEXT if is_current else MUTED,
-                                font_family=MONO,
-                                size=13,
-                            ),
+                            texto_total,
                         ],
                         spacing=8,
                     ),
@@ -1923,7 +1968,7 @@ def main(page: ft.Page, restore=None, listo=None):
                 ask_delete_item(item_id)
                 return
             backend.adjust_item_qty(item_id, delta * step)
-            refresh_ui()
+            refresh_ui(rapido=True)
             await focus_search()
 
         return handler
@@ -1941,6 +1986,7 @@ def main(page: ft.Page, restore=None, listo=None):
             envases_box.visible = False
             return
         lineas, devs = data["lineas"], data["devoluciones"]
+        env_state["activo"] = bool(lineas or devs)
         deposito = data["deposito"]
         dev_total = sum(d["monto"] for d in devs)
         env_state.update(neto=deposito - dev_total, deposito=deposito, devoluciones=dev_total, lineas=lineas)
@@ -2007,6 +2053,14 @@ def main(page: ft.Page, restore=None, listo=None):
 
     filas_ticket = {}  # {item_id: (firma, DataRow)} del ticket en pantalla
     linea_marcada = {"id": None}  # la que quita Suprimir: la ultima agregada, o la que se toque
+    # 0.2.23 camino rapido de escaneo: lo que no cambia no se vuelve a
+    # pedir ni a dibujar. En caja adicional cada pedido es un viaje por
+    # la red y la pantalla se veia dibujarse.
+    items_actuales = {"items": []}
+    productos_cache = {}  # id -> producto, para el aviso de stock sin re-pedir
+    ticket_cache = {"id": None, "name": "", "cliente": None}
+    tarjetas_ticket = {}  # tid -> texto de total en la lista de tickets
+    deshacer_pila = []  # [{tid, item_id, qty_antes, monto_antes}] ultimos agregados
 
     def pintar_linea_marcada():
         for item_id, (_firma, fila) in filas_ticket.items():
@@ -2016,10 +2070,15 @@ def main(page: ft.Page, restore=None, listo=None):
         linea_marcada["id"] = item_id
         pintar_linea_marcada()
         page.update()
+        _volver_al_buscador()
 
-    def refresh_ui():
+    def refresh_ui(rapido=False):
+        """Refresca el ticket. `rapido` (0.2.23, escaneo): solo la linea y
+        el total; lo que no cambia (lista de tickets, insignia de stock,
+        licencia, cliente) no se vuelve a pedir ni a dibujar."""
         try:
-            ensure_ticket()
+            if not (rapido and current_ticket_id is not None):
+                ensure_ticket()
             items = backend.list_items(current_ticket_id) if current_ticket_id is not None else []
         except SinConexion:
             set_offline()
@@ -2121,45 +2180,121 @@ def main(page: ft.Page, restore=None, listo=None):
         table.rows = rows
         table.visible = bool(items)
         ticket_empty.visible = not items
+        items_actuales["items"] = items
         subtotal = items_total(items)
-        refresh_envases(current_ticket_id)
+        if env_state["activo"] or not rapido:
+            refresh_envases(current_ticket_id)
         total = subtotal + env_state["neto"]
         # Descuento visible: el total de la tarjeta ya es el neto y Cobrar lo muestra.
         desc_ui.update(subtotal=subtotal, env_neto=env_state["neto"], hay_items=bool(items))
         paint_descuento_card()
         paint_total_descuento()
         if backend.is_remote:
-            paint_basica()
-            revisar_licencia_caja1()
+            paint_basica()  # estado local: botones apagados sin la Caja 1
+            if not rapido:
+                revisar_licencia_caja1()
         # Fase AE: unidades y kilos por separado ("3 + 0,500 kg"), nunca sumados.
         items_lbl.value = resumen_cantidades(items)
-        current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
-        refresh_cliente_card(current)
+        if rapido and ticket_cache["id"] == current_ticket_id:
+            current = {"name": ticket_cache["name"],
+                       "cliente_fiado_id": ticket_cache["cliente"]}
+        else:
+            current = backend.get_ticket(current_ticket_id) if current_ticket_id is not None else None
+            ticket_cache.update(id=current_ticket_id,
+                                name=(current or {}).get("name") or "",
+                                cliente=(current or {}).get("cliente_fiado_id"))
+            refresh_cliente_card(current)
         ticket_title.value = f'Ticket actual · {(current or {}).get("name") or ""}'.rstrip(" ·")
         # Fase AS: dividir y fiado bloqueados si el neto final es negativo (solo efectivo), con porque visible.
         neto_negativo = total < 0
         neto_aviso.visible = neto_negativo
         # Fase AS: boton "Devolver envases" solo si hay tipos configurados; sin tipos nada estorba.
-        devolver_env_btn.visible = MOSTRAR_ENVASES and bool(envases_tipos(solo_activos=False)) and not read_only()
+        if not rapido:
+            devolver_env_btn.visible = MOSTRAR_ENVASES and bool(envases_tipos(solo_activos=False)) and not read_only()
         product_ids = []
         for item in items:
             if item["product_id"] not in product_ids:
                 product_ids.append(item["product_id"])
-        messages = low_stock_messages(
-            backend.get_products(product_ids), items
-        ) if inventario_on() else []  # Fase AN: sin inventario no se avisa stock bajo
-        stock_text.value = "\n".join(messages)
+        if inventario_on():  # Fase AN: sin inventario no se avisa stock bajo
+            if not rapido:
+                productos_cache.clear()  # stock fresco tras cobrar o editar
+            faltan = [pid for pid in product_ids if pid not in productos_cache]
+            if faltan or not rapido:
+                for prod in backend.get_products(product_ids if not rapido else faltan):
+                    if prod:
+                        productos_cache[prod["id"]] = prod
+            messages = low_stock_messages(
+                [productos_cache[pid] for pid in product_ids if pid in productos_cache], items)
+        else:
+            messages = []
+        stock_text.value = " · ".join(messages)
         stock_bar.visible = bool(messages)
-        refresh_ticket_list()
-        refrescar_insignia_stock()
+        deshacer_btn.disabled = not any(
+            e["tid"] == current_ticket_id for e in deshacer_pila) or read_only()
+        if rapido:
+            # El total de la tarjeta del ticket se actualiza en su lugar,
+            # sin rehacer la lista completa de tickets.
+            texto_total = tarjetas_ticket.get(current_ticket_id)
+            if texto_total is not None:
+                texto_total.value = fmt_money(total)
+        else:
+            refresh_ticket_list()
+            refrescar_insignia_stock()
         page.update()
+        if rapido and cambiada is not None:
+            _desplazar_a_ultima_linea()
+        return cambiada
+
+    def _desplazar_a_ultima_linea():
+        # 0.2.23: la linea recien escaneada siempre a la vista, aunque el
+        # ticket sea largo. Sin frenar el siguiente escaneo.
+        async def ir():
+            try:
+                await ticket_scroll.scroll_to(offset=-1, duration=120)
+            except Exception:
+                pass
+        _tarea(ir)
+
+    def _registrar_agregado(item_id):
+        """Guarda como estaba la linea antes de agregar, para Deshacer."""
+        antes = next((i for i in items_actuales["items"] if i["id"] == item_id), None)
+        deshacer_pila.append({
+            "tid": current_ticket_id, "item_id": item_id,
+            "qty_antes": antes["qty"] if antes else None,
+            "monto_antes": antes.get("monto_fijo") if antes else None,
+        })
+        del deshacer_pila[:-50]  # solo los ultimos agregados de la sesion
+
+    def deshacer_ultimo(e=None):
+        """0.2.23: deshace el ultimo escaneo/agregado de este ticket: si la
+        linea era nueva se quita; si sumo cantidad, vuelve a la anterior."""
+        if blocked():
+            return
+        for i in range(len(deshacer_pila) - 1, -1, -1):
+            if deshacer_pila[i]["tid"] == current_ticket_id:
+                entrada = deshacer_pila.pop(i)
+                break
+        else:
+            return
+        try:
+            if entrada["qty_antes"] is None:
+                backend.remove_item(entrada["item_id"])
+            else:
+                backend.update_item_qty(entrada["item_id"], entrada["qty_antes"],
+                                        monto_fijo=entrada["monto_antes"])
+        except (SinConexion, ApiError, ValueError, PermissionError,
+                core_licencia.SoloLecturaError):
+            pass  # la linea ya no estaba: se refresca y listo
+        refresh_ui(rapido=True)
+        _volver_al_buscador()
 
     def delete_item_directo(item_id):
         """Deshacer rápido: quitar la línea de un toque, sin diálogos."""
         if blocked():
             return
         backend.remove_item(item_id)
-        refresh_ui()
+        refresh_ui(rapido=True)
+        _volver_al_buscador()
 
     def ask_delete_item(item_id):
         if blocked():
@@ -2179,6 +2314,7 @@ def main(page: ft.Page, restore=None, listo=None):
                 show_message(read_only_message(exc) if _is_read_only_error(exc) else str(exc))
                 return
             refresh_ui()
+            _volver_al_buscador()
 
         ask_confirm("Quitar línea", f'¿Quitar "{item["product_name"]}" del ticket?', do_delete)
 
@@ -2194,7 +2330,9 @@ def main(page: ft.Page, restore=None, listo=None):
         def do_clear():
             backend.clear_ticket(current_ticket_id)
             stock_bar.visible = False
+            deshacer_pila[:] = [e for e in deshacer_pila if e["tid"] != current_ticket_id]
             refresh_ui()
+            _volver_al_buscador()
 
         ask_confirm(
             "Limpiar ticket",
@@ -2356,10 +2494,28 @@ def main(page: ft.Page, restore=None, listo=None):
 
     def add_quantity(product, qty, monto_fijo=None):
         """Agrega qty (unidades, o gramos si es por peso) y avisa si el stock queda bajo."""
-        ensure_ticket()
-        backend.add_item(current_ticket_id, product["id"], qty, product["sale_price"],
-                         monto_fijo=monto_fijo)
-        refresh_ui()
+        nonlocal current_ticket_id
+        if current_ticket_id is None:
+            ensure_ticket()
+        try:
+            item_id = backend.add_item(current_ticket_id, product["id"], qty, product["sale_price"],
+                                       monto_fijo=monto_fijo)
+        except (ValueError, ApiError) as exc:
+            if isinstance(exc, ApiError) and exc.status != 404:
+                raise
+            # El ticket ya no existia (otra caja lo cerro): se toma otro y
+            # se agrega ahi, sin perder el escaneo.
+            current_ticket_id = None
+            ensure_ticket()
+            item_id = backend.add_item(current_ticket_id, product["id"], qty, product["sale_price"],
+                                       monto_fijo=monto_fijo)
+        _registrar_agregado(item_id)
+        if product.get("envase_tipo_id"):
+            env_state["activo"] = True  # el deposito entra al total al tiro
+        if "stock" in product:  # el aviso de stock no re-pide este producto
+            productos_cache[product["id"]] = product
+        _sonar(True)
+        refresh_ui(rapido=True)
 
     # ---------- Venta por peso (Fase AE) ----------
     def open_weight_dialog(product, item=None):
@@ -2445,7 +2601,7 @@ def main(page: ft.Page, restore=None, listo=None):
                 add_quantity(product, gramos, monto_fijo=monto)
             else:
                 backend.update_item_qty(item["id"], gramos, monto_fijo=monto)
-                refresh_ui()
+                refresh_ui(rapido=True)
             await focus_search()
 
         peso_in.on_change = update_preview
@@ -2487,6 +2643,7 @@ def main(page: ft.Page, restore=None, listo=None):
             await focus_search()
             return
         if kind == "none":
+            _sonar(False)
             # Código inexistente: aviso claro y campo limpio para el siguiente.
             search_input.value = ""
             refresh_grid()
@@ -2801,7 +2958,7 @@ def main(page: ft.Page, restore=None, listo=None):
             gain = price - cost if cost is not None else 0
             try:
                 ensure_ticket()
-                backend.add_common_item(current_ticket_id, nombre.value, qty, price, gain)
+                item_id = backend.add_common_item(current_ticket_id, nombre.value, qty, price, gain)
             except SinConexion:
                 close_dialog(dlg)
                 set_offline()
@@ -2818,8 +2975,10 @@ def main(page: ft.Page, restore=None, listo=None):
                 return fail(str(exc))
             except ValueError as exc:
                 return fail(str(exc))
+            _registrar_agregado(item_id)
+            _sonar(True)
             close_dialog(dlg)
-            refresh_ui()
+            refresh_ui(rapido=True)
 
         for tf in (nombre, cantidad, precio, costo):
             tf.on_submit = accept
@@ -3199,6 +3358,35 @@ def main(page: ft.Page, restore=None, listo=None):
                 keyboard_type=ft.KeyboardType.NUMBER,
             )
             status_lbl = ft.Text("", size=18, weight=ft.FontWeight.BOLD, color=PRIMARY)
+            # 0.2.23: billetes frecuentes a un toque; se suman (pagaron con
+            # dos billetes) y «Justo» vuelve al monto exacto.
+            async def _foco_recibido():
+                try:
+                    await recibido.focus()
+                except Exception:
+                    pass
+
+            def _billete(monto):
+                def handler(e):
+                    recibido.value = str(parse_price(recibido.value) + monto)
+                    update_charge_state()
+                    _tarea(_foco_recibido)
+                return handler
+
+            def _justo(e):
+                recibido.value = ""
+                update_charge_state()
+                _tarea(_foco_recibido)
+
+            billetes_row = ft.Row(
+                [ft.OutlinedButton(fmt_money(m), on_click=_billete(m), height=44,
+                                   style=ft.ButtonStyle(color=PRIMARY,
+                                                        shape=ft.RoundedRectangleBorder(radius=10)))
+                 for m in (1000, 2000, 5000, 10000, 20000)]
+                + [ft.OutlinedButton("Justo", on_click=_justo, height=44,
+                                     style=ft.ButtonStyle(color=PRIMARY,
+                                                          shape=ft.RoundedRectangleBorder(radius=10)))],
+                spacing=6, wrap=True)
             TXT_SIN = "Cobrar sin imprimir (F2)"
             imprimir_btn = ft.FilledButton("Cobrar e imprimir (F1)", style=_state_style(PRIMARY, PRIMARY_TEXT))
             confirmar_btn = ft.OutlinedButton(TXT_SIN, style=ft.ButtonStyle(color={
@@ -3250,7 +3438,8 @@ def main(page: ft.Page, restore=None, listo=None):
                         border_radius=8,
                     )
                 )
-            content += [desc_resumen, metodo, recibido, *([fiado.box] if "fiado" in metodo.tarjetas else []),
+            content += [desc_resumen, metodo, recibido, billetes_row,
+                        *([fiado.box] if "fiado" in metodo.tarjetas else []),
                         mixto_efectivo, status_lbl, propina_campo, aviso_op]
 
             def update_charge_state():
@@ -3285,6 +3474,8 @@ def main(page: ft.Page, restore=None, listo=None):
                 fiado.box.visible = metodo.value == "fiado"
                 fiado.pintar()
                 mixto_efectivo.visible = metodo.value == "mixto"
+                billetes_row.visible = metodo.value == "efectivo" and a_pagar >= 0
+                status_lbl.size = 18
                 if metodo.value == "mixto":
                     recibido.visible = False
                     try:
@@ -3310,12 +3501,14 @@ def main(page: ft.Page, restore=None, listo=None):
                 elif a_pagar < 0:
                     # Fase AS: devolucion en efectivo al cliente: no se pide recibido.
                     recibido.visible = False
+                    status_lbl.size = 30
                     status_lbl.value = f"Se devuelven {fmt_money(-a_pagar)} en efectivo."
                     status_lbl.color = PRIMARY
                     confirmar_btn.disabled = state["charging"]
                 else:
                     recibido.visible = True
                     ok, msg = cash_status(a_pagar, recibido.value)
+                    status_lbl.size = 32 if ok else 18  # vuelto grande, de un vistazo
                     status_lbl.value = msg
                     status_lbl.color = PRIMARY if ok else ERROR
                     confirmar_btn.disabled = state["charging"] or not ok
@@ -4078,6 +4271,14 @@ def main(page: ft.Page, restore=None, listo=None):
         height=48,
         visible=False,  # Fase AS: visible solo si hay tipos activos
     )
+    deshacer_btn = ft.TextButton(
+        "Deshacer",
+        icon=ft.Icons.UNDO,
+        tooltip="Deshacer el último escaneo",
+        on_click=deshacer_ultimo,
+        disabled=True,
+        style=ft.ButtonStyle(color=PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
+    )
     clear_btn = ft.TextButton(
         "Limpiar ticket",
         on_click=lambda e: ask_clear_ticket(),
@@ -4087,36 +4288,43 @@ def main(page: ft.Page, restore=None, listo=None):
             side=ft.BorderSide(width=1, color=BORDER),
         ),
     )
+    ticket_scroll = ft.Column(
+        [
+            # Scroll horizontal: las acciones nunca quedan cortadas.
+            ft.Row([table], scroll=ft.ScrollMode.AUTO),
+            ticket_empty,
+        ],
+        scroll=ft.ScrollMode.AUTO,
+        expand=True,
+    )
     ticket_card = _card(
-        ft.Column(
+        ft.Stack(
             [
-                ft.Row(
-                    [
-                        ticket_title,
-                        hoy_lbl,
-                        common_btn,
-                        devolver_env_btn,
-                        dividir_btn,
-                        clear_btn,
-                    ],
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True, run_spacing=4,
-                ),
-                conn_bar,
-                venta_aviso,
-                stock_bar,
-                envases_box,
-                neto_aviso,
                 ft.Column(
                     [
-                        # Scroll horizontal: las acciones nunca quedan cortadas.
-                        ft.Row([table], scroll=ft.ScrollMode.AUTO),
-                        ticket_empty,
+                        ft.Row(
+                            [
+                                ticket_title,
+                                hoy_lbl,
+                                deshacer_btn,
+                                common_btn,
+                                devolver_env_btn,
+                                dividir_btn,
+                                clear_btn,
+                            ],
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True, run_spacing=4,
+                        ),
+                        conn_bar,
+                        venta_aviso,
+                        envases_box,
+                        neto_aviso,
+                        ticket_scroll,
                     ],
-                    scroll=ft.ScrollMode.AUTO,
+                    spacing=8,
                     expand=True,
                 ),
+                stock_bar,  # flotante: avisa sin empujar el ticket
             ],
-            spacing=8,
             expand=True,
         ),
         expand=True,
@@ -4395,8 +4603,10 @@ def main(page: ft.Page, restore=None, listo=None):
         _b64 = core_config.logo_b64(cfg)
         brand_logo.visible = bool(_b64)
         brand_initial.visible = not _b64
+        logo_vacio.visible = bool(_b64)
+        sonido_state["on"] = core_config.sonido_escaneo(cfg)
         if _b64:
-            brand_logo.src = f"data:image/png;base64,{_b64}"
+            brand_logo.src = logo_vacio.src = f"data:image/png;base64,{_b64}"
         nav_mes_btn.visible = tables_mode_on()
         sync_modo()
         nav_com_btn.visible = core_session.es_admin() and inventario_on(refrescar=True)
@@ -4493,6 +4703,8 @@ def main(page: ft.Page, restore=None, listo=None):
         # Botones de escritura del POS: deshabilitados en solo lectura.
         for b in (new_ticket_btn, delete_ticket_btn, common_btn, clear_btn):
             b.disabled = read_only()
+        deshacer_btn.disabled = read_only() or not any(
+            e["tid"] == current_ticket_id for e in deshacer_pila)
         for nombre in vistas:
             sincronizar_solo_lectura(nombre)
 
@@ -4952,23 +5164,18 @@ def main(page: ft.Page, restore=None, listo=None):
     paint_tabs("pos")
 
     brand_initial = ft.Text(
-        (business_name[:1] or "M").upper(), color=PRIMARY_TEXT, weight=ft.FontWeight.W_800, size=15
+        (business_name[:1] or "M").upper(), color=PRIMARY_TEXT, weight=ft.FontWeight.W_800, size=20
     )
     # 0.2.13: con logo configurado, la cabecera muestra el logo en el cuadrado
-    # (mismo tamano, sin deformar); sin logo o corrupto, la letra inicial.
-    _logo_b64 = core_config.logo_b64(cfg)
-    if not _logo_b64 and backend.is_remote:
-        try:
-            _logo_b64 = backend.config().get("logo_b64") or ""
-        except Exception:
-            _logo_b64 = ""
+    # (sin deformar); sin logo o corrupto, la letra inicial. 0.2.23: mas
+    # grande, para que el local se reconozca de un vistazo.
     brand_logo = ft.Image(
         src=f"data:image/png;base64,{_logo_b64}" if _logo_b64 else "data:image/png;base64,iVBORw0KGgo=",
-        width=36, height=36, fit=ft.BoxFit.CONTAIN, visible=bool(_logo_b64),
+        width=48, height=48, fit=ft.BoxFit.CONTAIN, visible=bool(_logo_b64),
     )
     if _logo_b64:
         brand_initial.visible = False
-    brand_name = ft.Text(business_name, size=16, weight=ft.FontWeight.BOLD, color=TEXT, max_lines=1,
+    brand_name = ft.Text(business_name, size=18, weight=ft.FontWeight.BOLD, color=TEXT, max_lines=1,
                          overflow=ft.TextOverflow.ELLIPSIS, tooltip=business_name)
     brand_sub = ft.Text("Punto de venta", size=11.5, color=MUTED)
     brand_user = ft.Text("", size=11.5, color=MUTED, visible=False, max_lines=1,
@@ -4976,9 +5183,9 @@ def main(page: ft.Page, restore=None, listo=None):
     brand = ft.Row(
         [
             ft.Container(
-                ft.Stack([brand_initial, brand_logo], width=36, height=36),
-                width=36,
-                height=36,
+                ft.Stack([brand_initial, brand_logo], width=48, height=48),
+                width=48,
+                height=48,
                 bgcolor=PRIMARY if not _logo_b64 else WHITE,
                 border_radius=9,
                 alignment=ft.Alignment.CENTER,
