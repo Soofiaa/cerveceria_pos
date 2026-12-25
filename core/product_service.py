@@ -20,6 +20,19 @@ def _norm_barcode(barcode):
     return barcode or None
 
 
+def _exigir_barcode_libre(cur, barcode, excluir_id=None):
+    """0.2.13: «HUE» y «hue» son el mismo código; no pueden coexistir dos
+    productos activos cuyos códigos solo difieran en mayúsculas, porque al
+    escribir «hue» no se sabría cuál agregar."""
+    if not barcode:
+        return
+    row = cur.execute(
+        "SELECT id FROM products WHERE barcode=? COLLATE NOCASE AND is_active=1 AND id != ?",
+        (barcode, int(excluir_id or 0))).fetchone()
+    if row:
+        raise ValueError(MSG_BARCODE_DUPLICADO)
+
+
 def create_product(
     name: str,
     sale_price: int,
@@ -49,6 +62,7 @@ def create_product(
 
     with get_conn() as con:
         cur = con.cursor()
+        _exigir_barcode_libre(cur, _norm_barcode(barcode))
         try:
             cur.execute("""
                 INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id,
@@ -122,6 +136,8 @@ def update_product(product_id: int, **fields) -> int:
             sets.append("stock=?")
             values.insert(len(values) - 1, nuevo_stock)
             nuevo_stock = None
+        if "barcode=?" in sets:
+            _exigir_barcode_libre(cur, values[sets.index("barcode=?")], excluir_id=product_id)
         try:
             if sets:
                 cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id=?", values)
@@ -309,19 +325,24 @@ def productos_frecuentes(limit=12):
 
 def find_product_by_exact_code_or_name(q: str) -> Optional[Dict[str, Any]]:
     session.exigir_no_developer()
-    """Busca coincidencia exacta por barcode o por nombre."""
+    """Busca coincidencia exacta por barcode o por nombre.
+
+    0.2.13: el código puede ser corto y con letras («HUE» para huevos en el
+    local) y se escribe como salga: «hue», «Hue» y «HUE» son el mismo código.
+    El nombre exacto tampoco distingue mayúsculas ni tildes.
+    """
     q = (q or "").strip()
     if not q:
         return None
     with get_conn() as con:
         cur = con.cursor()
-        # Primero por barcode
-        cur.execute("SELECT id FROM products WHERE barcode=? AND is_active=1", (q,))
+        # Primero por barcode, sin distinguir mayúsculas.
+        cur.execute("SELECT id FROM products WHERE barcode=? COLLATE NOCASE AND is_active=1", (q,))
         r = cur.fetchone()
         if r:
             return get_product(r[0])
-        # Luego por nombre
-        cur.execute("SELECT id FROM products WHERE name=? AND is_active=1", (q,))
+        # Luego por nombre, sin tildes ni mayúsculas.
+        cur.execute("SELECT id FROM products WHERE sin_tildes(name)=sin_tildes(?) AND is_active=1", (q,))
         r = cur.fetchone()
         if r:
             return get_product(r[0])

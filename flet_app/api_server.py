@@ -424,6 +424,7 @@ def create_app():
         return {
             "operaciones": True,
             "business_name": str(cfg.get("business_name") or "Mi POS"),
+            "logo_b64": core_config.logo_b64(cfg),  # viaja a caja adicional y a la copia sin conexion
             "rut": str(cfg.get("rut") or ""),
             "comprobante_rut": bool(cfg.get("comprobante_rut", True)),
             "address": str(cfg.get("address") or ""),
@@ -1469,6 +1470,15 @@ def create_app():
             return _err(err, 400)
         uid = _uid()
         return jsonify(rs.summary(d1, d2, user_id=uid))
+
+    @app.get("/api/sales/<int:sale_id>/detalle")
+    def sale_detalle(sale_id):
+        # 0.2.13: mismo criterio que reports/summary: el servicio exige admin
+        # (SinPermisoError -> 403); un cajero no lee el detalle de una venta.
+        try:
+            return jsonify(rs.detalle_venta(sale_id, user_id=_uid()))
+        except ValueError as exc:
+            return _err(str(exc), 404)
 
     @app.get("/api/reports/sales")
     def reports_sales():

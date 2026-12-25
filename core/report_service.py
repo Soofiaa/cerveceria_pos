@@ -30,6 +30,89 @@ def list_sales(date_from, date_to) -> List[Dict[str, Any]]:
             for r in cur.fetchall()
         ]
 
+def detalle_venta(sale_id, user_id: Optional[int] = None) -> Dict[str, Any]:
+    """Detalle completo de una venta para Reportes (0.2.13). Solo admin, como summary().
+
+    Lo que la base NO guarda no se inventa: el recibido/vuelto solo se conoce al
+    cobrar (boletas.build_receipt lo recibe como argumento), así que van en None
+    con recibido_registrado=False. La caja sale del turno de la venta; las ventas
+    antiguas sin turno quedan con caja=None (la UI muestra «—»).
+    Sin costos ni ganancia por línea: no se pidieron para este detalle.
+    """
+    session.exigir_admin_de(user_id)
+    if isinstance(sale_id, bool) or not isinstance(sale_id, int):
+        raise ValueError("La venta no existe.")
+    with get_conn() as con:
+        cur = con.cursor()
+        s = cur.execute("""
+            SELECT s.id, s.created_at, s.subtotal, s.total, s.pay_method, s.status, s.annulled_at,
+                   COALESCE(s.descuento, 0), s.descuento_motivo, COALESCE(s.propina, 0),
+                   COALESCE(s.redondeo, 0), s.monto_efectivo, s.monto_tarjeta,
+                   COALESCE(s.deposito_envases, 0), COALESCE(s.devolucion_envases, 0),
+                   s.cliente_fiado_id, cf.nombre, u.nombre, s.turno_id, t.caja,
+                   d.estado, d.folio
+            FROM sales s
+            LEFT JOIN clientes_fiado cf ON cf.id = s.cliente_fiado_id
+            LEFT JOIN users u ON u.id = s.user_id
+            LEFT JOIN turnos t ON t.id = s.turno_id
+            LEFT JOIN dte_documentos d ON d.sale_id = s.id AND d.tipo_dte = 39
+            WHERE s.id = ?
+        """, (sale_id,)).fetchone()
+        if not s:
+            raise ValueError("La venta no existe.")
+        items = cur.execute("""
+            SELECT si.id, COALESCE(si.display_name, p.name), si.qty, si.unit_price,
+                   si.line_total, si.sale_mode, COALESCE(si.descuento_linea, 0)
+            FROM sale_items si JOIN products p ON p.id = si.product_id
+            WHERE si.sale_id = ? ORDER BY si.id ASC
+        """, (sale_id,)).fetchall()
+        pagos = cur.execute("""
+            SELECT orden, medio, monto, COALESCE(propina, 0)
+            FROM venta_pagos WHERE sale_id = ? ORDER BY orden ASC
+        """, (sale_id,)).fetchall()
+        devs = cur.execute("""
+            SELECT d.id, d.creado_en, d.medio, d.monto_total, d.monto_deuda,
+                   d.motivo, COALESCE(d.propina, 0), u.nombre
+            FROM devoluciones d LEFT JOIN users u ON u.id = d.user_id
+            WHERE d.sale_id = ? ORDER BY d.creado_en DESC, d.id DESC
+        """, (sale_id,)).fetchall()
+        devoluciones = []
+        for d in devs:
+            d_items = cur.execute("""
+                SELECT di.sale_item_id, COALESCE(si.display_name, p.name), di.qty, di.monto, si.sale_mode
+                FROM devolucion_items di
+                JOIN sale_items si ON si.id = di.sale_item_id
+                JOIN products p ON p.id = si.product_id
+                WHERE di.devolucion_id = ? ORDER BY di.id ASC
+            """, (d[0],)).fetchall()
+            devoluciones.append({
+                "id": d[0], "creado_en": d[1], "medio": d[2], "monto_total": int(d[3]),
+                "monto_deuda": int(d[4] or 0), "motivo": d[5], "propina": int(d[6]),
+                "usuario": d[7],
+                "items": [{"sale_item_id": i[0], "product_name": i[1], "qty": int(i[2]),
+                           "monto": int(i[3]), "sale_mode": i[4] or "unidad"} for i in d_items],
+            })
+    return {
+        "id": s[0], "created_at": s[1], "subtotal": int(s[2] or 0), "total": int(s[3] or 0),
+        "pay_method": s[4], "status": s[5], "annulled_at": s[6],
+        "descuento": int(s[7]), "descuento_motivo": s[8], "propina": int(s[9]),
+        "redondeo": int(s[10]),
+        "monto_efectivo": int(s[11]) if s[11] is not None else None,
+        "monto_tarjeta": int(s[12]) if s[12] is not None else None,
+        "deposito_envases": int(s[13]), "devolucion_envases": int(s[14]),
+        "cliente_fiado_id": s[15], "cliente_fiado_nombre": s[16],
+        "user_nombre": s[17], "turno_id": s[18], "caja": s[19],
+        "dte_estado": s[20], "dte_folio": s[21],
+        "received": None, "change": None, "recibido_registrado": False,
+        "items": [{"id": i[0], "product_name": i[1], "qty": int(i[2]),
+                   "unit_price": int(i[3]), "line_total": int(i[4]),
+                   "sale_mode": i[5] or "unidad", "descuento_linea": int(i[6])} for i in items],
+        "pagos": [{"orden": int(p[0]), "medio": p[1], "monto": int(p[2]),
+                   "propina": int(p[3])} for p in pagos],
+        "devoluciones": devoluciones,
+    }
+
+
 def _devuelto_por_linea(cur, d1, d2) -> Dict[int, Any]:
     """{sale_item_id: (monto, ganancia)} devueltos entre d1 y d2 (fecha de la devolucion)."""
     cur.execute("""

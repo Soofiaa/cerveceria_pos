@@ -212,8 +212,11 @@ def test_apagado_lista_de_compras_escondida(cfg):
     view = ReportesView(FakePage(), get_theme("lila"))
     view.load_data()
     assert view.lista_compras_box.visible is False
+    assert view.btn_secciones["lista"].visible is False  # sin inventario no hay subseccion
     cfg(True)
     view.load_data()
+    assert view.btn_secciones["lista"].visible is True
+    view.btn_secciones["lista"].on_click(None)
     assert view.lista_compras_box.visible is True
 
 

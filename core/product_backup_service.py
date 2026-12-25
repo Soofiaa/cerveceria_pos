@@ -251,8 +251,10 @@ def analizar_importacion(rows, user_id=None):
                     raise ValueError(f"LlevarInventario no se entiende: «{lleva}» (usa 1 o 0).")
 
                 clave_nombre = nombre.lower()
-                if datos["barcode"] and datos["barcode"] in vistos_codigo:
-                    raise ValueError(f"Código repetido en el archivo (fila {vistos_codigo[datos['barcode']]}).")
+                # 0.2.13: «HUE» y «hue» son el mismo código también al importar.
+                clave_codigo = datos["barcode"].lower() if datos["barcode"] else None
+                if clave_codigo and clave_codigo in vistos_codigo:
+                    raise ValueError(f"Código repetido en el archivo (fila {vistos_codigo[clave_codigo]}).")
                 # Nombre repetido con códigos distintos = productos distintos
                 # (planilla real del supermercado: 116 nombres así). Solo es
                 # duplicado si falta el código en alguna de las dos filas.
@@ -263,7 +265,7 @@ def analizar_importacion(rows, user_id=None):
 
                 por_codigo = por_nombre = None
                 if datos["barcode"]:
-                    r = cur.execute("SELECT id FROM products WHERE barcode=? "
+                    r = cur.execute("SELECT id FROM products WHERE barcode=? COLLATE NOCASE "
                                     "ORDER BY is_active DESC, id LIMIT 1",
                                     (datos["barcode"],)).fetchone()
                     por_codigo = r[0] if r else None
@@ -290,7 +292,7 @@ def analizar_importacion(rows, user_id=None):
                     raise ValueError("Producto nuevo sin precio de venta; "
                                      "revisa que las columnas estén separadas por ; o sea Excel.")
                 if datos["barcode"]:
-                    vistos_codigo[datos["barcode"]] = n
+                    vistos_codigo[clave_codigo] = n
                 vistos_nombre.setdefault(clave_nombre, (n, datos["barcode"]))
                 if not inventario and (datos["stock"] is not None or datos["min_stock"] is not None):
                     datos["stock"] = datos["min_stock"] = None

@@ -198,6 +198,7 @@ def build_receipt(sale_id, received=None, cfg=None):
     data = {
         # str(): un telefono escrito como numero en config.json no debe romper el comprobante.
         "business_name": str(cfg.get("business_name") or "Mi POS").strip() or "Mi POS",
+        "logo_b64": core_config.logo_b64(cfg),
         "rut": fmt_rut(cfg.get("rut")) if cfg.get("comprobante_rut", True) else "",  # opcional
         "address": str(cfg.get("address") or "").strip(),
         "phone": str(cfg.get("phone") or "").strip(),
@@ -246,6 +247,7 @@ def receipt_sin_caja1(venta, cfg, received=None):
     total, method = venta["total"], venta["pay_method"]
     data = {
         "business_name": str(cfg.get("business_name") or "Mi POS").strip() or "Mi POS",
+        "logo_b64": core_config.logo_b64(cfg),
         "rut": fmt_rut(cfg.get("rut")) if cfg.get("comprobante_rut", True) else "",
         "address": str(cfg.get("address") or "").strip(), "phone": str(cfg.get("phone") or "").strip(),
         "sale_id": None, "created_at": venta["fecha"],
@@ -349,6 +351,37 @@ def receipt_text(data, cols=42):
     return "\n".join(text for text, _style in receipt_blocks(data, cols))
 
 
+# ---------- Logo en el comprobante (0.2.13) ----------
+def _logo_imagen(data, max_ancho_px, max_alto_px):
+    """Logo en blanco y negro, acotado sin deformar, o None.
+
+    Sin logo, corrupto o ilegible devuelve None y el comprobante sale como
+    siempre: el logo nunca hace fallar la venta ni la impresion.
+    """
+    b64 = (data or {}).get("logo_b64") or ""
+    if not b64:
+        return None
+    try:
+        import io
+        from PIL import Image
+        img = Image.open(io.BytesIO(base64.b64decode(b64)))
+        img.load()
+        if img.mode in ("RGBA", "LA", "P"):
+            img = img.convert("RGBA")
+            fondo = Image.new("RGBA", img.size, (255, 255, 255, 255))
+            img = Image.alpha_composite(fondo, img)
+        img = img.convert("L")
+        img.thumbnail((max_ancho_px, max_alto_px))
+        return img.convert("1")  # blanco y negro para termica
+    except Exception:
+        return None
+
+
+def _logo_mm(paper_mm):
+    """(ancho max, alto max) en mm segun papel: acotado, sin gastar papel."""
+    return (32.0, 18.0) if int(paper_mm) <= 58 else (40.0, 22.0)
+
+
 # ---------- PDF ----------
 def nombre_archivo(data):
     """comprobante_24-12-2026_14-30-05.pdf: con la fecha de la venta, nunca con su numero."""
@@ -366,11 +399,17 @@ def build_pdf(data, path=None, paper_mm=80):
     cols = COLS_BY_PAPER.get(int(paper_mm), 42)
     blocks = receipt_blocks(data, cols)
     line_h, margen = 4.0, 2.0
+    # Logo arriba, centrado, blanco y negro, acotado por papel.
+    _lw, _lh = _logo_mm(paper_mm)
+    logo = _logo_imagen(data, int(_lw * 8), int(_lh * 8))
+    logo_alto = 0.0
+    if logo is not None:
+        logo_alto = min(_lh, _lw * logo.height / max(1, logo.width)) + 2.0
     font_size = 7.6 if cols >= 42 else 7.2
     # Papel justo para el contenido: sin alto minimo ni aire arriba.
     altos = [line_h * _ESCALA.get(style, 1.0) if style in ("total", "big_center") else line_h
              for _text, style in blocks]
-    pdf = FPDF(orientation="P", unit="mm", format=(float(paper_mm), sum(altos) + 2 * margen))
+    pdf = FPDF(orientation="P", unit="mm", format=(float(paper_mm), sum(altos) + 2 * margen + logo_alto))
     pdf.set_auto_page_break(False)
     pdf.set_margins(3, margen, 3)
     pdf.add_page()
@@ -383,6 +422,13 @@ def build_pdf(data, path=None, paper_mm=80):
     ancho_texto = cols * 0.6 * font_size / 72 * 25.4
     x0 = (float(paper_mm) - ancho_texto) / 2  # en 80 mm quedaba cargado a la izquierda
     y = margen
+    if logo is not None:
+        import io
+        buf = io.BytesIO()
+        logo.save(buf, "PNG")
+        ancho_img = min(_lw, (logo_alto - 2.0) * logo.width / max(1, logo.height))
+        pdf.image(buf, x=(float(paper_mm) - ancho_img) / 2, y=y, w=ancho_img, h=logo_alto - 2.0)
+        y += logo_alto
     for (text, style), alto in zip(blocks, altos):
         bold = style in _NEGRITAS
         size = font_size * _ESCALA.get(style, 1.0)
@@ -430,6 +476,25 @@ def escpos_bytes(data, cols=42):
     buf = bytearray()
     buf += ESC + b"@"  # inicializar
     buf += ESC + b"t" + bytes([2])  # tabla PC850
+    # Logo arriba centrado (raster GS v 0), acotado por papel.
+    papel = 58 if cols <= 32 else 80
+    _lw, _lh = _logo_mm(papel)
+    logo = _logo_imagen(data, int(_lw * 8), int(_lh * 8))
+    if logo is not None:
+        ancho_bytes = (logo.width + 7) // 8
+        buf += ESC + b"a" + bytes([1])
+        buf += GS + b"v0" + bytes([0, ancho_bytes % 256, ancho_bytes // 256,
+                                    logo.height % 256, logo.height // 256])
+        pix = logo.load()
+        for yy in range(logo.height):
+            for xb in range(ancho_bytes):
+                byte = 0
+                for bit in range(8):
+                    xx = xb * 8 + bit
+                    if xx < logo.width and pix[xx, yy] == 0:
+                        byte |= 0x80 >> bit
+                buf.append(byte)
+        buf += b"\n"
     for text, style in receipt_blocks(data, cols):
         align = 1 if style.endswith("center") else 0
         buf += ESC + b"a" + bytes([align])
@@ -536,6 +601,38 @@ def print_windows_gdi(data, printer_name, cols=42):
         ancho = min(horz, dc.GetTextExtent("0" * cols)[0])
         # Parte en el primer punto imprimible: el blanco que quede arriba lo ponen la impresora y su driver.
         y = 0
+        # Logo arriba centrado; si algo falla se imprime sin logo.
+        try:
+            papel = 58 if cols <= 32 else 80
+            _lw, _lh = _logo_mm(papel)
+            logo = _logo_imagen(data, int(_lw * 8), int(_lh * 8))
+            if logo is not None:
+                import tempfile
+                import win32gui
+                import win32ui as _wui
+                escala = min(ancho / max(1, logo.width), (dpi_y * _lh / 25.4) / max(1, logo.height))
+                dw, dh = max(1, int(logo.width * escala)), max(1, int(logo.height * escala))
+                with tempfile.NamedTemporaryFile(suffix=".bmp", delete=False) as tmp:
+                    logo.convert("RGB").save(tmp.name, "BMP")
+                    bmp_path = tmp.name
+                try:
+                    hbmp = win32gui.LoadImage(0, bmp_path, win32gui.IMAGE_BITMAP, 0, 0,
+                                              win32gui.LR_LOADFROMFILE)
+                    mem = _wui.CreateDCFromHandle(dc.GetSafeHdc())
+                    # Dibujo via DC compatible de pywin32.
+                    src_dc = dc.CreateCompatibleDC()
+                    src_dc.SelectObject(_wui.CreateBitmapFromHandle(hbmp))
+                    dc.StretchBlt(((ancho - dw) // 2, y), (dw, dh), src_dc,
+                                  (0, 0), (logo.width, logo.height), 0x00CC0020)
+                    src_dc.DeleteDC()
+                    y += dh + int(height * 0.5)
+                finally:
+                    try:
+                        os.remove(bmp_path)
+                    except OSError:
+                        pass
+        except Exception:
+            pass
         for text, style in blocks:
             for trozo, lado in _trozos(text, style):
                 dc.SelectObject(fuente(style))

@@ -30,17 +30,20 @@ def cfg_file(tmp_path, monkeypatch):
     return path
 
 
-def test_logo_elegir_imagen_llena_la_ruta(cfg_file, temp_db):
+def test_logo_elegir_imagen_llena_la_ruta(cfg_file, temp_db, tmp_path):
+    from PIL import Image
+    origen = tmp_path / "logo.png"
+    Image.new("RGB", (10, 10), (1, 2, 3)).save(origen, "PNG")
     view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None)
     assert view.btn_logo.content == "Elegir imagen"
 
     async def pick_files(**kwargs):
         assert "png" in kwargs["allowed_extensions"]
-        return [types.SimpleNamespace(path="/tmp/logo.png")]
+        return [types.SimpleNamespace(path=str(origen))]
 
     view.logo_picker.pick_files = pick_files
     asyncio.run(view._pick_logo())
-    assert view.in_logo.value == "/tmp/logo.png"
+    assert view.in_logo.value == "logo.png"  # 0.2.13: copiado dentro de MiPOS
 
 
 def test_atajos_de_caja():

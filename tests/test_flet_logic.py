@@ -54,7 +54,7 @@ def test_fmt_money():
 
 
 def test_cash_status():
-    assert cash_status(200, "") == (False, "")
+    assert cash_status(200, "") == (True, "Vuelto: $0")  # 0.2.13: vacio = pago justo
     assert cash_status(200, "1000") == (True, "Vuelto: $800")
     assert cash_status(200, "$1.000") == (True, "Vuelto: $800")
     assert cash_status(1000, "200") == (False, "Faltan $800.")

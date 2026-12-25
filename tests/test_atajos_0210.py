@@ -69,15 +69,15 @@ def _cobrar(page, tecla):
 def test_f12_y_f1_cobra_e_imprime(pos, impresos):
     _cobrar(pos, "F1")
     assert _ventas() == [(1500, "efectivo")] and impresos == [1500]
-    (aviso,) = _abiertos(pos)  # el vuelto queda a la vista, sin un segundo aviso encima
-    assert "$500" in _texto(aviso) and "enviado a imprimir" in _texto(aviso)
+    assert _abiertos(pos) == []  # 0.2.13: sin cuadro tras cobrar
+    assert "$500" in _texto(pos.controls[0]) and "enviado a imprimir" in _texto(pos.controls[0])
 
 
 def test_f12_y_f2_cobra_sin_imprimir(pos, impresos):
     _cobrar(pos, "F2")
     assert _ventas() == [(1500, "efectivo")] and impresos == []
-    (aviso,) = _abiertos(pos)
-    assert "$500" in _texto(aviso) and "enviado a imprimir" not in _texto(aviso)
+    assert _abiertos(pos) == []
+    assert "$500" in _texto(pos.controls[0]) and "enviado a imprimir" not in _texto(pos.controls[0])
 
 
 def test_si_no_imprime_la_venta_queda_y_lo_dice(pos, monkeypatch):
@@ -86,7 +86,7 @@ def test_si_no_imprime_la_venta_queda_y_lo_dice(pos, monkeypatch):
     monkeypatch.setattr(bol, "print_receipt", falla)
     _cobrar(pos, "F1")
     assert len(_ventas()) == 1
-    assert "sin papel" in _texto(_abiertos(pos)) and "$500" in _texto(_abiertos(pos))
+    assert "sin papel" in _texto(pos.controls[0]) and "$500" in _texto(pos.controls[0])
 
 
 def test_esc_cancela_el_cobro_sin_cambios(pos, impresos):
@@ -97,6 +97,9 @@ def test_esc_cancela_el_cobro_sin_cambios(pos, impresos):
 
 def test_f1_no_cobra_si_falta_plata(pos, impresos):
     _tecla(pos, "F12")
+    (dlg,) = _abiertos(pos)
+    _campo(dlg, "Monto recibido").value = "1000"  # menos que el total: bloquea (vacio seria pago justo)
+    _campo(dlg, "Monto recibido").on_change(None)
     _tecla(pos, "F1")
     assert _ventas() == [] and impresos == [] and len(_abiertos(pos)) == 1
 

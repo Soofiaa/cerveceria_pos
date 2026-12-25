@@ -363,7 +363,7 @@ def test_config_view_client_mode_guardar_no_toca_los_datos_del_negocio(temp_db, 
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(cfg_path))
     core_config.save_config(dict(core_config.DEFAULT_CONFIG, business_name="Local Local", rut="99-9",
                                  address="Calle Local 1", phone="+56 9 0000 0000",
-                                 logo_path="C:/local/logo.png", theme="lila",
+                                 logo_path="logo.png", theme="lila",
                                  ticket_prefix="Mesa"))
 
     view = ConfigView(FakePage(), get_theme("lila"), lambda n: None, lambda c: None,
@@ -379,7 +379,7 @@ def test_config_view_client_mode_guardar_no_toca_los_datos_del_negocio(temp_db, 
     # Los datos del negocio NO se pisaron con los de la Caja 1 ni se vaciaron.
     assert cfg["business_name"] == "Local Local" and cfg["rut"] == "99-9"
     assert cfg["address"] == "Calle Local 1" and cfg["phone"] == "+56 9 0000 0000"
-    assert cfg["logo_path"] == "C:/local/logo.png"
+    assert cfg["logo_path"] == "logo.png"  # interno en MiPOS (0.2.13)
     # El resto si se guarda como hoy.
     assert cfg["mode"] == "client" and cfg["server_url"] == "http://192.168.1.10:8780"
     assert (cfg["caja_name"], cfg["caja_number"], cfg["api_token"]) == ("Barra", 2, "clave-123")

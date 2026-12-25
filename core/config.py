@@ -1,6 +1,8 @@
+import base64
 import copy
 import json
 import os
+import shutil
 from datetime import datetime
 
 # Carpeta de configuración y datos basada en el usuario
@@ -302,6 +304,113 @@ def guardar_costo_oculto(valor):
     save_config(cfg, interno=True)
 
 
+# ---------- Logo del negocio (0.2.13) ----------
+# El logo vive DENTRO de la carpeta de datos MiPOS (logo.<ext>), no como ruta
+# externa en Descargas: asi viaja con la carpeta (respaldos, migracion de caja
+# temporal) y config.json guarda solo el nombre interno.
+LOGO_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+
+
+def _dir_datos(config_path=None):
+    return os.path.dirname(config_path or CONFIG_PATH)
+
+
+def _es_interno(nombre):
+    return os.path.basename(str(nombre or "")) == str(nombre or "") and \
+        os.path.splitext(str(nombre or ""))[0] == "logo"
+
+
+def importar_logo(ruta, config_path=None):
+    """Copia la imagen elegida dentro de MiPOS y devuelve el nombre interno
+    («logo.png»). Valida que sea imagen de verdad; si no, ValueError."""
+    from PIL import Image
+    ruta = str(ruta or "").strip()
+    ext = os.path.splitext(ruta)[1].lower()
+    if ext not in LOGO_EXTS or not os.path.isfile(ruta):
+        raise ValueError("Elige una imagen PNG, JPG, WebP, GIF o BMP.")
+    try:
+        with Image.open(ruta) as img:
+            img.verify()
+    except Exception as exc:
+        raise ValueError("Ese archivo no es una imagen válida.") from exc
+    destino_dir = _dir_datos(config_path)
+    os.makedirs(destino_dir, exist_ok=True)
+    nombre = f"logo{ext}"
+    destino = os.path.join(destino_dir, nombre)
+    if os.path.abspath(ruta) != os.path.abspath(destino):
+        tmp = destino + ".tmp"
+        shutil.copyfile(ruta, tmp)
+        os.replace(tmp, destino)
+    for otra in LOGO_EXTS:  # un solo logo: fuera el de otra extension
+        viejo = os.path.join(destino_dir, f"logo{otra}")
+        if otra != ext and os.path.isfile(viejo):
+            try:
+                os.remove(viejo)
+            except OSError:
+                pass
+    return nombre
+
+
+def ruta_logo(cfg=None, config_path=None):
+    """Ruta absoluta del logo interno si existe y es imagen; si no, None.
+    Nunca lanza: logo ausente o corrupto = sin logo, la app sigue."""
+    cfg = load_config(config_path) if cfg is None else cfg
+    nombre = str((cfg or {}).get("logo_path") or "").strip()
+    if not nombre:
+        return None
+    ruta = os.path.join(_dir_datos(config_path), nombre) if _es_interno(nombre) else nombre
+    if not os.path.isfile(ruta):
+        return None
+    try:
+        from PIL import Image
+        with Image.open(ruta) as img:
+            img.verify()
+    except Exception:
+        return None
+    return ruta
+
+
+def logo_b64(cfg=None, config_path=None):
+    """Logo como base64 para viajar a caja adicional / copia sin conexion.
+    Acotado: se achica a maximo 512 px para no inflar la API ni la copia."""
+    cfg = cfg or {}
+    if cfg.get("logo_b64"):
+        return cfg["logo_b64"]
+    ruta = ruta_logo(cfg, config_path)
+    if not ruta:
+        return ""
+    try:
+        import io
+        from PIL import Image
+        with Image.open(ruta) as img:
+            img = img.convert("RGBA")
+            img.thumbnail((512, 512))
+            buf = io.BytesIO()
+            img.save(buf, "PNG")
+        return base64.b64encode(buf.getvalue()).decode()
+    except Exception:
+        return ""
+
+
+def _migrar_logo(cfg, config_path):
+    """Ruta externa vieja (Descargas): se copia adentro la primera vez.
+    Si ya no existe, se sigue sin logo sin fallar."""
+    nombre = str(cfg.get("logo_path") or "").strip()
+    if not nombre or _es_interno(nombre):
+        return cfg
+    if os.path.isfile(nombre):
+        try:
+            cfg = dict(cfg)
+            cfg["logo_path"] = importar_logo(nombre, config_path)
+            save_config(cfg, config_path, interno=True)
+            return cfg
+        except Exception:
+            pass
+    cfg = dict(cfg)
+    cfg["logo_path"] = ""
+    return cfg
+
+
 def load_config(config_path=None):
     """Carga config.json. Siempre devuelve una copia profunda para evitar mutar
     el objeto compartido DEFAULT_CONFIG."""
@@ -319,7 +428,7 @@ def load_config(config_path=None):
                 raise ValueError("JSON no es un diccionario.")
             cfg = {**copy.deepcopy(DEFAULT_CONFIG), **data}
             cfg.pop("redondeo_efectivo", None)  # clave vieja: el redondeo legal ya no se apaga
-            return cfg
+            return _migrar_logo(cfg, config_path)
     except (json.JSONDecodeError, ValueError, UnicodeDecodeError):
         # Se conserva el archivo dañado como evidencia (fuera del with: en Windows no se renombra abierto).
         stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
@@ -345,6 +454,13 @@ def save_config(config, config_path=None, interno=False):
         config_path = CONFIG_PATH
     
     config = {k: v for k, v in config.items() if k != "redondeo_efectivo"}  # clave vieja, fuera
+    # Logo: nunca guardar una ruta externa; se copia adentro o queda sin logo.
+    _logo = str(config.get("logo_path") or "").strip()
+    if _logo and not _es_interno(_logo):
+        try:
+            config["logo_path"] = importar_logo(_logo, config_path) if os.path.isfile(_logo) else ""
+        except Exception:
+            config["logo_path"] = ""
     os.makedirs(os.path.dirname(config_path), exist_ok=True)
     tmp_path = f"{config_path}.tmp"
     with open(tmp_path, 'w', encoding='utf-8') as f:

@@ -394,7 +394,7 @@ def test_el_codigo_sigue_calzando_exacto(red):  # noqa: F811
     c = ps.create_product("Volumen 5²", 1000, barcode="780")
     assert ps.find_product_by_exact_code_or_name("N1234")["id"] == a
     assert ps.find_product_by_exact_code_or_name("Ñ1234")["id"] == b
-    assert ps.find_product_by_exact_code_or_name("n1234") is None
+    assert ps.find_product_by_exact_code_or_name("n1234")["id"] == a  # 0.2.13: codigo sin distinguir mayusculas (hue=HUE)
     assert _nombres(ps, "Ñ1234") == ["Dos"] and _nombres(ps, "N1234") == ["Uno"]
     assert _nombres(ps, "52") == [] and _nombres(ps, "780") == ["Volumen 5²"] and c
 

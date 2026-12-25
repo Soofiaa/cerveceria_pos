@@ -112,6 +112,7 @@ class LocalBackend:
     remove_item = staticmethod(ts.remove_item)
     stock_warnings_for_ticket = staticmethod(ss.stock_warnings_for_ticket)
     report_summary = staticmethod(rs.summary)
+    detalle_venta = staticmethod(rs.detalle_venta)
     report_sales = staticmethod(rs.list_sales)
     report_top_products = staticmethod(rs.top_products)
     report_devoluciones = staticmethod(rs.list_devoluciones)

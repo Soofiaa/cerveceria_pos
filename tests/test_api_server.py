@@ -89,7 +89,7 @@ def test_config_devuelve_datos_del_negocio_para_el_comprobante(client, tmp_path)
                     "pagina_inicial": "productos",  # Fase AK
                     "mesas_layout": core_config.get_mesas_layout(cfg),
                     # Fase U: la Caja 1 informa su modo de licencia a las cajas cliente.
-                    "licencia_modo": "normal", "licencia_aviso": None}
+                    "licencia_modo": "normal", "licencia_aviso": None, "logo_b64": ""}  # 0.2.13: logo viaja a caja adicional
 
 
 def test_ruta_inexistente_y_metodo_no_permitido_son_json(client):

@@ -364,7 +364,7 @@ def test_csv_no_exporta_rutas_y_uno_antiguo_no_borra_la_foto(temp_db, tmp_path):
 # ---------- UI ----------
 def _grid(page):
     search_col = page.controls[0].controls[1].controls[1].content.controls[0].controls[0].content
-    return search_col.controls[0].controls[0], search_col.controls[3].content
+    return search_col.controls[0].controls[0], search_col.controls[1].content.controls[3]
 
 
 def _imagenes(control):
