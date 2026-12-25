@@ -4,7 +4,7 @@
 
 Generado el 25-12-2026.
 
-**2751 pruebas** en 129 archivos. Son las que corren en Linux y en Windows en cada pull request y en `main`.
+**2759 pruebas** en 130 archivos. Son las que corren en Linux y en Windows en cada pull request y en `main`.
 
 ```bash
 python -m pytest -q "@tests/excluidas_qt.txt"
@@ -38,6 +38,7 @@ Fuera de esa cuenta, y declaradas en `tests/excluidas_qt.txt`, quedan 3 archivos
 | `tests/test_cola_ventas_0212.py` | 38 | 0.2.12 fase 1: cola de ventas hechas sin conexion. Aqui vive plata ya cobrada: nada se pierde ni se repite. |
 | `tests/test_compras_ad.py` | 25 | Fase AD: compras a proveedores, costo promedio ponderado y kardex. |
 | `tests/test_comprobante_0210.py` | 22 | 0.2.10: comprobante compacto elegido por Sofia (58 y 80 mm). Sin numero de venta en ninguna parte. |
+| `tests/test_comprobante_0220.py` | 8 | 0.2.20: continuacion del nombre alineada bajo el nombre y logo un poco mas grande. |
 | `tests/test_concurrencia_5_1c.py` | 14 | Concurrencia multi-caja: Fase 5.1c. |
 | `tests/test_config_respaldo_m.py` | 7 | Tests para la configuración atómica y el respaldo automático de la base de datos. |
 | `tests/test_config_sin_guardar.py` | 9 | Pantalla completa al partir y aviso de cambios sin guardar en Configuración. |
