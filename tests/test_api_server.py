@@ -86,6 +86,7 @@ def test_config_devuelve_datos_del_negocio_para_el_comprobante(client, tmp_path)
                     "tables_enabled": False, "fiados_enabled": True, "tables": [f"Mesa {i}" for i in range(1, 7)],
                     "inventario_enabled": True,  # Fase AN
                     "propina_enabled": False, "contar_efectivo_cierre_enabled": True,
+                    "cajero_pin_enabled": False,  # 0.2.17
                     "envases_enabled": False,
                     "pagina_inicial": "productos",  # Fase AK
                     "mesas_layout": core_config.get_mesas_layout(cfg),

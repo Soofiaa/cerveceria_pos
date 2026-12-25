@@ -36,6 +36,8 @@ DEFAULT_CONFIG = {
     # 0.2.15: contar el efectivo al cerrar turno (conteo ciego). Encendido por
     # defecto; apagado, el cierre no pide monto y queda «sin conteo», sin diferencia.
     "contar_efectivo_cierre_enabled": True,
+    # 0.2.17: cada cajero entra con su propio PIN. Apagado: solo con su nombre (decision de Sofia, 2026-12-23).
+    "cajero_pin_enabled": False,
     # Envases retornables: escondidos por decision de Sofia (2026-12-22).
     # Apagado no cobra deposito ni muestra la columna, aunque un producto
     # conserve una asignacion vieja; los datos quedan guardados. Solo un
@@ -168,6 +170,12 @@ def contar_efectivo_cierre(cfg=None):
     """0.2.15: conteo ciego al cerrar turno; solo un False explícito lo apaga."""
     cfg = load_config() if cfg is None else cfg
     return cfg.get("contar_efectivo_cierre_enabled", True) is not False
+
+
+def cajero_pin(cfg=None):
+    """0.2.17: los cajeros entran con PIN; solo un True explícito lo prende."""
+    cfg = load_config() if cfg is None else cfg
+    return cfg.get("cajero_pin_enabled", False) is True
 
 
 def inventario_enabled(cfg=None):

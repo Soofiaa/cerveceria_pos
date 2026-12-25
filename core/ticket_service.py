@@ -4,7 +4,7 @@ from typing import List, Dict, Optional, Any, Tuple
 from core.db_manager import get_conn, ensure_common_product_exists
 from core.licencia import exigir_escritura, solo_lectura
 from core import config as core_config
-from core import session
+from core import borrados_service, session
 from core.time_utils import now_local_str
 from core.venta_peso import UNIDAD, line_total as _peso_line_total, sql_line_total
 
@@ -187,10 +187,14 @@ def set_pay_method(ticket_id: int, pay_method: Optional[str]) -> None:
         """, (pay_method, now_local_str(), ticket_id))
         con.commit()
 
-def delete_ticket(ticket_id: int) -> None:
+def delete_ticket(ticket_id: int, marca=None) -> None:
     session.exigir_no_developer()
     exigir_escritura()
     with get_conn() as con:
+        con.execute("BEGIN IMMEDIATE")
+        fila = con.execute("SELECT name FROM open_tickets WHERE id=?", (ticket_id,)).fetchone()
+        if fila:
+            borrados_service.anotar(con, "ticket", fila[0], _items(con, "i.ticket_id=?", ticket_id), marca)
         con.execute("DELETE FROM open_tickets WHERE id=?", (ticket_id,))
         con.commit()
 
@@ -262,77 +266,58 @@ def get_item(item_id: int) -> Optional[Dict[str, Any]]:
     session.exigir_no_developer()
     """Devuelve una línea de ticket abierto por su id (o None)."""
     with get_conn() as con:
-        cur = con.cursor()
-        cur.execute("""
-            SELECT
-                i.id,
-                i.ticket_id,
-                i.product_id,
-                COALESCE(i.display_name, p.name) AS final_name,
-                i.qty,
-                i.unit_price,
-                i.sale_mode,
-                i.monto_fijo
-            FROM open_ticket_items i
-            JOIN products p ON p.id = i.product_id
-            WHERE i.id=?
-        """, (item_id,))
-        r = cur.fetchone()
-        if not r:
-            return None
-        return {
-            "id": r[0],
-            "ticket_id": r[1],
-            "product_id": r[2],
-            "product_name": r[3],
-            "qty": r[4],
-            "unit_price": r[5],
-            "sale_mode": r[6],
-            "monto_fijo": r[7],
-            "line_total": r[7] if r[7] is not None else _line_total(r[4], r[5], r[6]),
-        }
+        return next(iter(_items(con, "i.id=?", item_id)), None)
+
+
+def _items(con, donde: str, valor: int) -> List[Dict[str, Any]]:
+    rows = con.execute(f"""
+        SELECT i.id, i.ticket_id, i.product_id, COALESCE(i.display_name, p.name), i.qty, i.unit_price, i.sale_mode,
+               i.monto_fijo
+          FROM open_ticket_items i
+          JOIN products p ON p.id = i.product_id
+         WHERE {donde}
+         ORDER BY i.id ASC
+    """, (valor,)).fetchall()
+    return [{
+        "id": r[0],
+        "ticket_id": r[1],
+        "product_id": r[2],
+        "product_name": r[3],  # nombre final (producto normal o común)
+        "qty": r[4],
+        "unit_price": r[5],
+        "sale_mode": r[6],
+        "monto_fijo": r[7],
+        "line_total": r[7] if r[7] is not None else _line_total(r[4], r[5], r[6]),
+    } for r in rows]
 
 
 def list_items(ticket_id: int) -> List[Dict[str, Any]]:
     session.exigir_no_developer()
     with get_conn() as con:
-        cur = con.cursor()
-        cur.execute("""
-            SELECT 
-                i.id,
-                i.product_id,
-                COALESCE(i.display_name, p.name) AS final_name,
-                i.qty,
-                i.unit_price,
-                i.sale_mode,
-                i.monto_fijo
-            FROM open_ticket_items i
-            JOIN products p ON p.id = i.product_id
-            WHERE i.ticket_id=?
-            ORDER BY i.id ASC
-        """, (ticket_id,))
-        rows = cur.fetchall()
-        result = []
-        for r in rows:
-            item_id = r[0]
-            product_id = r[1]
-            name = r[2]        # nombre final (producto normal o común)
-            qty = r[3]
-            unit = r[4]
-            mode = r[5]
-            monto_fijo = r[6]
-            result.append({
-                "id": item_id,
-                "ticket_id": ticket_id,
-                "product_id": product_id,
-                "product_name": name,
-                "qty": qty,
-                "unit_price": unit,
-                "sale_mode": mode,
-                "monto_fijo": monto_fijo,
-                "line_total": monto_fijo if monto_fijo is not None else _line_total(qty, unit, mode),
-            })
-        return result
+        return _items(con, "i.ticket_id=?", ticket_id)
+
+
+def _quitar_linea(con, item_id: int, marca=None) -> None:
+    """Borra la línea y la deja anotada (0.2.17), en la transacción de quien llama."""
+    for item in _items(con, "i.id=?", item_id):
+        nombre = con.execute("SELECT name FROM open_tickets WHERE id=?", (item["ticket_id"],)).fetchone()[0]
+        borrados_service.anotar(con, "linea", nombre, [item], marca)
+    con.execute("DELETE FROM open_ticket_items WHERE id=?", (item_id,))
+
+
+def clear_ticket(ticket_id: int, marca=None) -> None:
+    """Quita todos los productos del ticket de una vez."""
+    session.exigir_no_developer()
+    exigir_escritura()
+    with get_conn() as con:
+        con.execute("BEGIN IMMEDIATE")
+        items = _items(con, "i.ticket_id=?", ticket_id)
+        if items:
+            nombre = con.execute("SELECT name FROM open_tickets WHERE id=?", (ticket_id,)).fetchone()[0]
+            borrados_service.anotar(con, "limpiar", nombre, items, marca)
+            con.execute("DELETE FROM open_ticket_items WHERE ticket_id=?", (ticket_id,))
+            _recalc_ticket_totals(con, ticket_id)
+        con.commit()
 
 
 def add_item(ticket_id: int, product_id: int, qty: int, unit_price: int, monto_fijo=None) -> int:
@@ -440,21 +425,22 @@ def add_common_item(
         return line_id
 
 
-def remove_item(item_id: int) -> None:
+def remove_item(item_id: int, marca=None) -> None:
     session.exigir_no_developer()
     exigir_escritura()
     with get_conn() as con:
         cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")
         cur.execute("SELECT ticket_id FROM open_ticket_items WHERE id=?", (item_id,))
         r = cur.fetchone()
         if not r:
             return
         ticket_id = r[0]
-        cur.execute("DELETE FROM open_ticket_items WHERE id=?", (item_id,))
+        _quitar_linea(con, item_id, marca)
         _recalc_ticket_totals(con, ticket_id)
         con.commit()
 
-def adjust_item_qty(item_id: int, delta: int) -> Optional[int]:
+def adjust_item_qty(item_id: int, delta: int, marca=None) -> Optional[int]:
     session.exigir_no_developer()
     """
     Ajusta la cantidad de una línea (en gramos si la línea es por peso).
@@ -480,7 +466,7 @@ def adjust_item_qty(item_id: int, delta: int) -> Optional[int]:
         new_qty = current_qty + delta
         
         if new_qty <= 0:
-            cur.execute("DELETE FROM open_ticket_items WHERE id=?", (item_id,))
+            _quitar_linea(con, item_id, marca)
             final_qty = 0
         else:
             cur.execute("UPDATE open_ticket_items SET qty=?, monto_fijo=NULL WHERE id=?", (new_qty, item_id))
@@ -490,13 +476,14 @@ def adjust_item_qty(item_id: int, delta: int) -> Optional[int]:
         con.commit()
         return final_qty
 
-def update_item_qty(item_id: int, new_qty: int, monto_fijo=None) -> None:
+def update_item_qty(item_id: int, new_qty: int, monto_fijo=None, marca=None) -> None:
     session.exigir_no_developer()
     """Actualiza la cantidad de una línea (gramos si es por peso). Si new_qty <= 0, elimina la línea."""
     exigir_escritura()
     new_qty = int(new_qty)
     with get_conn() as con:
         cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")
         cur.execute("SELECT ticket_id FROM open_ticket_items WHERE id=?", (item_id,))
         r = cur.fetchone()
         if not r:
@@ -504,7 +491,7 @@ def update_item_qty(item_id: int, new_qty: int, monto_fijo=None) -> None:
         ticket_id = r[0]
 
         if new_qty <= 0:
-            cur.execute("DELETE FROM open_ticket_items WHERE id=?", (item_id,))
+            _quitar_linea(con, item_id, marca)
         else:
             cur.execute("UPDATE open_ticket_items SET qty=?, monto_fijo=? WHERE id=?", (new_qty, int(monto_fijo) if monto_fijo is not None else None, item_id))
 

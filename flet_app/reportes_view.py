@@ -145,6 +145,18 @@ class ReportesView(ft.Column):
                                "Diferencia", "")],
         )
 
+        # 0.2.17: lo que se borro de los tickets. Informa, no acusa: borrar es parte de vender.
+        self.txt_borrados = ft.Text("", color=colors["text"])
+        self.borrados_table = ft.DataTable(
+            column_spacing=18, horizontal_margin=8, heading_row_height=36,
+            columns=[ft.DataColumn(ft.Text(t), numeric=t == "Valor")
+                     for t in ("Fecha / hora", "Quién", "Caja", "Qué pasó", "Ticket", "Producto", "Cantidad", "Valor")],
+        )
+        self.borrados_box = ft.Column([
+            self.txt_borrados,
+            ft.Column([ft.Row([self.borrados_table], scroll=ft.ScrollMode.AUTO)], scroll=ft.ScrollMode.AUTO, expand=True),
+        ], expand=True, visible=False)
+
         self.envases_table = ft.DataTable(
             column_spacing=18, horizontal_margin=8, heading_row_height=36,
             columns=[ft.DataColumn(ft.Text("Tipo"), numeric=False),
@@ -188,6 +200,7 @@ class ReportesView(ft.Column):
             clave: ft.FilledButton(
                 etiqueta, on_click=lambda e, c=clave: self._mostrar_seccion(c))
             for clave, etiqueta in (("resumen", "Resumen"), ("ventas", "Ventas"), ("turnos", "Turnos"),
+                                    ("borrados", "Borrados"),
                                     ("lista", "Lista de compras"),
                                     ("envases", "Envases retornables"))
         }
@@ -230,6 +243,7 @@ class ReportesView(ft.Column):
             self.resumen_box,
             self.ventas_box,
             self.turnos_box,
+            self.borrados_box,
             self.lista_compras_box,
             self.envases_box,
         ]
@@ -243,13 +257,14 @@ class ReportesView(ft.Column):
         self._page.update()
 
     def _aplicar_seccion(self):
-        disponible = {"resumen": True, "ventas": True, "turnos": True,
+        disponible = {"resumen": True, "ventas": True, "turnos": True, "borrados": True,
                       "lista": self._lista_disponible, "envases": self._envases_disponible}
         if not disponible.get(self._seccion, False):
             self._seccion = "resumen"
         self.resumen_box.visible = self._seccion == "resumen"
         self.ventas_box.visible = self._seccion == "ventas"
         self.turnos_box.visible = self._seccion == "turnos"
+        self.borrados_box.visible = self._seccion == "borrados"
         self.lista_compras_box.visible = self._seccion == "lista"
         self.envases_box.visible = self._seccion == "envases"
         for clave, btn in self.btn_secciones.items():
@@ -345,6 +360,7 @@ class ReportesView(ft.Column):
             self.sales_table.rows = []
             self.top_table.rows = []
             self.turnos_table.rows = []
+            self.borrados_table.rows, self.txt_borrados.value = [], ""
             self._pintar()
             return
         self.msg.color = self.colors["secondary"]
@@ -363,9 +379,11 @@ class ReportesView(ft.Column):
             self.sales_table.rows = []
             self.top_table.rows = []
             self.turnos_table.rows = []
+            self.borrados_table.rows, self.txt_borrados.value = [], ""
             self._pintar()
             return
         self.turnos_table.rows = [self._build_turno_row(t) for t in turnos]
+        self._cargar_borrados(d1, d2)
 
         self.txt_total.value = _fmt_money(s["total"])
         self.txt_count.value = str(s["tickets"])
@@ -776,6 +794,31 @@ class ReportesView(ft.Column):
             self._detalle_aviso(f"No se pudo guardar el comprobante en {path}.", error=True)
             return
         self._detalle_aviso(f"Comprobante guardado en {saved}")
+
+    # ---------- Borrados (0.2.17) ----------
+    _BORRADO_LABEL = {"linea": "Producto quitado", "limpiar": "Ticket limpiado", "ticket": "Ticket eliminado",
+                      "ingreso_sin_pin": "Entró sin PIN (sin conexión)"}
+
+    def _cargar_borrados(self, d1, d2):
+        self.borrados_table.rows = []
+        try:
+            r = self.backend.report_borrados(d1, d2)
+        except (SinConexion, ApiError) as exc:
+            self.txt_borrados.value = ("Actualiza Mi POS en la Caja 1 para ver los borrados."
+                                       if getattr(exc, "status", None) == 404 else "No se pudieron leer los borrados.")
+            return
+        n, filas = r["n"], r["filas"]
+        self.txt_borrados.value = (
+            f"{n} producto{'' if n == 1 else 's'} borrado{'' if n == 1 else 's'} por {_fmt_money(r['total'])}, sin cobrar."
+            if n else "No se borraron productos en estas fechas.")
+        if n > len(filas):
+            self.txt_borrados.value += f" Se muestran los {len(filas)} más nuevos: elige menos días para ver el resto."
+        self.borrados_table.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text(t)) for t in (
+            fmt_fecha_hora(f["fecha"]) + (" · sin conexión" if f["sin_conexion"] else ""), f["usuario"], f["caja"],
+            self._BORRADO_LABEL.get(f["tipo"], f["tipo"]), f["ticket"] or "—",
+            f["producto"] or ("—" if f["tipo"] == "ingreso_sin_pin" else "(sin productos)"),
+            fmt_qty(f["qty"], f["sale_mode"]) if f["producto"] else "—",
+            _fmt_money(f["monto"]) if f["producto"] else "—")]) for f in filas]
 
     # ---------- Historial de turnos (Fase AI) ----------
     def _build_turno_row(self, t):

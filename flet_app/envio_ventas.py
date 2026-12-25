@@ -7,6 +7,7 @@ tenga (o diga que no es suyo) se sigue trabajando en esta caja, para no vender e
 """
 
 import threading
+import time
 
 from core import cola_ventas as cola
 from core import registro_errores
@@ -63,6 +64,19 @@ def _enviar(backend):
                 backend.al_cambiar(False)
 
 
+def _enviar_borrados(backend):
+    """0.2.17: el registro de lo borrado va al final y aparte: si no llega, las ventas ya llegaron y se reintenta."""
+    if time.monotonic() < backend.borrados_desde:
+        return
+    try:
+        backend.enviar_borrados()
+    except SinConexion:
+        pass
+    except (ApiError, cola.ColaError) as exc:
+        backend.borrados_desde = time.monotonic() + CON_PROBLEMA_S
+        registro_errores.registrar("Enviar lo borrado sin conexión", exc)
+
+
 def vuelta(backend):
     """Una pasada: si la Caja 1 responde, recibe lo pendiente y recien despues se vuelve a trabajar con ella."""
     with _una:
@@ -72,8 +86,16 @@ def vuelta(backend):
             n, backend.envio["error"] = 0, str(exc)
             registro_errores.registrar(OP, exc)
         if not backend.sin_caja1 and not n:
+            _enviar_borrados(backend)
             return
         if not backend.responde():
+            if backend.falta_pin:
+                backend.falta_pin = False
+                backend.al_cambiar(False)
+            return
+        if backend.sin_caja1 and not backend.puede_volver():
+            backend.envio.update(enviando=False, error=None)
+            backend.al_cambiar(False)
             return
         backend.envio.update(enviando=n > 0, error=None)
         try:
@@ -87,6 +109,7 @@ def vuelta(backend):
                 if not sigue:
                     backend.activar_sin_caja1()
                     return
+            _enviar_borrados(backend)
             backend.volver()
             if n:
                 try:

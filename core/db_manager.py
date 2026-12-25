@@ -910,6 +910,42 @@ def migrate_turnos_sin_caja1():
         con.commit()
 
 
+def migrate_borrados():
+    """0.2.17: lo que se borra de los tickets (core/borrados_service.py). Sin claves foraneas a proposito: el registro
+    sobrevive a lo que nombra y nunca impide borrar. Idempotente."""
+    with get_conn() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS borrados (
+              id INTEGER PRIMARY KEY,
+              grupo TEXT NOT NULL,
+              tipo TEXT NOT NULL,
+              fecha TEXT NOT NULL,
+              user_id INTEGER,
+              user_nombre TEXT,
+              caja TEXT NOT NULL,
+              caja_id TEXT,
+              ticket TEXT,
+              product_id INTEGER,
+              producto TEXT,
+              qty INTEGER NOT NULL DEFAULT 0,
+              sale_mode TEXT,
+              monto INTEGER NOT NULL DEFAULT 0,
+              sin_conexion INTEGER NOT NULL DEFAULT 0
+            )""")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_borrados_fecha ON borrados(fecha)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_borrados_grupo ON borrados(grupo)")
+        con.commit()
+
+
+def migrate_users_pin_propio():
+    """0.2.17: pin_propio=1 cuando el cajero creo su PIN. El pin_hash solo no lo dice: las bases anteriores a la
+    0.2.3 guardan PIN de cajeros que nadie recuerda. Idempotente."""
+    with get_conn() as con:
+        if not _column_exists(con, "users", "pin_propio"):
+            con.execute("ALTER TABLE users ADD COLUMN pin_propio INTEGER NOT NULL DEFAULT 0")
+            con.commit()
+
+
 def migrate_propina():
     """Propina opcional: sales.propina aparte del total de productos. Idempotente."""
     with get_conn() as con:
@@ -1373,6 +1409,8 @@ def migrar():
     migrate_propina_por_medio()
     migrate_ventas_op_id()
     migrate_turnos_sin_caja1()
+    migrate_borrados()
+    migrate_users_pin_propio()
 
     ensure_common_product_exists()
     with get_conn() as con:

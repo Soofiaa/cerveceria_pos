@@ -191,7 +191,7 @@ def test_ui_subsecciones_ventas_grande_y_envases_escondidos(temp_db):
     view = ReportesView(page, get_theme("lila"))
     view.load_data()
     assert [_etiqueta(b) for b in view.btn_secciones.values()] == [
-        "Resumen", "Ventas", "Turnos", "Lista de compras", "Envases retornables"]
+        "Resumen", "Ventas", "Turnos", "Borrados", "Lista de compras", "Envases retornables"]
     # Resumen es la primera y la que se abre; el resto, en su subseccion.
     assert view.resumen_box.visible and view.ventas_box.expand and not view.ventas_box.visible
     assert not view.turnos_box.visible and not view.lista_compras_box.visible

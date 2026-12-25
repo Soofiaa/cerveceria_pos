@@ -15,6 +15,11 @@ Reglas de plata:
 
 Sesion: quien ya estaba dentro sigue dentro mientras dure el corte. Un cajero entra sin PIN, como siempre. El admin
 no: su PIN solo lo revisa la Caja 1. Al volver, la sesion se renueva sola (_renovar_sesion).
+
+PIN de cajeros (0.2.17, opcional): los PIN no se guardan en esta caja ni cifrados (con 4 a 6 digitos se adivinan en
+minutos), asi que sin la Caja 1 no hay como revisarlos. Un cajero entra igual, para que el local pueda vender, y
+queda anotado para el administrador. Al volver, si entro asi, se le pide el PIN (falta_pin): mientras no lo escriba
+se sigue vendiendo en esta caja y las ventas esperan guardadas.
 """
 
 import functools
@@ -22,7 +27,7 @@ import threading
 import uuid
 from datetime import timedelta
 
-from core import cola_ventas, licencia, session, ticket_a_medias
+from core import borrados_service, cola_ventas, licencia, registro_errores, session, ticket_a_medias
 from core import copia_caja1 as copia
 from core.sales_service import redondeo_efectivo, validar_mixto
 from core.utils_format import fmt_money
@@ -40,7 +45,8 @@ MSG_ENVASE = (f"{SIN} no se pueden vender productos con envase retornable: el de
 # Lo unico que se le pide a la Caja 1 mientras no responde: si volvio, y que reciba las ventas.
 _RUTA_VENTA = "/api/ventas/sin-conexion"
 _RUTA_TURNO = "/api/turno/sin-conexion"
-_RUTAS_SIN_CAJA1 = ("/api/health", "/api/login", _RUTA_VENTA, _RUTA_TURNO)
+_RUTA_BORRADOS = "/api/borrados/sin-conexion"
+_RUTAS_SIN_CAJA1 = ("/api/health", "/api/config", "/api/users", "/api/login", _RUTA_VENTA, _RUTA_TURNO, _RUTA_BORRADOS)
 _RUTAS_SIN_SESION = ("/api/health", "/api/config", "/api/users", "/api/login")
 MSG_ADMIN = (f"{SIN} el administrador no puede ingresar: su PIN se revisa solo en la Caja 1 y, por seguridad, no se "
              "guarda en esta caja. ")
@@ -122,6 +128,8 @@ class VentaSinCaja1(ApiClient):
         self._candado = threading.RLock()
         self._hubo_corte = False                # desde la ultima vez que la Caja 1 acepto esta sesion
         self._cierre = (None, {})               # (identificador, datos) del ultimo cierre pedido a la Caja 1
+        self.borrados_desde = 0.0               # con una Caja 1 antigua no se insiste a cada rato
+        self.falta_pin = False                  # volvio la Caja 1 y quien entro sin conexion no ha puesto su PIN
         self._sesion_local = False              # ingreso sin conexion: la llave se pide al volver
         self._renovando = threading.Lock()
         self._antes = ticket_a_medias.leer()    # lo que quedo sin cobrar al cerrarse el programa
@@ -165,7 +173,8 @@ class VentaSinCaja1(ApiClient):
             if not self._hubo_corte or user is None or session.es_developer():
                 return False
             pedidos = [("/api/sesion/renovar", None)] if usada else []
-            if user["rol"] == "cajero":
+            pide_pin = user["rol"] == "cajero" and self._pide_pin_cajeros()
+            if user["rol"] == "cajero" and not pide_pin:
                 pedidos.append(("/api/login", {"nombre": user["nombre"], "pin": ""}))
             for ruta, cuerpo in pedidos:
                 try:
@@ -177,29 +186,56 @@ class VentaSinCaja1(ApiClient):
                     continue
                 self._session_token = str(r.pop("session_token", "") or "")
                 self._sesion_local = False
+                self.falta_pin = False
                 session.iniciar(r)  # con el rol que tiene hoy
                 return True
+            self.falta_pin = pide_pin
             return False
+
+    def _pide_pin_cajeros(self):
+        """Lo que dice hoy la Caja 1. Se pregunta antes de intentar entrar sin PIN: cada intento cuenta para el tope."""
+        try:
+            with con_intencion(None):
+                return super()._request("GET", "/api/config").get("cajero_pin_enabled") is True
+        except ApiError:
+            return True  # ante la duda se pide: un intento de mas podria dejar a la persona bloqueada
+
+    def puede_volver(self):
+        """La Caja 1 responde. ¿Se puede trabajar con ella, o antes falta que la persona escriba su PIN?"""
+        if not self._sesion_local:
+            return True
+        try:
+            self._renovar_sesion("")
+        except SinConexion:
+            return False
+        except ApiError:
+            pass
+        return not self.falta_pin
 
     def list_users(self):
         def local():
             dentro = (session.actual() or {}).get("nombre")
             return [{"nombre": u["nombre"], "requiere_pin": u["rol"] == "admin" and u["nombre"] != dentro}
                     for u in copia.usuarios()]
+        if self.falta_pin:
+            try:
+                return super().list_users()
+            except (SinConexion, ApiError):
+                return local()
         return self._con_respaldo(super().list_users, local)
 
-    def login(self, nombre, pin):
+    def login(self, nombre, pin, crear=False):
         """Con la Caja 1, como siempre. Sin ella: el cajero entra sin PIN; el admin, solo si ya estaba dentro."""
-        if self.sin_caja1 and not (self._es_admin(nombre) and self.responde()):
+        if self.sin_caja1 and not ((self.falta_pin or self._es_admin(nombre)) and self.responde()):
             return self._ingresar_aqui(nombre)
         try:
-            user = super().login(nombre, pin)
+            user = super().login(nombre, pin, crear)
         except SinConexion:
             if not self.activar_sin_caja1():
                 raise
             return self._ingresar_aqui(nombre)
         if user is not None:
-            self._sesion_local = False
+            self._sesion_local = self.falta_pin = False
         return user
 
     def _es_admin(self, nombre):
@@ -216,6 +252,8 @@ class VentaSinCaja1(ApiClient):
             raise IngresoSinConexion(MSG_ADMIN_CAJERO if any(u["rol"] == "cajero" for u in copia.usuarios())
                                      else MSG_ADMIN_SOLO)
         self._session_token, self._sesion_local, self._hubo_corte = "", True, True
+        if copia.config().get("cajero_pin_enabled"):
+            self._anotar_borrado(borrados_service.INGRESO, None, [], user=user)
         return dict(user, activo=1)
 
     def cerrar_sesion_api(self):
@@ -298,8 +336,8 @@ class VentaSinCaja1(ApiClient):
                 turnos = cola_ventas.turnos_por_enviar()
             except cola_ventas.ColaError:
                 turnos = 0
-            if self.sin_caja1 and turnos:
-                self.al_vender()  # primero se entera del turno; mientras, se sigue en esta caja
+            if self.sin_caja1 and (turnos or not self.puede_volver()):
+                self.al_vender()  # primero el turno, o el PIN de quien entro sin conexion; mientras, se sigue aqui
             else:
                 self.volver()
             return True
@@ -319,11 +357,16 @@ class VentaSinCaja1(ApiClient):
                     del self._locales[tid]
             self._dudosos.clear()
             borrar, self._por_borrar = self._por_borrar, {}
-        for tid, (creado, vistos) in borrar.items():
+        if borrar:  # antes que el borrado de abajo: vale lo que el ticket tenia en esta caja
+            try:
+                self._enviar_borrados_si_se_puede()
+            except SinConexion:
+                pass
+        for tid, (creado, vistos, borrado) in borrar.items():
             try:  # si es otro ticket u otra caja le agrego algo, no se borra
                 fila, actual = super().get_ticket(tid), super().list_items(tid)
                 if fila and fila["created_at"] == creado and _Ticket(tid, items=actual).foto() == vistos:
-                    super().delete_ticket(tid)
+                    super().delete_ticket(tid, borrado)
             except (SinConexion, ApiError):
                 pass  # sigue abierto en la Caja 1 y se ve en la lista
         self.al_cambiar(True)
@@ -465,24 +508,71 @@ class VentaSinCaja1(ApiClient):
         t = self._locales.get(tid)
         return t.fila() if t else None
 
+    def _anotar_borrado(self, tipo, ticket, items, borrado=None, user=None):
+        """0.2.17: lo borrado en esta caja se guarda aqui y viaja con las ventas. Si no se puede anotar, se borra igual:
+        el registro nunca frena a quien vende."""
+        u = user or session.actual() or {}
+        try:
+            cola_ventas.encolar_borrado({
+                "id": borrado or borrados_service.nuevo_id(), "tipo": tipo, "fecha": self._hora_caja1()[0],
+                "user_id": u.get("id"), "user_nombre": u.get("nombre"), "ticket": ticket,
+                "lineas": [borrados_service.linea(i) for i in items]})
+        except (ValueError, cola_ventas.ColaError) as exc:
+            registro_errores.registrar("Anotar lo borrado", exc)
+
+    def enviar_borrados(self):
+        while lote := cola_ventas.borrados_por_enviar(borrados_service.MAX_ENVIO):
+            self._request("POST", _RUTA_BORRADOS, json={"borrados": lote})
+            cola_ventas.borrados_enviados([e["id"] for e in lote])
+
     @_anota
-    def delete_ticket(self, ticket_id):
+    def delete_ticket(self, ticket_id, borrado=None):
+        borrado = borrado or borrados_service.nuevo_id()
         with self._candado:
             t = self._locales.pop(ticket_id, None)
             if t is not None:
+                self._anotar_borrado("ticket", t.nombre, t.items, borrado)
                 if t.de_caja1 and self.sin_caja1:
-                    self._por_borrar[ticket_id] = (t.creado, t.vistos)
+                    self._por_borrar[ticket_id] = (t.creado, t.vistos, borrado)
                 if not t.de_caja1 or self.sin_caja1:
                     return
         try:
-            super().delete_ticket(ticket_id)
+            if t is not None:  # se cambio aqui durante el corte: lo que vale es lo que esta caja tenia
+                self._enviar_borrados_si_se_puede()
+            super().delete_ticket(ticket_id, borrado)
         except SinConexion:
             if t is not None:
                 self._locales[ticket_id] = t
             if not self.activar_sin_caja1():
                 raise
-            return self.delete_ticket(ticket_id)
+            return self.delete_ticket(ticket_id, borrado)
         self._vistos.pop(ticket_id, None)
+
+    def _enviar_borrados_si_se_puede(self):
+        try:
+            self.enviar_borrados()
+        except (ApiError, cola_ventas.ColaError) as exc:
+            registro_errores.registrar("Enviar lo borrado sin conexión", exc)
+
+    @_anota
+    def clear_ticket(self, ticket_id):
+        """Quita todos los productos del ticket de una vez."""
+        borrado = borrados_service.nuevo_id()
+        if ticket_id not in self._locales and not self.sin_caja1:
+            try:
+                super().clear_ticket(ticket_id, borrado)
+                if ticket_id in self._vistos:
+                    self._vistos[ticket_id].items = []
+                return
+            except SinConexion:
+                if not self.activar_sin_caja1():
+                    raise
+        with self._candado:
+            t = self._locales.get(ticket_id)
+            if t is not None and t.items:
+                self._anotar_borrado("limpiar", t.nombre, t.items, borrado)
+                t.items.clear()
+                t.cambiado = True
 
     def set_pay_method(self, ticket_id, method):
         if ticket_id not in self._locales:
@@ -585,10 +675,11 @@ class VentaSinCaja1(ApiClient):
     @_anota
     def _cambiar_linea(self, item_id, remoto, nueva):
         """nueva(item) -> (cantidad, monto_fijo). Devuelve la cantidad que quedo, o None si no hay linea."""
+        borrado = borrados_service.nuevo_id()
         t, item = self._de_linea(item_id)
         if item is None and not self.sin_caja1 and item_id >= 0:
             try:
-                res = remoto()
+                res = remoto(borrado)
                 visto, item = self._linea_vista(item_id)
                 if item is not None:
                     visto.cambiar_qty(item, *nueva(item))
@@ -603,20 +694,22 @@ class VentaSinCaja1(ApiClient):
             return None
         with self._candado:
             qty, monto = nueva(item)
+            if qty <= 0:
+                self._anotar_borrado("linea", t.nombre, [item], borrado)
             t.cambiado = True
             t.cambiar_qty(item, qty, monto)
         return max(0, qty)
 
     def adjust_item_qty(self, item_id, delta):
-        return self._cambiar_linea(item_id, lambda: super(VentaSinCaja1, self).adjust_item_qty(item_id, delta),
+        return self._cambiar_linea(item_id, lambda m: super(VentaSinCaja1, self).adjust_item_qty(item_id, delta, m),
                                    lambda i: (i["qty"] + int(delta), None))
 
     def update_item_qty(self, item_id, new_qty, monto_fijo=None):
-        self._cambiar_linea(item_id, lambda: super(VentaSinCaja1, self).update_item_qty(item_id, new_qty, monto_fijo),
+        self._cambiar_linea(item_id, lambda m: super(VentaSinCaja1, self).update_item_qty(item_id, new_qty, monto_fijo, m),
                             lambda i: (int(new_qty), int(monto_fijo) if monto_fijo is not None else None))
 
     def remove_item(self, item_id):
-        self._cambiar_linea(item_id, lambda: super(VentaSinCaja1, self).remove_item(item_id), lambda i: (0, None))
+        self._cambiar_linea(item_id, lambda m: super(VentaSinCaja1, self).remove_item(item_id, m), lambda i: (0, None))
 
     def envases_de_ticket(self, ticket_id):
         if self.venta_basica(ticket_id):

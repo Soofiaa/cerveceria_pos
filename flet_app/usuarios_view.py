@@ -1,7 +1,8 @@
 """Mi POS - Usuarios con rol; solo el admin usa PIN (Fase W).
 
 - Primer arranque sin usuarios: pide crear el admin antes de vender.
-- Al abrir: el cajero entra tocando su nombre, sin PIN; el admin pone
+- Al abrir: el cajero entra tocando su nombre, sin PIN (o con el que el mismo
+  creo, si el local enciende «Pedir PIN a los cajeros», 0.2.17); el admin pone
   su PIN. La sesion (core.session) queda activa hasta "Cambiar usuario".
 - Admin: gestionar usuarios (crear, desactivar/activar, cambiar PIN, rol).
 
@@ -12,7 +13,7 @@ Los permisos los vuelven a revisar core/ y la API; aqui solo se pregunta.
 import flet as ft
 
 from core import config as core_config
-from core import session
+from core import limite_pin, session
 from core import user_service as us
 from flet_app import multicaja
 from flet_app.api_client import ApiError, SinConexion
@@ -115,6 +116,7 @@ def open_login(page, backend, on_done, on_cancel=None):
                               for u in users],
                           value=users[0]["nombre"] if len(users) == 1 else None)
     pin = _pin_field()
+    pin2 = _pin_field("Repite el PIN")  # 0.2.17: solo cuando el cajero crea el suyo
     # Ingreso discreto escribiendo el nombre (solo Caja 1): así entra el
     # Developer oculto, que nunca sale en la lista. En caja adicional no.
     nombre_manual = ft.TextField(label="Nombre de usuario", width=300, visible=False)
@@ -126,9 +128,15 @@ def open_login(page, backend, on_done, on_cancel=None):
                 return bool(u.get("requiere_pin", u.get("rol") == "admin"))
         return True  # nombre escrito a mano (admin o Developer): con PIN
 
+    def _crea_pin(nombre):
+        return any(u["nombre"] == nombre and u.get("crear_pin") for u in users)
+
     def _sync_pin():
         nombre = (nombre_manual.value or "").strip() if nombre_manual.visible else elegido.value
         pin.visible = _requiere_pin(nombre) if nombre else True
+        pin2.visible = _crea_pin(nombre)
+        pin.label = "Crea tu PIN (4 a 6 dígitos)" if pin2.visible else "PIN"
+        pin2.value = ""
         if not pin.visible:
             pin.value = ""
 
@@ -143,6 +151,7 @@ def open_login(page, backend, on_done, on_cancel=None):
     nombre_manual.on_change = lambda e: (_sync_pin(), page.update())
 
     def _al_elegir(e=None):
+        pin.value = ""  # lo escrito era de otra persona
         _sync_pin()
         error.value = ""
         if elegido.value and not pin.visible:
@@ -162,10 +171,20 @@ def open_login(page, backend, on_done, on_cancel=None):
             error.value = "Ese acceso no está habilitado en este computador."
             page.update()
             return
+        crear = pin2.visible
+        if crear and (pin.value or "") != (pin2.value or ""):
+            error.value = "Los PIN no coinciden."
+            page.update()
+            return
         try:
-            user = backend.login(nombre, pin.value)
+            user = backend.login(nombre, pin.value, crear=True) if crear else backend.login(nombre, pin.value)
+        except (ValueError, limite_pin.PinBloqueado) as exc:
+            error.value = str(exc)
+            page.update()
+            return
         except (SinConexion, ApiError) as exc:
-            error.value = _motivo_login(exc, backend)
+            error.value = (str(exc) if crear and getattr(exc, "status", None) == 400  # el PIN elegido no sirve
+                           else _motivo_login(exc, backend))
             page.update()
             return
         if not user:
@@ -194,11 +213,11 @@ def open_login(page, backend, on_done, on_cancel=None):
         # Sin sesion solo se puede corregir la conexion; el resto de Configuracion es de admin.
         actions.insert(0, ft.TextButton("Conexión con la Caja 1", icon=ft.Icons.LAN,
                                         on_click=lambda e: open_connection(page, backend, dlg, reintentar)))
-    pin.on_submit = entrar
+    pin.on_submit = pin2.on_submit = entrar
     dlg = ft.AlertDialog(
         modal=True,
         title=ft.Text("Iniciar sesión"),
-        content=ft.Column([elegido, nombre_manual, pin, btn_otro_nombre, error], tight=True, width=320),
+        content=ft.Column([elegido, nombre_manual, pin, pin2, btn_otro_nombre, error], tight=True, width=320),
         actions=actions,
     )
     _open(page, dlg)
@@ -328,10 +347,16 @@ def open_users_admin(page):
                 ft.Text(f'{u["nombre"]} · {u["rol"]}' + ("" if activo else " · desactivado"), expand=True),
                 ft.TextButton("Cambiar PIN", visible=u["rol"] == "admin",
                               on_click=lambda e, u=u: cambiar_pin(u)),
+                ft.TextButton("Borrar PIN", visible=u["rol"] == "cajero" and u["requiere_pin"] and not u["crear_pin"],
+                              tooltip="Creará uno nuevo la próxima vez que entre",
+                              on_click=lambda e, u=u: run(
+                                  lambda: us.borrar_pin_cajero(u["id"]),
+                                  f'PIN de {u["nombre"]} borrado: crea uno nuevo la próxima vez que entre.')),
                 ft.TextButton("Hacer cajero" if u["rol"] == "admin" else "Hacer admin",
                               on_click=lambda e, u=u: (
                                   run(lambda: us.update_user_role(u["id"], "cajero"),
-                                      "Rol actualizado. Entra sin PIN.")
+                                      "Rol actualizado. " + ("Crea su PIN al entrar." if core_config.cajero_pin()
+                                                             else "Entra sin PIN."))
                                   if u["rol"] == "admin" else hacer_admin(u))),
                 ft.TextButton("Desactivar" if activo else "Activar",
                               on_click=lambda e, u=u, a=activo: run(
@@ -351,7 +376,8 @@ def open_users_admin(page):
                            ft.Text("Nuevo usuario", weight=ft.FontWeight.BOLD),
                            ft.Row([nombre, rol, pin]),
                            ft.Text("Cajero: vende y ve productos, entra tocando su nombre, "
-                                   "sin PIN. Administrador: además configura, ve reportes y "
+                                   + ("y con el PIN que crea la primera vez. " if core_config.cajero_pin() else "sin PIN. ")
+                                   + "Administrador: además configura, ve reportes y "
                                    "anula ventas, y entra con un PIN de 4 a 6 números.", size=12),
                            msg], tight=True, width=600),
         actions=[ft.FilledButton("Crear usuario", on_click=crear),
