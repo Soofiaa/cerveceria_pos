@@ -498,7 +498,7 @@ def test_modo_cliente_sin_direccion_valida_no_se_guarda(temp_db, tmp_path, monke
 def test_guardar_en_modo_server_no_borra_una_direccion_anterior(temp_db, tmp_path, monkeypatch):
     cfg_path = tmp_path / "config.json"
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(cfg_path))
-    core_config.save_config(dict(core_config.DEFAULT_CONFIG, mode="client", server_url="http://10.0.0.5:8780"))
+    core_config.save_config(dict(core_config.DEFAULT_CONFIG, mode="client", server_url="http://127.0.0.1:9"))
     pos_main.make_backend  # sin tocar: el modo cliente real no se usa aqui
     page = FakePage()
     pos_main.main(page)
@@ -506,7 +506,7 @@ def test_guardar_en_modo_server_no_borra_una_direccion_anterior(temp_db, tmp_pat
     view.dd_caja_mode.value = "standalone"
     _guardar(view)
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-    assert cfg["mode"] == "standalone" and cfg["server_url"] == "http://10.0.0.5:8780"
+    assert cfg["mode"] == "standalone" and cfg["server_url"] == "http://127.0.0.1:9"
 
 
 def test_cliente_muestra_productos_solo_lectura(cliente):

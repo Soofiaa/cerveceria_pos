@@ -4,7 +4,7 @@ name: Pruebas
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, fix/fase3-publicar-seguro-0218]
   workflow_dispatch:
 
 permissions:

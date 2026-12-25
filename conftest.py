@@ -6,7 +6,9 @@
 import hashlib
 import os
 import shutil
+import sqlite3
 import tempfile
+from contextlib import closing
 
 # ---------- Aislamiento de los datos reales del usuario ----------
 # core/config.py y core/db_manager.py calculan CONFIG_PATH y DB_PATH con
@@ -165,11 +167,32 @@ def escalera_real(_modo_licencia_normal_por_defecto, monkeypatch):
     monkeypatch.setattr(licencia, "decidir_modo_al_abrir", licencia._decidir_modo_real)
 
 
+_plantilla = {}
+
+
+def _base_recien_creada():
+    """Lo que deja bootstrap() en una base nueva. Se hace una vez por proceso y cada test parte de una copia:
+    son unas 40 confirmaciones forzadas al disco, 4 segundos por test en el Windows de GitHub."""
+    if "ruta" not in _plantilla:
+        carpeta = tempfile.mkdtemp(prefix="mipos_plantilla_", dir=_FAKE_HOME)
+        ruta = os.path.join(carpeta, "lista.db")
+        anterior, db_manager.DB_PATH = db_manager.DB_PATH, os.path.join(carpeta, "test.db")
+        try:
+            db_manager.bootstrap()
+            # backup() y no copiar el archivo: parte de lo guardado puede seguir en el -wal.
+            with closing(sqlite3.connect(db_manager.DB_PATH)) as con, closing(sqlite3.connect(ruta)) as copia:
+                con.backup(copia)
+        finally:
+            db_manager.DB_PATH = anterior
+        _plantilla["ruta"] = ruta
+    return _plantilla["ruta"]
+
+
 @pytest.fixture
 def temp_db(monkeypatch):
     """
-    Apunta DB_PATH a un archivo SQLite temporal (no ':memory:') y corre
-    bootstrap() antes de cada test, para no tocar nunca la base de datos
+    Apunta DB_PATH a un archivo SQLite temporal (no ':memory:'), ya pasado por
+    bootstrap(), antes de cada test, para no tocar nunca la base de datos
     real del usuario (~/CerveceriaPOS/cerveceria.db).
     
     Además, inicializa sesión y turno de admin.
@@ -177,8 +200,8 @@ def temp_db(monkeypatch):
     tmpdir = tempfile.mkdtemp(prefix="cerveceria_pos_test_")
     db_path = os.path.join(tmpdir, "test.db")
 
+    shutil.copyfile(_base_recien_creada(), db_path)
     monkeypatch.setattr(db_manager, "DB_PATH", db_path)
-    db_manager.bootstrap()
 
     # Admin id=1 de la sesion por defecto: sales.user_id tiene FK a users.
     from core import session, turno_service
