@@ -754,7 +754,7 @@ class VentaSinCaja1(ApiClient):
         ventas = cola_ventas.de_turno(turno) if turno else []
         return {"n": len(ventas), "total": sum(v["total"] for v in ventas)}
 
-    def cerrar_turno(self, contado):
+    def cerrar_turno(self, contado=None):
         """Con ventas por enviar tambien se cierra: van en el cierre, que asi cuadra desde el primer momento.
         Sin conexion el esperado se sabe recien cuando el cierre llega a la Caja 1."""
         turno = cola_ventas.turno_conocido(self._esta_caja)
@@ -783,7 +783,7 @@ class VentaSinCaja1(ApiClient):
         cola_ventas.encolar_turno(self._evento_turno("cerrar", **self._ref_turno(turno), contado=contado,
                                                      por_enviar=ventas), self.origen, None, self._esta_caja)
         self.al_vender()
-        return {"sin_conexion": True, "efectivo_contado": contado,
+        return {"sin_conexion": True, "efectivo_contado": contado, "sin_conteo": contado is None,
                 "por_enviar": {"n": len(ventas), "total": sum(v["total"] for v in ventas)}}
 
     # ---------- cobro ----------

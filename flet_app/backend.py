@@ -62,6 +62,16 @@ def propina_enabled(backend):
         return False
 
 
+def contar_efectivo_cierre(backend):
+    """0.2.15: conteo al cerrar segun la Caja 1 (en caja cliente, de /api/config o su copia); encendido por defecto."""
+    if not getattr(backend, "is_remote", False):
+        return core_config.contar_efectivo_cierre()
+    try:
+        return backend.config().get("contar_efectivo_cierre_enabled", True) is not False
+    except (SinConexion, ApiError):
+        return True
+
+
 class LocalBackend:
     """Base local: standalone y Caja 1 (server)."""
 
@@ -157,7 +167,7 @@ class LocalBackend:
     def abrir_turno(self, fondo):
         return turno_service.open_turn(session.exigir_sesion_de(None)["id"], "Caja 1", fondo)
 
-    def cerrar_turno(self, contado):
+    def cerrar_turno(self, contado=None):
         return turno_service.cerrar_turno_propio(session.exigir_sesion_de(None)["id"], contado, "Caja 1")
 
     # historial de turnos (Fase AI)
