@@ -85,7 +85,9 @@ def abrir(vista):
     in_tamano = ft.TextField(
         label="Alto de la etiqueta (cm)", expand=True, value="3,4",
         keyboard_type=ft.KeyboardType.NUMBER, **caja)
-    atajos_alto = ft.Row(spacing=6, tight=True)
+    atajos_alto = ft.Row(spacing=6, tight=True, wrap=True)
+    in_preset_nombre = ft.TextField(label="Nombre del tamaño a guardar", expand=True, **caja)
+    fila_preset = ft.Row(spacing=8, tight=True)
     # Etiqueta manual: nombre y precio escritos a mano, sin crear producto.
     in_manual_nombre = ft.TextField(label="Nombre de la etiqueta manual", expand=True, **caja)
     in_manual_precio = ft.TextField(label="Precio manual", width=130,
@@ -168,7 +170,7 @@ def abrir(vista):
         esc = min((alto_previa - 14) / m["pagina_alto"], (ANCHO_PREVIA - 20) / m["pagina_ancho"], 6.5)
         previa.content = dibujar_hoja(hojas[est["hoja"]], m, esc)
         es_hoja = m["tipo"] == "hoja"
-        in_tamano.visible = atajos_alto.visible = es_hoja
+        in_tamano.visible = atajos_alto.visible = fila_preset.visible = es_hoja
         total = _n(len(ets), "etiqueta", "etiquetas")
         elegidos_txt = _n(len(elegidos), 'producto elegido', 'productos elegidos')
         if manuales:
@@ -298,10 +300,47 @@ def abrir(vista):
             in_tamano.value = texto
             refrescar()
         return handler
-    atajos_alto.controls = [ft.Text("Atajos:", color=pv.MUTED, size=12.5)] + [
-        ft.OutlinedButton(v["nombre"], on_click=poner_alto(
-            f"{v['etiqueta'][1] / 10:.1f}".replace(".", ",")), height=36)
-        for v in etq.TAMANOS_HOJA.values()]
+
+    def pintar_presets():
+        # Tamaños predefinidos del negocio (config.json local): tocar uno
+        # pone su alto; la X lo borra. Vienen los de fábrica sin duplicar.
+        def borrar(nombre):
+            def handler(e):
+                try:
+                    core_config.borrar_tamano_etiqueta(nombre)
+                except ValueError as exc:
+                    refrescar(str(exc))
+                    return
+                pintar_presets()
+                refrescar()
+            return handler
+        controles = [ft.Text("Tamaños guardados:", color=pv.MUTED, size=12.5)]
+        for t in core_config.tamanos_etiquetas():
+            alto_txt = f"{t['alto_cm']:.1f}".replace(".", ",")
+            controles.append(ft.Row([
+                ft.OutlinedButton(f"{t['nombre']} · {alto_txt} cm",
+                                  on_click=poner_alto(alto_txt), height=36),
+                ft.IconButton(ft.Icons.CLOSE, icon_size=14,
+                              tooltip=f"Borrar tamaño {t['nombre']}",
+                              on_click=borrar(t["nombre"])),
+            ], spacing=0, tight=True))
+        atajos_alto.controls = controles
+
+    def guardar_preset(e=None):
+        try:
+            core_config.guardar_tamano_etiqueta(in_preset_nombre.value, in_tamano.value)
+        except ValueError as exc:
+            refrescar(str(exc))
+            return
+        in_preset_nombre.value = ""
+        pintar_presets()
+        refrescar()
+
+    fila_preset.controls = [
+        in_preset_nombre,
+        ft.OutlinedButton("Guardar tamaño con el alto escrito", icon=ft.Icons.BOOKMARK_ADD,
+                          on_click=guardar_preset, height=48)]
+    pintar_presets()
 
     in_buscar.on_change = in_categoria.on_select = pintar_lista
     in_hoja.on_select = lambda e: refrescar()
@@ -382,6 +421,7 @@ def abrir(vista):
             ft.Column([
                 ft.Row([in_impresora, in_hoja, in_tamano], spacing=10),
                 atajos_alto,
+                fila_preset,
                 ft.Row([in_buscar, in_categoria], spacing=10),
                 ft.Text("Etiqueta manual (sin crear producto)", color=pv.TEXT, size=13,
                         weight=ft.FontWeight.BOLD),

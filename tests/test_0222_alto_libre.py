@@ -31,3 +31,25 @@ def test_medidas_con_alto_libre_recalcula_por_hoja():
 
 def test_rollo_ignora_alto_libre():
     assert medidas_de("rollo_58x40", tamano=28.0)["alto"] == 38.4
+
+
+def test_tamanos_predefinidos_persisten_y_se_borran(temp_db):
+    from core import config as cfg
+    nombres = [t["nombre"] for t in cfg.tamanos_etiquetas()]
+    assert nombres == ["Congelador", "2,5 cm", "3,0 cm", "3,4 cm"]
+    cfg.guardar_tamano_etiqueta("Repisa licores", "2,8")
+    guardados = cfg.tamanos_etiquetas()  # relee config.json: persiste
+    assert {"nombre": "Repisa licores", "alto_cm": 2.8} in guardados
+    assert [t["nombre"] for t in guardados].count("Congelador") == 1
+    cfg.borrar_tamano_etiqueta("Repisa licores")
+    assert "Repisa licores" not in [t["nombre"] for t in cfg.tamanos_etiquetas()]
+
+
+def test_tamano_predefinido_duplicado_e_invalido(temp_db):
+    from core import config as cfg
+    with pytest.raises(ValueError, match="Ya existe"):
+        cfg.guardar_tamano_etiqueta("congelador", "2,3")
+    with pytest.raises(ValueError, match="nombre"):
+        cfg.guardar_tamano_etiqueta("  ", "2,8")
+    with pytest.raises(ValueError, match="1,5 y 6,0"):
+        cfg.guardar_tamano_etiqueta("Muy alto", "9")
