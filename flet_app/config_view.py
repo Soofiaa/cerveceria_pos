@@ -247,6 +247,17 @@ class ConfigView(ft.Column):
             tight=True,
         )
 
+        # 0.2.23: pitido al escanear, de esta caja (su parlante), tambien en caja adicional.
+        self.sw_sonido = ft.Switch(label="Sonido al escanear",
+                                   value=core_config.sonido_escaneo(cfg))
+        self.sonido_box = ft.Column(
+            [_caps("Sonido de caja", colors), self.sw_sonido,
+             ft.Text("Un pitido corto cuando el producto entra al ticket y uno grave cuando el "
+                     "código no se encuentra, para no mirar la pantalla por cada producto.",
+                     size=12, color=colors["secondary"])],
+            tight=True,
+        )
+
         # Boleta electrónica: SOLO el Developer la ve/edita. Los controles
         # parten vacíos y se pueblan recién en su sesión (refresh_boleta_session):
         # para admin/cajero ni los valores ni la clave quedan en la pantalla.
@@ -579,7 +590,7 @@ class ConfigView(ft.Column):
             ], tight=True, spacing=10),
             "Venta": ft.Column([
                 self.tables_box, self.divider_mesas, self.fiados_box,
-                self.inventario_box, self.conteo_cierre_box, self.cajero_pin_box, self.divider_propina, self.propina_box,
+                self.inventario_box, self.conteo_cierre_box, self.cajero_pin_box, self.sonido_box, self.divider_propina, self.propina_box,
                 self.divider_envases, self.envases_box,
             ], tight=True, spacing=10, visible=False),
             "Cajas": ft.Column([
@@ -773,7 +784,7 @@ class ConfigView(ft.Column):
     # ---------- Cambios sin guardar ----------
     _GUARDABLES = ("in_name", "in_rut", "sw_rut", "in_address", "in_phone", "in_logo",
                    "sw_tables", "in_tables", "dd_pagina", "sw_fiados",
-                   "sw_inventario", "sw_propina", "sw_conteo_cierre", "sw_cajero_pin",
+                   "sw_inventario", "sw_propina", "sw_conteo_cierre", "sw_cajero_pin", "sw_sonido",
                    "dd_caja_mode", "in_caja_name", "in_caja_number",
                    "in_server_url", "in_api_token",
                    "dd_mode", "dd_printer", "dd_paper", "in_host", "in_port", "sw_cajon",
@@ -1612,6 +1623,7 @@ class ConfigView(ft.Column):
                 "propina_enabled": bool(self.sw_propina.value),
                 "contar_efectivo_cierre_enabled": bool(self.sw_conteo_cierre.value),
                 "cajero_pin_enabled": bool(self.sw_cajero_pin.value),
+                "sonido_escaneo_enabled": bool(self.sw_sonido.value),
                 "tables": core_config.clean_table_names((self.in_tables.value or "").splitlines()),
             })
         cfg.update(cfg_data)
@@ -1666,6 +1678,7 @@ class ConfigView(ft.Column):
         data["sw_propina"] = self.sw_propina.value
         data["sw_conteo_cierre"] = self.sw_conteo_cierre.value
         data["sw_cajero_pin"] = self.sw_cajero_pin.value
+        data["sw_sonido"] = self.sw_sonido.value
         data["sw_rut"] = self.sw_rut.value
         return data
 
@@ -1688,6 +1701,7 @@ class ConfigView(ft.Column):
         self.sw_propina.value = data.get("sw_propina", self.sw_propina.value)
         self.sw_conteo_cierre.value = data.get("sw_conteo_cierre", self.sw_conteo_cierre.value)
         self.sw_cajero_pin.value = data.get("sw_cajero_pin", self.sw_cajero_pin.value)
+        self.sw_sonido.value = data.get("sw_sonido", self.sw_sonido.value)
         self.sw_rut.value = data.get("sw_rut", self.sw_rut.value)
         self._scroll = data.get("_scroll", 0) or 0
         self._sync_dte_warning()

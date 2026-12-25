@@ -57,6 +57,8 @@ DEFAULT_CONFIG = {
     "dte_cdg_sii_sucur": "",
     # Ultima hoja o rollo de etiquetas elegido en esta maquina (preferencia local). None: nunca se eligio.
     "etiquetas_plantilla": None,
+    # 0.2.23: pitido al escanear (ok/error), de esta caja. Encendido por defecto.
+    "sonido_escaneo_enabled": True,
     # 0.2.22: tamaños de etiqueta predefinidos por el negocio [{nombre, alto_cm}].
     # None = nunca se guardaron: se ofrecen los de fábrica sin duplicar.
     "etiquetas_tamanos": None,
@@ -167,6 +169,12 @@ def contar_efectivo_cierre(cfg=None):
     """0.2.15: conteo ciego al cerrar turno; solo un False explícito lo apaga."""
     cfg = load_config() if cfg is None else cfg
     return cfg.get("contar_efectivo_cierre_enabled", True) is not False
+
+
+def sonido_escaneo(cfg=None):
+    """0.2.23: pitido al escanear; solo un False explícito lo apaga."""
+    cfg = load_config() if cfg is None else cfg
+    return cfg.get("sonido_escaneo_enabled", True) is not False
 
 
 def cajero_pin(cfg=None):

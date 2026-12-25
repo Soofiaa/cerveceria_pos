@@ -81,7 +81,7 @@ def test_stock_cero_avisa_suave_sin_bloquear():
     prod = {"id": 1, "name": "Importado", "stock": 0, "min_stock": 0,
             "sale_mode": "unidad", "lleva_inventario": True}
     msgs = low_stock_messages([prod], [{"product_id": 1, "qty": 1}])
-    assert msgs and "Sin stock registrado" in msgs[0] and "Se vende igual" in msgs[0]
+    assert msgs and "Sin stock" in msgs[0] and "se vende igual" in msgs[0]  # 0.2.23: aviso breve
     # Sin inventario por producto no avisa.
     prod2 = dict(prod, lleva_inventario=False)
     assert low_stock_messages([prod2], [{"product_id": 1, "qty": 1}]) == []

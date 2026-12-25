@@ -141,11 +141,33 @@ def _logo(nombre, c, icono=None):
                         alignment=ft.Alignment.CENTER)
 
 
+def _logo_del_local():
+    """Ruta del logo guardado en la carpeta de datos, si existe. Nunca
+    lanza: sin logo o corrupto, la carga muestra la letra inicial."""
+    try:
+        from core import config as core_config
+        cfg = _config_cruda()
+        nombre = os.path.basename(str(cfg.get("logo_path") or "").strip())
+        if not nombre or os.path.splitext(nombre)[0] != "logo":
+            return None
+        ruta = os.path.join(os.path.dirname(core_config.CONFIG_PATH), nombre)
+        return ruta if os.path.isfile(ruta) else None
+    except Exception:
+        return None
+
+
 def pintar_carga(page):
     c = _colores()
     nombre = str(_config_cruda().get("business_name") or "Mi POS").strip() or "Mi POS"
+    # 0.2.23 (Sofia): el logo del local se ve abriendo el programa, en
+    # grande; sin logo, la letra inicial y el nombre como siempre.
+    ruta_logo = _logo_del_local()
+    marca = (ft.Container(
+        ft.Image(src=ruta_logo, width=200, height=128, fit=ft.BoxFit.CONTAIN),
+        bgcolor="#ffffff", border_radius=18, padding=14)
+        if ruta_logo else _logo(nombre, c))
     return _mostrar(page, c, [
-        _logo(nombre, c),
+        marca,
         ft.Text(nombre, size=26, weight=ft.FontWeight.BOLD, color=c["text"], text_align=ft.TextAlign.CENTER),
         ft.ProgressRing(width=34, height=34, stroke_width=4, color=c["primary"]),
         ft.Text(TEXTO_CARGA, size=16, color=c["text"]),

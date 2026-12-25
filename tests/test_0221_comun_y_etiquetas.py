@@ -56,7 +56,7 @@ def test_altos_de_etiqueta_en_hoja():
         assert next(ln["mm"] for ln in lineas if ln["parte"] == "precio") >= 5
         assert min(ln["mm"] for ln in lineas if ln["parte"] == "nombre") >= 4
     assert medidas_de("oficio")["alto"] == 34.0  # por defecto, el máximo pedido
-    assert medidas_de("rollo_58x40", tamano="alto_23")["alto"] == 38.4
+    assert medidas_de("rollo_58x40", tamano="alto_23")["alto"] == 21.4  # 0.2.23: el alto tambien aplica en rollo
 
 
 def test_rollo_no_se_toca():

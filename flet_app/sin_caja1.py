@@ -33,7 +33,7 @@ from core.sales_service import redondeo_efectivo, validar_mixto
 from core.ticket_service import limpiar_nombre
 from core.utils_format import fmt_money
 from core.venta_peso import line_total
-from flet_app.api_client import ApiClient, ApiError, ReintentoInseguro, RespuestaPerdida, SinConexion, _intencion, con_intencion
+from flet_app.api_client import ApiClient, ApiError, ReintentoInseguro, RespuestaPerdida, SinConexion, _intencion, con_intencion, id_linea_agregada
 from flet_app.intencion import Intencion
 
 SIN = "Sin conexión con la Caja 1"
@@ -659,7 +659,7 @@ class VentaSinCaja1(ApiClient):
             try:
                 r = self._request("POST", f"/api/tickets/{int(ticket_id)}/items", json=cuerpo)
                 self._ver(ticket_id, items=r["items"], fila=r.get("ticket"))
-                return r["items"][-1]["id"]
+                return id_linea_agregada(r, product_id, monto_fijo)
             except SinConexion as exc:
                 if not self.activar_sin_caja1():
                     raise

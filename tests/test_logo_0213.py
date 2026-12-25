@@ -120,7 +120,7 @@ def test_cabecera_con_y_sin_logo(temp_db, datos):
     ps.create_product("Pan", 1000, barcode="7801", stock=5)
     page = FakePage()
     pos_main.main(page)
-    imgs = [c for c in _controles(page.controls) if isinstance(c, ft.Image) and c.width == 36]
+    imgs = [c for c in _controles(page.controls) if isinstance(c, ft.Image) and c.width == 48]  # 0.2.23: logo mas grande en cabecera
     assert imgs and imgs[0].visible is False  # sin logo: letra inicial
     origen = _logo_png(tmp_path / "logo.png")
     cfg = core_config.load_config()
@@ -128,6 +128,6 @@ def test_cabecera_con_y_sin_logo(temp_db, datos):
     core_config.save_config(cfg, interno=True)
     page2 = FakePage()
     pos_main.main(page2)
-    imgs = [c for c in _controles(page2.controls) if isinstance(c, ft.Image) and c.width == 36]
+    imgs = [c for c in _controles(page2.controls) if isinstance(c, ft.Image) and c.width == 48]  # 0.2.23: logo mas grande en cabecera
     assert imgs and imgs[0].visible is True
     assert str(imgs[0].src).startswith("data:image/png;base64,")

@@ -46,6 +46,11 @@ def medidas_de(clave, papel=None, tamano="normal"):
         ancho, alto = papel.get("util") or (papel["ancho"], papel["alto"])
         if papel["alto"] > MAX_ROLLO_MM:
             alto = min(alto, ALTO_ROLLO_CONTINUO)
+    if tpl["tipo"] == "rollo" and tamano not in (None, "", "normal"):
+        # 0.2.23 (Sofia): el alto elegido tambien aplica a los rollos
+        # chicos: la etiqueta del rollo mide ese alto (el ancho es el
+        # del rollo). Sin alto elegido, la medida de la plantilla.
+        alto = alto_mm_de(tamano)
     mx, my = tpl["margen"]
     if tpl.get("etiqueta"):
         # Etiqueta de medida fija (hoja): la grilla va centrada en la página.
