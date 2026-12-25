@@ -57,6 +57,7 @@ exclude = [
     "pytest.ini",
     "requirements.txt",
     "requirements-dev.txt",
+    "requirements-pruebas.txt",
     "README.md",
     "flet-spike",
     "Mi Pos Maqueta Interfaz Moderna",

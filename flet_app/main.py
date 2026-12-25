@@ -4851,7 +4851,8 @@ def main(page: ft.Page, restore=None, listo=None):
         ft.Column(
             [
                 top_bar,
-                ft.Column([resp_banner, version_banner], spacing=0, tight=True),  # arriba: en un notebook de poca altura lo de abajo queda fuera de la pantalla
+                # Arriba: en un notebook de poca altura lo de abajo queda fuera de la pantalla.
+                ft.Column([resp_banner, version_banner], spacing=0, tight=True),
                 ft.Row(
                     [tickets_box, ft.Container(content_area, padding=16, expand=True)],
                     expand=True,

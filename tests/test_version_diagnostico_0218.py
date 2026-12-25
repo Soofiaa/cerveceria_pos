@@ -198,9 +198,9 @@ def test_trae_version_estado_y_errores(local):
 
 def test_no_lleva_nada_sensible_ni_aunque_este_en_el_registro(local):
     with open(registro_errores.ruta(), "a", encoding="utf-8") as f:
-        f.write("2026-12-25 10:00:00 | POS | " + " | ".join(SECRETOS.values()) + f" | {os.path.expanduser('~')}\n")
+        f.write("2026-12-25 10:00:00 | POS | " + " | ".join(SECRETOS.values()) + f" | {os.path.expanduser('~')} | Valentina 10.0.0.25\n")
     t = diagnostico.texto(local)
-    for dato in (*SECRETOS.values(), "192.168.7.33", "Valentina", "Cerveza Secreta", "4821", os.path.expanduser("~")):
+    for dato in (*SECRETOS.values(), "192.168.7.33", "10.0.0.25", "Valentina", "Cerveza Secreta", "4821", os.path.expanduser("~")):
         assert dato not in t, dato
     assert "2026-12-25 10:00:00 | POS | [dato]" in t
 
