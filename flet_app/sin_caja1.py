@@ -134,6 +134,7 @@ class VentaSinCaja1(ApiClient):
         self._sesion_local = False              # ingreso sin conexion: la llave se pide al volver
         self._renovando = threading.Lock()
         self._anotado = None
+        self.guardado_pendiente = False         # el ultimo guardado en disco fallo: se reintenta y se avisa
         self._vistos, self._locales, self._cobros = {}, {}, {}
         self._apartados = None                  # {id: creado} de la Caja 1, ya cobrados aqui y por enviar
         self._dudosos, self._por_borrar = set(), {}
@@ -319,9 +320,22 @@ class VentaSinCaja1(ApiClient):
             tickets += [{"nombre": t.nombre or "Ticket", "n": len(t.items), "total": t.total(),
                          "local": not t.de_caja1, "op_id": self._intencion(t.id).id, "cobrando": t.id == cobrando}
                         for t in self._vistos.values() if t.items]
-            if self._antes + tickets != self._anotado:
-                self._anotado = self._antes + tickets
-                ticket_a_medias.guardar(self._anotado)
+            datos = self._antes + tickets
+            # Hallazgo Codex PR #93: si escribir falla, la copia no se da por guardada; queda pendiente y
+            # cada _anotar siguiente (tocar un ticket, listar, cobrar) la reintenta tal cual.
+            if datos != self._anotado or self.guardado_pendiente:
+                if ticket_a_medias.guardar(datos):
+                    self._anotado, self.guardado_pendiente = datos, False
+                else:
+                    self.guardado_pendiente = True
+
+    @property
+    def aviso_guardado(self):
+        """Aviso no bloqueante para la cajera mientras el ticket no se pueda guardar en esta caja."""
+        if not self.guardado_pendiente:
+            return ""
+        return ("No se pudo guardar el ticket en esta caja (disco lleno o permisos). "
+                "Puedes seguir vendiendo; se reintenta solo, pero si cierras el programa el ticket se pierde.")
 
     def tickets_a_medias(self):
         """Lo que quedo sin cobrar cuando se cerro el programa. Con conexion, los de la Caja 1 ya se ven alla.

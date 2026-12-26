@@ -26,6 +26,7 @@ def leer():
 
 
 def guardar(tickets):
+    """True si quedo guardado. False (disco lleno, permisos): quien llama reintenta y avisa, sin frenar la venta."""
     try:
         os.makedirs(copia_caja1.carpeta(), exist_ok=True)
         temporal = ruta() + ".tmp"
@@ -34,5 +35,6 @@ def guardar(tickets):
             f.flush()
             os.fsync(f.fileno())
         os.replace(temporal, ruta())
+        return True
     except OSError:
-        pass
+        return False

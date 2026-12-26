@@ -2,9 +2,9 @@
 
 > Archivo generado: no lo edites a mano. Para regenerarlo: `python scripts/gen_tests_doc.py`
 
-Generado el 25-12-2026.
+Generado el 26-12-2026.
 
-**2816 pruebas** en 136 archivos. Son las que corren en Linux y en Windows en cada pull request y en `main`.
+**2817 pruebas** en 136 archivos. Son las que corren en Linux y en Windows en cada pull request y en `main`.
 
 ```bash
 python -m pytest -q "@tests/excluidas_qt.txt"
@@ -138,7 +138,7 @@ Fuera de esa cuenta, y declaradas en `tests/excluidas_qt.txt`, quedan 3 archivos
 | `tests/test_tanda_y_vacio_027.py` | 3 | 0.2.7: aviso de la grilla del POS solo cuando corresponde. (Productos: test_productos_paginacion_0211.) |
 | `tests/test_textos_de_ayuda_completos.py` | 1 | Los textos de ayuda bajo un campo se leen completos: Flutter los corta con «…» si no se les dan líneas. |
 | `tests/test_ticket_service.py` | 7 |  |
-| `tests/test_ticket_sin_conexion_0224.py` | 7 | 0.2.24: el ticket a medio armar sin conexion se guarda en disco y se retoma al reabrir. |
+| `tests/test_ticket_sin_conexion_0224.py` | 8 | 0.2.24: el ticket a medio armar sin conexion se guarda en disco y se retoma al reabrir. |
 | `tests/test_turno_sin_caja1_0212.py` | 60 | 0.2.12 fase 3: turno, sesion y reapertura de la caja adicional sin la Caja 1. |
 | `tests/test_turno_ui.py` | 4 |  |
 | `tests/test_turnos_ar.py` | 12 | Fase AR: turnos remotos con su caja correcta (identidad = caja_id admitido por la Fase AQ). |

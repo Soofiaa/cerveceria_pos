@@ -93,3 +93,32 @@ def test_reabrir_con_conexion_el_ticket_local_sigue_en_la_lista(al_dia, red, pro
     envio_ventas.vuelta(b2)
     assert _q("SELECT total FROM sales") == [(2000,)]
     assert _reabrir(red).list_open_tickets() == []
+
+
+def test_si_guardar_falla_queda_pendiente_y_se_reintenta(al_dia, red, prods, monkeypatch):  # noqa: F811
+    """Hallazgo Codex PR #93: si escribir el guardado falla, la copia no se da por guardada."""
+    import os
+
+    from core import ticket_a_medias
+
+    _cortar(al_dia, red)
+    real_replace = os.replace
+    fallos = {"quedan": 99}
+
+    def replace_que_falla(origen, destino):
+        if fallos["quedan"] > 0:
+            fallos["quedan"] -= 1
+            raise OSError("disco lleno")
+        return real_replace(origen, destino)
+
+    monkeypatch.setattr(ticket_a_medias.os, "replace", replace_que_falla)
+    tid = al_dia.create_ticket("Ticket 7")
+    al_dia.add_item(tid, prods["bebida"], 2, 0)  # la venta sigue, sin frenarse
+    assert al_dia.guardado_pendiente
+    assert "no se pudo guardar" in al_dia.aviso_guardado.lower()
+    fallos["quedan"] = 0  # vuelve el disco: la siguiente oportunidad reintenta la misma copia
+    al_dia.list_open_tickets()
+    assert not al_dia.guardado_pendiente
+    assert al_dia.aviso_guardado == ""
+    b2 = _reabrir(red)
+    assert [(f["name"], f["pending_total"]) for f in b2.list_open_tickets()] == [("Ticket 7", 2000)]

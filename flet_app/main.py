@@ -946,6 +946,16 @@ def main(page: ft.Page, restore=None, listo=None):
     def _cerrar_venta_aviso():
         venta_aviso.visible = False
         page.update()
+    # 0.2.24: el ticket sin conexion no se pudo guardar en esta caja. Franja y no cuadro: avisa sin frenar la venta.
+    guardado_banner_text = ft.Text("", color=WARN_TEXT, weight=ft.FontWeight.W_600, size=13, expand=True)
+    guardado_banner = ft.Container(
+        content=ft.Row([ft.Icon(ft.Icons.SAVE, color=WARN_TEXT, size=20), guardado_banner_text], spacing=8),
+        bgcolor=WARN_BG, padding=ft.Padding.symmetric(horizontal=16, vertical=4), visible=False,
+    )
+
+    def paint_guardado():
+        guardado_banner_text.value = getattr(backend, "aviso_guardado", "")
+        guardado_banner.visible = bool(guardado_banner_text.value)
     # Fase AS: envases retornables del ticket (depositos por linea y devoluciones del ticket).
     envases_col = ft.Column(spacing=6, tight=True, scroll=ft.ScrollMode.AUTO, height=132)
     neto_aviso = ft.Text(NETO_NEGATIVO_MSG, color=ERROR, size=13, visible=False)
@@ -2076,6 +2086,7 @@ def main(page: ft.Page, restore=None, listo=None):
         """Refresca el ticket. `rapido` (0.2.23, escaneo): solo la linea y
         el total; lo que no cambia (lista de tickets, insignia de stock,
         licencia, cliente) no se vuelve a pedir ni a dibujar."""
+        paint_guardado()
         try:
             if not (rapido and current_ticket_id is not None):
                 ensure_ticket()
@@ -5247,7 +5258,7 @@ def main(page: ft.Page, restore=None, listo=None):
             [
                 top_bar,
                 # Arriba: en un notebook de poca altura lo de abajo queda fuera de la pantalla.
-                ft.Column([resp_banner, version_banner], spacing=0, tight=True),
+                ft.Column([resp_banner, guardado_banner, version_banner], spacing=0, tight=True),
                 ft.Row(
                     [tickets_box, ft.Container(content_area, padding=16, expand=True)],
                     expand=True,
