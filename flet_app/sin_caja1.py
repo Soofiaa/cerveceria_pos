@@ -133,7 +133,6 @@ class VentaSinCaja1(ApiClient):
         self.falta_pin = False                  # volvio la Caja 1 y quien entro sin conexion no ha puesto su PIN
         self._sesion_local = False              # ingreso sin conexion: la llave se pide al volver
         self._renovando = threading.Lock()
-        self._antes = ticket_a_medias.leer()    # lo que quedo sin cobrar al cerrarse el programa
         self._anotado = None
         self._vistos, self._locales, self._cobros = {}, {}, {}
         self._apartados = None                  # {id: creado} de la Caja 1, ya cobrados aqui y por enviar
@@ -141,6 +140,10 @@ class VentaSinCaja1(ApiClient):
         self._por_nombrar = {}                  # {id: (creado, nombre)} puestos sin conexion a tickets de la Caja 1
         self._vendido = {}                      # {product_id: cantidad} vendida aqui que la copia no descuenta
         self._ultimo_id = 0
+        self._avisados = set()                  # tickets recuperados cuyo aviso ya se vio
+        self._recuperados = []                  # avisos de tickets guardados que volvieron a la lista (0.2.24)
+        self._antes = []                        # lo que quedo sin cobrar y no se pudo retomar: solo el aviso
+        self._restaurar(ticket_a_medias.leer())
 
     def _request(self, method, path, **kwargs):
         if self.sin_caja1 and path not in _RUTAS_SIN_CAJA1:
@@ -263,26 +266,78 @@ class VentaSinCaja1(ApiClient):
         self._sesion_local = False
 
     # ---------- el ticket que quedo sin cobrar ----------
+    def _restaurar(self, entradas):
+        """0.2.24: el ticket armado aqui sin conexion vuelve a la lista tal como estaba. Lo que solo se vio en la
+        Caja 1 (sin tocarlo aqui) no se restaura: sigue alla y aqui solo queda el aviso."""
+        for e in entradas:
+            g = e.get("guardado")
+            if not isinstance(g, dict) or not g.get("items") or (g.get("de_caja1") and not g.get("cambiado")):
+                self._antes.append(e)
+                continue
+            try:
+                if cola_ventas.get(e.get("op_id") or "") is not None:
+                    continue  # ya se cobro y esta en la cola: no se ofrece de nuevo
+            except cola_ventas.ColaError:
+                pass
+            try:
+                t = _Ticket(g["id"], g.get("nombre") or "", g.get("mesa"), g.get("cliente"),
+                            [dict(i) for i in g["items"]], bool(g.get("de_caja1")))
+                t.creado, t.vistos = g.get("creado"), g.get("vistos") or []
+                t.dudosas, t.cambiado = g.get("dudosas") or [], bool(g.get("cambiado"))
+                t.total()
+            except (KeyError, TypeError, ValueError):
+                self._antes.append({k: e[k] for k in ("nombre", "n", "total", "local", "op_id", "cobrando")
+                                    if k in e})
+                continue
+            self._locales[t.id] = t
+            op = Intencion()
+            if e.get("op_id"):
+                op.id = e["op_id"]  # el mismo identificador de cobro: no se cobra dos veces
+            self._cobros[t.id] = (t.creado, op)
+            self._ultimo_id = min([self._ultimo_id, t.id, *[i["id"] for i in t.items]])
+            if e.get("avisado"):
+                self._avisados.add(t.id)
+            else:
+                self._recuperados.append({"nombre": t.nombre or "Ticket", "n": len(t.items), "total": t.total(),
+                                          "local": not t.de_caja1, "op_id": op.id, "cobrando": bool(e.get("cobrando")),
+                                          "recuperado": True})
+
     def _anotar(self, cobrando=None):
         with self._candado:
-            tickets = [{"nombre": t.nombre or "Ticket", "n": len(t.items), "total": t.total(), "local": not t.de_caja1,
-                        "op_id": self._intencion(t.id).id, "cobrando": t.id == cobrando}
-                       for t in [*self._locales.values(), *self._vistos.values()] if t.items]
+            tickets = []
+            for t in self._locales.values():
+                if not t.items:
+                    continue
+                # 0.2.24: el ticket de esta caja se guarda entero, a medida que se arma.
+                tickets.append({"nombre": t.nombre or "Ticket", "n": len(t.items), "total": t.total(),
+                                "local": not t.de_caja1, "op_id": self._intencion(t.id).id,
+                                "cobrando": t.id == cobrando, "avisado": t.id in self._avisados,
+                                "guardado": {"id": t.id, "nombre": t.nombre, "mesa": t.mesa, "cliente": t.cliente,
+                                             "de_caja1": t.de_caja1, "creado": t.creado, "cambiado": t.cambiado,
+                                             "vistos": t.vistos, "dudosas": t.dudosas,
+                                             "items": [dict(i) for i in t.items]}})
+            tickets += [{"nombre": t.nombre or "Ticket", "n": len(t.items), "total": t.total(),
+                         "local": not t.de_caja1, "op_id": self._intencion(t.id).id, "cobrando": t.id == cobrando}
+                        for t in self._vistos.values() if t.items]
             if self._antes + tickets != self._anotado:
                 self._anotado = self._antes + tickets
                 ticket_a_medias.guardar(self._anotado)
 
     def tickets_a_medias(self):
-        """Lo que quedo sin cobrar cuando se cerro el programa. Con conexion, los de la Caja 1 ya se ven alla."""
+        """Lo que quedo sin cobrar cuando se cerro el programa. Con conexion, los de la Caja 1 ya se ven alla.
+        Los recuperados (0.2.24) ya estan en la lista: el aviso solo cuenta que quedaron guardados."""
         def en_cola(t):
             try:
                 return cola_ventas.get(t.get("op_id") or "") is not None
             except cola_ventas.ColaError:
                 return False
-        return [t for t in self._antes if not en_cola(t) and (self.sin_caja1 or t["local"])]
+        return ([t for t in self._recuperados if not en_cola(t)]
+                + [t for t in self._antes if not en_cola(t) and (self.sin_caja1 or t["local"])])
 
     def olvidar_tickets_a_medias(self):
-        self._antes = []
+        """«Entendido»: se olvida el aviso. El ticket recuperado sigue en la lista hasta cobrarlo o eliminarlo."""
+        self._avisados.update(self._locales)
+        self._antes, self._recuperados = [], []
         self._anotar()
 
     # ---------- entrar y salir ----------

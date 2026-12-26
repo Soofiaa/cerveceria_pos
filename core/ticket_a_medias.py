@@ -1,7 +1,8 @@
 """Mi POS - Recuerda que habia un ticket sin cobrar, para avisarlo si el programa se cierra (0.2.12).
 
-No guarda el ticket: solo su nombre, cuantos productos y cuanto sumaba. Es un aviso, asi que un error aqui nunca
-interrumpe la venta.
+Desde la 0.2.24 el ticket armado en esta caja sin conexion se guarda entero (lineas, cantidades y precios) y se
+retoma al reabrir; lo que solo se vio en la Caja 1 sigue siendo un aviso: nombre, cuantos productos y cuanto
+sumaba. Un error aqui nunca interrumpe la venta.
 """
 
 import json

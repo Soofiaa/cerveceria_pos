@@ -5006,9 +5006,12 @@ def main(page: ft.Page, restore=None, listo=None):
         partes = ["Cuando se cerró el programa había una venta sin cobrar:", *lineas]
         if any(t["cobrando"] for t in tickets):
             partes.append("Se estaba cobrando justo en ese momento. Antes de repetirla, revisa en la Caja 1 si quedó.")
-        elif all(t["local"] for t in tickets):
+        if any(t.get("recuperado") for t in tickets):
+            partes.append("Esos productos quedaron guardados en esta caja: el ticket ya está en la lista, "
+                          "listo para seguir marcando o cobrar.")
+        if any(t["local"] and not t.get("recuperado") for t in tickets):
             partes.append("Esos productos no quedaron guardados. Si la venta sigue, márcalos de nuevo.")
-        else:
+        if any(not t["local"] and not t.get("recuperado") for t in tickets):
             partes.append("Lo que estaba en la Caja 1 vuelve a aparecer cuando haya conexión. Si lo cobras ahora en "
                           "un ticket nuevo, elimina después el antiguo para no cobrarlo dos veces.")
         dlg = ft.AlertDialog(modal=True, bgcolor=WHITE, title=ft.Text("Quedó un ticket a medio armar", color=TEXT),
