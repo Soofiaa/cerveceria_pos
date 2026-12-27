@@ -17,6 +17,7 @@ import errno
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, time, timedelta
@@ -55,7 +56,7 @@ def _leer_avisos():
 
 
 def posponer(v, ahora=None):
-    """«Ahora no»: esconde el aviso de esta version hasta el dia siguiente."""
+    """«Ahora no»: esconde el aviso de esta version hasta el dia siguiente. Devuelve hasta cuando."""
     ahora = ahora or datetime.now()
     hasta = datetime.combine(ahora.date() + timedelta(days=1), time.min)
     datos = _leer_avisos()
@@ -68,6 +69,7 @@ def posponer(v, ahora=None):
         os.replace(tmp, _ruta_avisos())
     except OSError as exc:
         registro_errores.registrar("Posponer el aviso de version", exc)
+    return hasta
 
 
 def pospuesta(v, ahora=None):
@@ -357,18 +359,51 @@ def marcar_resultado_visto():
         pass
 
 
-def limpiar_antiguos():
-    """Deja solo el ultimo respaldo y el instalador mas nuevo: actualizar no llena el disco."""
+def _clave_instalador(nombre):
+    m = re.fullmatch(r"MiPOS-Setup-(\d{1,4}\.\d{1,4}\.\d{1,4})\.exe", nombre)
+    return version.numero(m.group(1)) if m else None
+
+
+def _clave_respaldo(nombre):
+    m = re.fullmatch(r"respaldo-(\d{1,4}\.\d{1,4}\.\d{1,4})-(\d{8}-\d{6})", nombre)
+    if not m:
+        return None
+    # El ultimo respaldo es el mas reciente; la version desempata sellos iguales.
+    return m.group(2), version.numero(m.group(1))
+
+
+def limpiar_antiguos(conservar=None):
+    """Deja el ultimo respaldo, el instalador mas nuevo y el que ya esta listo para instalar.
+
+    El orden es por version parseada, no por nombre: 0.2.100 es mas nueva que 0.2.99 aunque
+    alfabeticamente quede antes. `conservar` es la ruta del instalador verificado en espera.
+    """
+    base = carpeta()
     try:
-        nombres = sorted(os.listdir(carpeta()))
+        nombres = os.listdir(base)
     except OSError:
         return
     import shutil
-    for grupo in ([n for n in nombres if n.startswith("respaldo-")],
-                  [n for n in nombres if n.startswith("MiPOS-Setup-") and n.endswith(".exe")]):
-        for nombre in grupo[:-1]:
-            ruta = os.path.join(carpeta(), nombre)
-            try:
-                shutil.rmtree(ruta) if os.path.isdir(ruta) else os.remove(ruta)
-            except OSError:
-                pass
+
+    def borrar(nombre):
+        ruta = os.path.join(base, nombre)
+        try:
+            shutil.rmtree(ruta) if os.path.isdir(ruta) else os.remove(ruta)
+        except OSError:
+            pass
+
+    respaldos = [(clave, n) for n in nombres if (clave := _clave_respaldo(n)) is not None]
+    if respaldos:
+        ultimo = max(respaldos)[1]
+        for _clave, nombre in respaldos:
+            if nombre != ultimo:
+                borrar(nombre)
+
+    instaladores = [(clave, n) for n in nombres if (clave := _clave_instalador(n)) is not None]
+    if instaladores:
+        quedan = {max(instaladores)[1]}
+        if conservar and os.path.dirname(os.path.abspath(conservar)) == os.path.abspath(base):
+            quedan.add(os.path.basename(conservar))
+        for _clave, nombre in instaladores:
+            if nombre not in quedan:
+                borrar(nombre)

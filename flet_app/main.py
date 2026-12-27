@@ -4663,7 +4663,11 @@ def main(page: ft.Page, restore=None, listo=None):
     resultado_act = actualizacion.resultado_anterior()
 
     def cerrar_aviso_version(e=None):
-        if resultado_act and not resultado_act.get("ok"):
+        if act_estado["fase"] == "lista":
+            # «Ahora no» tambien con la descarga lista: se esconde hasta manana y el
+            # instalador verificado queda guardado para cuando el aviso vuelva.
+            version_auto.descartar()
+        elif resultado_act and not resultado_act.get("ok"):
             actualizacion.marcar_resultado_visto()
             resultado_act["visto"] = True
         elif act_estado["fase"] in ("aviso", "error"):
@@ -4705,6 +4709,7 @@ def main(page: ft.Page, restore=None, listo=None):
                     ultimo[0] = porcentaje
                     pintar_version_desde_hilo()
             act_estado["instalador"] = actualizacion.descargar(rel, progreso=progreso)
+            version_auto.marcar_instalador_listo(act_estado["instalador"])
             act_estado.update(fase="lista", mensaje="", progreso=1.0)
         except actualizacion.ErrorActualizacion as exc:
             act_estado.update(fase="error", mensaje=str(exc))
@@ -4841,7 +4846,8 @@ def main(page: ft.Page, restore=None, listo=None):
             version_progress.visible = True
             version_update_btn.content = "Instalar ahora"
             version_update_btn.disabled = False
-            version_banner.visible = True
+            # Pospuesta con «Ahora no»: escondida hasta manana, sin perder el instalador.
+            version_banner.visible = not version_auto.pospuesta()
         elif fase == "error":
             version_banner_text.value = act_estado["mensaje"]
             version_progress.visible = False

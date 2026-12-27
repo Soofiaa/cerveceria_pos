@@ -233,6 +233,7 @@ def _pos_con_version(tmp_path, monkeypatch):
     monkeypatch.setattr(version_auto, "release", lambda: version.release_desde_datos(_release()))
     monkeypatch.setattr(version_auto, "por_avisar", lambda: "9.9.9")
     llamado[0]()
+    page._aviso_version = llamado[0]
     return page
 
 
@@ -243,6 +244,17 @@ def _boton(page, texto):
 
 def _textos_dialogo(dlg):
     return " ".join(c.value for c in _controles(dlg) if isinstance(c, ft.Text) and c.value)
+
+
+def _franja_version(page):
+    for c in _controles(page.controls[0]):
+        if not isinstance(c, ft.Container) or not isinstance(c.content, ft.Row):
+            continue
+        textos = [x.content for x in c.content.controls if isinstance(x, ft.TextButton)]
+        if "Ahora no" in textos and any(isinstance(x, ft.Text) and "actualización" in (x.value or "")
+                                        for x in c.content.controls):
+            return c
+    raise AssertionError("no se encontró la franja de actualización")
 
 
 def test_franja_ofrece_actualizar_ahora_y_ahora_no(temp_db, tmp_path, monkeypatch):
@@ -295,6 +307,72 @@ def test_con_cobro_abierto_no_se_instala(temp_db, tmp_path, monkeypatch):
     assert any("Termina el cobro" in _textos_dialogo(d) for d in _dialogs(page))
 
 
+def test_ahora_no_con_descarga_lista_esconde_sin_perder_el_instalador(temp_db, tmp_path, monkeypatch):
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    instalador = tmp_path / "actualizaciones" / "MiPOS-Setup-9.9.9.exe"
+    instalador.parent.mkdir(parents=True)
+
+    def descargar(rel, progreso=None):
+        instalador.write_bytes(b"MZ verificado")
+        return str(instalador)
+
+    monkeypatch.setattr(actualizacion, "descargar", descargar)
+    page = _pos_con_version(tmp_path, monkeypatch)
+    monkeypatch.setattr(version_auto, "por_avisar",
+                        lambda: None if actualizacion.pospuesta("9.9.9") else "9.9.9")
+    _boton(page, "Actualizar ahora").on_click(None)
+    limite = time.time() + 10
+    while time.time() < limite and not _dialogs(page):
+        time.sleep(0.05)
+    assert _franja_version(page).visible
+
+    _boton(page, "Ahora no").on_click(None)
+
+    assert actualizacion.pospuesta("9.9.9")
+    assert not _franja_version(page).visible
+    assert instalador.read_bytes() == b"MZ verificado"
+
+    # Al día siguiente el aviso vuelve y el instalador verificado sigue ahí para instalar.
+    monkeypatch.setattr(version_auto, "pospuesta", lambda ahora=None: False)
+    page._aviso_version()
+    assert _franja_version(page).visible
+    assert _boton(page, "Instalar ahora")
+    assert instalador.exists()
+
+
+def test_ahora_no_vence_al_dia_siguiente_aunque_el_programa_siga_abierto(tmp_path, monkeypatch):
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    version_auto.detener()
+    monkeypatch.setitem(version_auto._estado, "nueva", "9.9.9")
+    monkeypatch.setattr(actualizacion, "posponer",
+                        lambda v, ahora=None: datetime(2026, 12, 28, 0, 0))
+
+    version_auto.descartar()
+
+    assert version_auto.pospuesta(datetime(2026, 12, 27, 23, 59))
+    assert version_auto.por_avisar(datetime(2026, 12, 27, 23, 59)) is None
+    assert not version_auto.pospuesta(datetime(2026, 12, 28, 0, 0))
+    assert version_auto.por_avisar(datetime(2026, 12, 28, 0, 0)) == "9.9.9"
+
+
+def test_el_hilo_avisa_cuando_vence_ahora_no(monkeypatch):
+    avisos = []
+    pospuestas = [True, True]
+    monkeypatch.setattr(version, "buscar_release", lambda: {"version": "9.9.9"})
+    monkeypatch.setattr(version_auto, "_REVISAR_POSPUESTA_S", 0.01)
+    monkeypatch.setattr(version_auto, "pospuesta",
+                        lambda ahora=None: pospuestas.pop(0) if pospuestas else False)
+    version_auto.detener()
+    try:
+        version_auto.iniciar(lambda: avisos.append(1))
+        limite = time.time() + 5
+        while time.time() < limite and len(avisos) < 2:
+            time.sleep(0.01)
+    finally:
+        version_auto.detener()
+    assert len(avisos) >= 2  # version encontrada y vencimiento de la postergacion
+
+
 def test_limpieza_deja_solo_el_ultimo_respaldo(tmp_path, monkeypatch):
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
     base = tmp_path / "actualizaciones"
@@ -306,3 +384,33 @@ def test_limpieza_deja_solo_el_ultimo_respaldo(tmp_path, monkeypatch):
     actualizacion.limpiar_antiguos()
     quedan = sorted(os.listdir(base))
     assert quedan == ["MiPOS-Setup-9.9.9.exe", "respaldo-9.9.9-20260102-000000"]
+
+
+def test_limpieza_ordena_por_version_y_conserva_el_instalador_listo(tmp_path, monkeypatch):
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    base = tmp_path / "actualizaciones"
+    base.mkdir(parents=True)
+    for nombre in ("respaldo-0.2.99-20260101-000000", "respaldo-0.2.100-20260102-000000"):
+        (base / nombre).mkdir()
+        (base / nombre / "x.txt").write_text("x")
+    for nombre in ("MiPOS-Setup-0.2.99.exe", "MiPOS-Setup-0.2.100.exe"):
+        (base / nombre).write_bytes(b"MZ")
+
+    actualizacion.limpiar_antiguos()
+
+    assert sorted(os.listdir(base)) == [
+        "MiPOS-Setup-0.2.100.exe",
+        "respaldo-0.2.100-20260102-000000",
+    ]
+
+    # Aunque después aparezca uno más nuevo, el que ya está listo para instalar no se borra.
+    for nombre in ("MiPOS-Setup-0.2.98.exe", "MiPOS-Setup-0.2.99.exe"):
+        (base / nombre).write_bytes(b"MZ")
+    listo = base / "MiPOS-Setup-0.2.98.exe"
+    actualizacion.limpiar_antiguos(conservar=str(listo))
+
+    assert sorted(os.listdir(base)) == [
+        "MiPOS-Setup-0.2.100.exe",
+        "MiPOS-Setup-0.2.98.exe",
+        "respaldo-0.2.100-20260102-000000",
+    ]
