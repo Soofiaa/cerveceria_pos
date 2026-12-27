@@ -91,7 +91,8 @@ def abrir(page, colors, backend, al_cerrar=None):
              ft.Text(texto_caja, size=13, color=colors["danger"] if atencion else colors["secondary"])]
     if nueva:
         filas.append(ft.Row([
-            ft.Text(f"Hay una versión nueva: {nueva}. Un administrador la instala desde la franja "
+            ft.Text(f"Hay una versión nueva: {nueva}. Mi POS revisa si hay una versión nueva solo al "
+                    "abrir el programa. Un administrador la instala desde la franja "
                     "«Actualizar ahora» del POS; Mi POS se cierra y vuelve a abrir actualizado.",
                     size=13, color=colors["text"], expand=True),
             ft.TextButton("Ver descarga", icon=ft.Icons.OPEN_IN_NEW, height=48,

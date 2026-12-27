@@ -691,7 +691,7 @@ def start_respaldo_externo_if_needed(al_cambiar):
 
 
 def start_version_if_needed(al_cambiar):
-    """0.2.18: en todas las cajas, cada una mira por su cuenta si hay una version nueva."""
+    """En todas las cajas, cada una mira una sola vez al abrir si hay una version nueva."""
     version_auto.iniciar(al_cambiar)
 
 
@@ -4664,8 +4664,8 @@ def main(page: ft.Page, restore=None, listo=None):
 
     def cerrar_aviso_version(e=None):
         if act_estado["fase"] == "lista":
-            # «Ahora no» tambien con la descarga lista: se esconde hasta manana y el
-            # instalador verificado queda guardado para cuando el aviso vuelva.
+            # «Ahora no» tambien con la descarga lista: se esconde mientras el programa siga
+            # abierto y el instalador verificado queda guardado para la proxima apertura.
             version_auto.descartar()
         elif resultado_act and not resultado_act.get("ok"):
             actualizacion.marcar_resultado_visto()
@@ -4846,7 +4846,7 @@ def main(page: ft.Page, restore=None, listo=None):
             version_progress.visible = True
             version_update_btn.content = "Instalar ahora"
             version_update_btn.disabled = False
-            # Pospuesta con «Ahora no»: escondida hasta manana, sin perder el instalador.
+            # Pospuesta con «Ahora no»: escondida en esta apertura, sin perder el instalador.
             version_banner.visible = not version_auto.pospuesta()
         elif fase == "error":
             version_banner_text.value = act_estado["mensaje"]

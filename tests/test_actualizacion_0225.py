@@ -332,7 +332,7 @@ def test_ahora_no_con_descarga_lista_esconde_sin_perder_el_instalador(temp_db, t
     assert not _franja_version(page).visible
     assert instalador.read_bytes() == b"MZ verificado"
 
-    # Al día siguiente el aviso vuelve y el instalador verificado sigue ahí para instalar.
+    # Al reabrir, vencida la postergación, el aviso vuelve y el instalador sigue ahí.
     monkeypatch.setattr(version_auto, "pospuesta", lambda ahora=None: False)
     page._aviso_version()
     assert _franja_version(page).visible
@@ -340,7 +340,7 @@ def test_ahora_no_con_descarga_lista_esconde_sin_perder_el_instalador(temp_db, t
     assert instalador.exists()
 
 
-def test_ahora_no_vence_al_dia_siguiente_aunque_el_programa_siga_abierto(tmp_path, monkeypatch):
+def test_ahora_no_no_reaparece_al_cambiar_el_dia_con_el_programa_abierto(tmp_path, monkeypatch):
     monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
     version_auto.detener()
     monkeypatch.setitem(version_auto._estado, "nueva", "9.9.9")
@@ -351,26 +351,43 @@ def test_ahora_no_vence_al_dia_siguiente_aunque_el_programa_siga_abierto(tmp_pat
 
     assert version_auto.pospuesta(datetime(2026, 12, 27, 23, 59))
     assert version_auto.por_avisar(datetime(2026, 12, 27, 23, 59)) is None
-    assert not version_auto.pospuesta(datetime(2026, 12, 28, 0, 0))
-    assert version_auto.por_avisar(datetime(2026, 12, 28, 0, 0)) == "9.9.9"
+    # Aunque cambie el dia, con el programa abierto no vuelve a salir.
+    assert version_auto.pospuesta(datetime(2026, 12, 28, 0, 0))
+    assert version_auto.por_avisar(datetime(2026, 12, 28, 0, 0)) is None
+    version_auto.detener()
 
 
-def test_el_hilo_avisa_cuando_vence_ahora_no(monkeypatch):
-    avisos = []
-    pospuestas = [True, True]
-    monkeypatch.setattr(version, "buscar_release", lambda: {"version": "9.9.9"})
-    monkeypatch.setattr(version_auto, "_REVISAR_POSPUESTA_S", 0.01)
-    monkeypatch.setattr(version_auto, "pospuesta",
-                        lambda ahora=None: pospuestas.pop(0) if pospuestas else False)
+def test_al_reabrir_se_evalua_la_postergacion_guardada(monkeypatch):
+    consultas, avisos = [], []
+    pospuestas = [True, False]  # guardada vigente al abrir; vencida en la apertura siguiente
+
+    def buscar():
+        consultas.append(1)
+        return {"version": "9.9.9"}
+
+    monkeypatch.setattr(version, "buscar_release", buscar)
+    monkeypatch.setattr(actualizacion, "pospuesta",
+                        lambda v, ahora=None: pospuestas.pop(0) if pospuestas else False)
+    monkeypatch.setattr(version_auto, "_REVISAR_POSPUESTA_S", 0.01, raising=False)
     version_auto.detener()
     try:
         version_auto.iniciar(lambda: avisos.append(1))
-        limite = time.time() + 5
-        while time.time() < limite and len(avisos) < 2:
-            time.sleep(0.01)
+        version_auto._hilo.join(5)
+        assert not version_auto._hilo.is_alive()
+        assert consultas == [1] and version_auto.nueva() == "9.9.9"
+        assert version_auto.por_avisar() is None  # la postergacion guardada manda en esta apertura
+        version_auto.iniciar(lambda: avisos.append(1))
+        assert consultas == [1]  # sin segunda consulta mientras siga abierto
     finally:
         version_auto.detener()
-    assert len(avisos) >= 2  # version encontrada y vencimiento de la postergacion
+
+    try:  # al reabrir, con la postergacion vencida, el aviso sale normal
+        version_auto.iniciar(lambda: avisos.append(1))
+        version_auto._hilo.join(5)
+        assert not version_auto._hilo.is_alive()
+        assert consultas == [1, 1] and version_auto.por_avisar() == "9.9.9"
+    finally:
+        version_auto.detener()
 
 
 def test_limpieza_deja_solo_el_ultimo_respaldo(tmp_path, monkeypatch):
