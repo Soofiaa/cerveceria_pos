@@ -27,7 +27,9 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def _release(v="9.9.9", **cambios):
     return {"tag_name": f"v{v}", "draft": False, "prerelease": False, "html_url": "https://malo.example",
-            "assets": [{"name": f"MiPOS-Setup-{v}.exe"}], **cambios}
+            "body": "SHA256: `" + "a" * 64 + "`",
+            "assets": [{"name": f"MiPOS-Setup-{v}.exe", "size": 42_000_000,
+                        "browser_download_url": version.url_instalador(v)}], **cambios}
 
 
 class Internet:
@@ -102,7 +104,7 @@ def test_el_hilo_avisa_y_reintenta_si_fallo(monkeypatch):
         if isinstance(r, Exception):
             raise r
         return r
-    monkeypatch.setattr(version, "buscar_nueva", buscar)
+    monkeypatch.setattr(version, "buscar_release", lambda: {"version": buscar()})
     monkeypatch.setattr(version_auto, "REINTENTO_S", 0.01)
     try:
         version_auto.iniciar(avisado.set)
