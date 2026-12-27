@@ -96,22 +96,35 @@ def test_el_enlace_lo_arma_mi_pos_y_no_la_respuesta():
     assert version.enlace("9.9.9") == f"https://github.com/{version.DESCARGAS}/releases/tag/v9.9.9"
 
 
-def test_el_hilo_avisa_y_reintenta_si_fallo(monkeypatch):
-    respuestas, avisado = [version.SinRespuesta(), "9.9.9"], threading.Event()
+def test_revisa_una_sola_vez_al_abrir_y_no_reintenta_si_fallo(monkeypatch):
+    consultas, avisos = [], []
 
     def buscar():
-        r = respuestas.pop(0)
-        if isinstance(r, Exception):
-            raise r
-        return r
-    monkeypatch.setattr(version, "buscar_release", lambda: {"version": buscar()})
-    monkeypatch.setattr(version_auto, "REINTENTO_S", 0.01)
+        consultas.append(1)
+        if len(consultas) == 1:
+            raise version.SinRespuesta()
+        return {"version": "9.9.9"}
+
+    monkeypatch.setattr(version, "buscar_release", buscar)
+    monkeypatch.setattr(version_auto, "REINTENTO_S", 0.01, raising=False)
+    version_auto.detener()
     try:
-        version_auto.iniciar(avisado.set)
-        assert avisado.wait(20) and version_auto.nueva() == "9.9.9"
+        version_auto.iniciar(lambda: avisos.append(1))
+        version_auto._hilo.join(5)
+        assert not version_auto._hilo.is_alive()
+        version_auto.iniciar(lambda: avisos.append(1))  # reconstruir la pantalla no revisa de nuevo
+        threading.Event().wait(0.05)
+        assert consultas == [1] and version_auto.nueva() is None and avisos == []
     finally:
         version_auto.detener()
-    assert version_auto.nueva() is None
+
+    try:  # recien al reabrir el programa se vuelve a preguntar
+        version_auto.iniciar(lambda: avisos.append(1))
+        version_auto._hilo.join(5)
+        assert not version_auto._hilo.is_alive()
+        assert consultas == [1, 1] and version_auto.nueva() == "9.9.9" and avisos == [1]
+    finally:
+        version_auto.detener()
 
 
 # ---------- pantalla ----------

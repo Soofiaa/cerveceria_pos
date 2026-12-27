@@ -1,27 +1,26 @@
-"""Mi POS - Un hilo pregunta al abrir y dos veces al dia si hay una version nueva publicada (0.2.18).
+"""Mi POS - Un hilo pregunta una sola vez, al abrir, si hay una version nueva publicada.
 
-Sin internet no pasa nada: no avisa, no queda en el registro de errores y prueba mas tarde.
+Sin internet o sin respuesta de GitHub no pasa nada: no avisa, no queda en el registro de
+errores y no vuelve a preguntar hasta la proxima apertura del programa.
 0.2.25: guarda tambien los metadatos de la release (instalador, tamano, huella) para
-actualizar de un clic, y «Ahora no» esconde el aviso hasta el dia siguiente, por version.
+actualizar de un clic. «Ahora no» esconde el aviso mientras el programa siga abierto y se
+guarda por version hasta el dia siguiente; al reabrir se evalua esa postergacion guardada.
 """
 import threading
-import time
-from datetime import datetime
 
 from core import actualizacion, registro_errores, version
 
-CADA_S = 12 * 60 * 60
-REINTENTO_S = 30 * 60
-_REVISAR_POSPUESTA_S = 60
 HILO = "mipos-version"
 
 _candado = threading.Lock()
 _hilo = None
-_estado = {"nueva": None, "release": None, "descartada": None, "instalador_listo": None}
+_revisado = False  # una sola consulta por apertura, aunque la pantalla se reconstruya
+_estado = {"nueva": None, "release": None, "descartada": None,
+           "pospuesta_al_abrir": False, "instalador_listo": None}
 
 
 def nueva():
-    """La version nueva encontrada, o None."""
+    """La version nueva encontrada al abrir, o None."""
     return _estado["nueva"]
 
 
@@ -30,32 +29,33 @@ def release():
     return _estado["release"]
 
 
-def _descartada_vigente(v, ahora=None):
-    descartada = _estado["descartada"]
-    return bool(descartada and descartada[0] == v and descartada[1] > (ahora or datetime.now()))
-
-
 def pospuesta(ahora=None):
-    """«Ahora no» sigue vigente hoy, en esta sesion o persistido de una apertura anterior."""
+    """El aviso esta escondido en esta apertura.
+
+    La decision se toma al abrir (postergacion guardada) o al tocar «Ahora no», y no cambia
+    mientras el programa siga abierto, aunque cambie el dia. `ahora` se acepta por
+    compatibilidad con quien llama, pero no reevalua nada en esta apertura.
+    """
     v = nueva()
-    return bool(v and (_descartada_vigente(v, ahora) or actualizacion.pospuesta(v, ahora)))
+    return bool(v and (_estado["descartada"] == v or _estado["pospuesta_al_abrir"]))
 
 
 def por_avisar(ahora=None):
-    """La version nueva, salvo «Ahora no» vigente hasta el dia siguiente."""
+    """La version nueva, salvo que el aviso este escondido en esta apertura."""
     v = nueva()
     return None if not v or pospuesta(ahora) else v
 
 
 def descartar():
-    """«Ahora no»: no vuelve a salir hoy, ni reabriendo el programa; manana vuelve."""
+    """«Ahora no»: no reaparece en esta apertura y queda guardado hasta el dia siguiente."""
     v = nueva()
     if v:
-        _estado["descartada"] = (v, actualizacion.posponer(v))
+        _estado["descartada"] = v
+        actualizacion.posponer(v)
 
 
 def marcar_instalador_listo(ruta):
-    """La limpieza periodica nunca borra el instalador verificado que espera instalarse."""
+    """La limpieza de antiguos nunca borra el instalador verificado que espera instalarse."""
     _estado["instalador_listo"] = ruta
 
 
@@ -66,50 +66,47 @@ class _Hilo(threading.Thread):
         self.fin = threading.Event()
 
     def run(self):
-        pospuesta_vista = pospuesta()
-        proxima_consulta = 0.0
-        while not self.fin.is_set():
-            cambio = False
-            if time.monotonic() >= proxima_consulta:
-                espera = CADA_S
-                actualizacion.limpiar_antiguos(conservar=_estado["instalador_listo"])
-                try:
-                    rel = version.buscar_release()
-                    v = rel["version"] if rel else None
-                    if v != _estado["nueva"] and not self.fin.is_set():
-                        _estado["nueva"], _estado["release"] = v, rel
-                        cambio = True
-                except version.SinRespuesta:
-                    espera = REINTENTO_S
-                except Exception as exc:  # noqa: BLE001 - un aviso nunca puede botar el programa
-                    registro_errores.registrar("Buscar una version nueva", exc)
-                proxima_consulta = time.monotonic() + espera
-            pospuesta_ahora = pospuesta()
-            if not self.fin.is_set() and (cambio or (pospuesta_vista and not pospuesta_ahora)):
-                # Tambien al vencer un «Ahora no» de ayer con el programa abierto.
-                self.al_cambiar()
-            pospuesta_vista = pospuesta_ahora
-            # Despertar cada minuto solo para ver si vencio la postergacion; GitHub, cada 12 h.
-            self.fin.wait(max(0.01, min(_REVISAR_POSPUESTA_S,
-                                         proxima_consulta - time.monotonic())))
+        try:
+            actualizacion.limpiar_antiguos(conservar=_estado["instalador_listo"])
+        except Exception as exc:  # noqa: BLE001 - limpiar nunca puede impedir el aviso
+            registro_errores.registrar("Limpiar actualizaciones antiguas", exc)
+        try:
+            rel = version.buscar_release()
+        except version.SinRespuesta:
+            return  # sin reintento: se vuelve a preguntar recien al reabrir el programa
+        except Exception as exc:  # noqa: BLE001 - un aviso nunca puede botar el programa
+            registro_errores.registrar("Buscar una version nueva", exc)
+            return
+        if self.fin.is_set():
+            return
+        v = rel["version"] if rel else None
+        _estado["nueva"], _estado["release"] = v, rel
+        _estado["pospuesta_al_abrir"] = bool(v and actualizacion.pospuesta(v))
+        if v:
+            self.al_cambiar()
 
 
 def iniciar(al_cambiar):
-    """Un solo hilo por programa. Al reconstruir la pantalla solo cambia a quien se avisa."""
-    global _hilo
+    """Parte la unica consulta de esta apertura. Llamarlo de nuevo no vuelve a preguntar."""
+    global _hilo, _revisado
     with _candado:
-        if _hilo is None or not _hilo.is_alive():
-            _hilo = _Hilo(al_cambiar)
-            _hilo.start()
-        else:
-            _hilo.al_cambiar = al_cambiar
+        if _revisado:
+            if _hilo is not None:
+                _hilo.al_cambiar = al_cambiar
+            return
+        _revisado = True
+        _hilo = _Hilo(al_cambiar)
+        _hilo.start()
 
 
 def detener():
-    global _hilo
+    """Cierre del programa (y de las pruebas): la proxima apertura vuelve a preguntar."""
+    global _hilo, _revisado
     with _candado:
         if _hilo is not None:
             _hilo.fin.set()
             _hilo.join(timeout=20)
         _hilo = None
-        _estado.update(nueva=None, release=None, descartada=None, instalador_listo=None)
+        _revisado = False
+        _estado.update(nueva=None, release=None, descartada=None,
+                       pospuesta_al_abrir=False, instalador_listo=None)

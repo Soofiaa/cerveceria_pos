@@ -41,7 +41,7 @@ def carpeta():
     return os.path.join(os.path.dirname(core_config.CONFIG_PATH), "actualizaciones")
 
 
-# ---------- «Ahora no» hasta el dia siguiente, por version ----------
+# ---------- «Ahora no» guardado hasta el dia siguiente, por version ----------
 def _ruta_avisos():
     return os.path.join(os.path.dirname(core_config.CONFIG_PATH), "actualizacion.json")
 
@@ -56,7 +56,11 @@ def _leer_avisos():
 
 
 def posponer(v, ahora=None):
-    """«Ahora no»: esconde el aviso de esta version hasta el dia siguiente. Devuelve hasta cuando."""
+    """Guarda «Ahora no» de esta version hasta el dia siguiente. Devuelve hasta cuando.
+
+    En la apertura en curso lo esconde version_auto aunque cambie el dia; esta fecha se
+    evalua recien al reabrir el programa.
+    """
     ahora = ahora or datetime.now()
     hasta = datetime.combine(ahora.date() + timedelta(days=1), time.min)
     datos = _leer_avisos()
