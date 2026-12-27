@@ -11,7 +11,12 @@ instalador.
    Windows.
 3. A mano, en *Actions › Instalador Windows*, se construye el instalador y se publica como `vX.Y.Z`.
 4. El local lo descarga sin cuenta de GitHub, porque el repositorio es público. Desde la 0.2.18 cada caja pregunta al
-   abrir, y cada 12 horas, si hay uno más nuevo.
+   abrir, y cada 12 horas, si hay uno más nuevo. Desde la 0.2.25, un administrador toca «Actualizar ahora» en la
+   franja del POS: Mi POS descarga el instalador, verifica su huella SHA256 contra la publicada en la release,
+   pide confirmación, se cierra, instala en silencio con un ayudante fuera de la carpeta del programa (con
+   respaldo del programa y de los datos, y vuelta a la versión anterior si algo falla) y reabre actualizado.
+   Una caja adicional solo se actualiza si la Caja 1 ya tiene esa versión. Nada se descarga ni se instala sin
+   clic y confirmación. El instalador sigue sin firma digital: Windows puede mostrar SmartScreen.
 
 La versión se cambia en dos lugares, `pyproject.toml` y `core/version.py`; una prueba falla si no coinciden.
 

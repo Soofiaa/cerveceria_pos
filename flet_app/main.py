@@ -41,7 +41,7 @@ import flet as ft
 # Reutilizar core/ del repo (el padre de flet_app/).
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core import cola_ventas, copia_caja1, db_manager, registro_errores, respaldo_externo  # noqa: E402
+from core import actualizacion, cola_ventas, copia_caja1, db_manager, registro_errores, respaldo_externo  # noqa: E402
 from core import config as core_config  # noqa: E402
 from core import dte_service as core_dte  # noqa: E402
 from core import licencia as core_licencia  # noqa: E402
@@ -4655,36 +4655,217 @@ def main(page: ft.Page, restore=None, listo=None):
         resp_banner_text.value = "" if backend.is_remote else respaldo_externo.aviso()
         resp_banner.visible = bool(resp_banner_text.value)
 
-    # 0.2.18: hay una version nueva publicada. Se cierra con «Ahora no» y vuelve a salir al abrir el programa.
+    # 0.2.25: hay una version nueva publicada y se actualiza de un clic. La franja no frena la
+    # venta: descargar corre en otro hilo, instalar pide confirmacion y solo lo hace un admin.
     version_banner_text = ft.Text("", color=TEXT, size=13, expand=True)
+    version_progress = ft.ProgressBar(value=0, width=170, color=PRIMARY, visible=False)
+    act_estado = {"fase": "aviso", "mensaje": "", "progreso": 0.0, "instalador": None, "release": None}
+    resultado_act = actualizacion.resultado_anterior()
 
     def cerrar_aviso_version(e=None):
-        version_auto.descartar()
+        if resultado_act and not resultado_act.get("ok"):
+            actualizacion.marcar_resultado_visto()
+            resultado_act["visto"] = True
+        elif act_estado["fase"] in ("aviso", "error"):
+            version_auto.descartar()
+            act_estado.update(fase="aviso", mensaje="")
         paint_version()
         page.update()
 
+    def cobro_en_curso():
+        """Cobrar, cobrar subcuenta, dividir o fiar abiertos: no se instala encima de eso."""
+        titulos = {"Cobrar", "Cobrar subcuenta", "Dividir cuenta", "Dejar fiado"}
+        return any(isinstance(c, ft.AlertDialog) and c.open
+                   and getattr(c.title, "value", None) in titulos for c in page.overlay)
+
+    def pintar_version_desde_hilo():
+        async def pintar():
+            paint_version()
+            page.update()
+        page.run_task(pintar)
+
+    def descargar_actualizacion():
+        """En un hilo: orden entre cajas, descarga verificada y aviso. La venta sigue."""
+        try:
+            rel = act_estado["release"] or version_auto.release() or version.buscar_release()
+            if not rel:
+                raise actualizacion.ErrorActualizacion(
+                    "Ya no se encontró la actualización publicada. Inténtalo más tarde.")
+            act_estado["release"] = rel
+            ok, mensaje = actualizacion.revisar_orden(backend, rel["version"])
+            if not ok:
+                raise actualizacion.ErrorActualizacion(mensaje)
+
+            ultimo = [-1]
+
+            def progreso(hecho, total):
+                porcentaje = int(100 * hecho / total) if total else 0
+                act_estado["progreso"] = hecho / total if total else 0
+                if porcentaje != ultimo[0]:  # repintar por porcentaje, no por pedazo
+                    ultimo[0] = porcentaje
+                    pintar_version_desde_hilo()
+            act_estado["instalador"] = actualizacion.descargar(rel, progreso=progreso)
+            act_estado.update(fase="lista", mensaje="", progreso=1.0)
+        except actualizacion.ErrorActualizacion as exc:
+            act_estado.update(fase="error", mensaje=str(exc))
+        except version.SinRespuesta:
+            act_estado.update(fase="error", mensaje="No se pudo descargar por la conexión. "
+                                                    "Puedes seguir vendiendo e intentarlo de nuevo.")
+        except Exception as exc:  # noqa: BLE001 - actualizar nunca puede botar la venta
+            registro_errores.registrar("Actualizar Mi POS", exc)
+            act_estado.update(fase="error", mensaje="No se pudo preparar la actualización. "
+                                                    "Inténtalo de nuevo o pide ayuda a soporte.")
+        pintar_version_desde_hilo()
+        if act_estado["fase"] == "lista":
+            async def confirmar_si_se_puede():
+                if not any_dialog_open():
+                    confirmar_instalar()
+            page.run_task(confirmar_si_se_puede)
+
+    def tocar_actualizar(e=None):
+        if act_estado["fase"] == "descargando":
+            return
+        if not core_session.es_admin():
+            show_message("Solo un administrador puede actualizar Mi POS. Usa «Cambiar usuario» "
+                         "para que entre con su PIN y toque «Actualizar ahora».", 440)
+            return
+        if act_estado["fase"] == "lista":
+            confirmar_instalar()
+            return
+        act_estado.update(fase="descargando", mensaje="", progreso=0.0)
+        paint_version()
+        page.update()
+        threading.Thread(target=descargar_actualizacion, name="mipos-actualizar", daemon=True).start()
+
+    def confirmar_instalar():
+        rel = act_estado["release"] or {}
+        if cobro_en_curso():
+            show_message("Termina el cobro que está abierto y después toca «Instalar ahora». "
+                         "La actualización ya quedó descargada.", 440)
+            return
+        dlg = ft.AlertDialog(
+            modal=True, title=ft.Text("Actualizar Mi POS", color=TEXT), bgcolor=WHITE,
+            content=ft.Text(f"Mi POS se cerrará y volverá a abrir actualizado a la {rel.get('version', '')}. "
+                            "Los tickets abiertos quedan guardados y tus datos no se borran.", color=TEXT, width=420),
+            actions=[
+                ft.TextButton("Ahora no", autofocus=True, on_click=lambda e: close_dialog(dlg),
+                              style=ft.ButtonStyle(color=PRIMARY)),
+                ft.FilledButton("Actualizar ahora", style=_state_style(PRIMARY, PRIMARY_TEXT),
+                                on_click=lambda e: instalar_actualizacion(dlg)),
+            ])
+        open_dialog(dlg)
+
+    def instalar_actualizacion(dlg):
+        if not core_session.es_admin():
+            close_dialog(dlg)
+            show_message("Solo un administrador puede actualizar Mi POS.", 440)
+            return
+        if cobro_en_curso():
+            close_dialog(dlg)
+            show_message("Termina el cobro que está abierto y después toca «Instalar ahora».", 440)
+            return
+        rel = act_estado["release"]
+        programa = actualizacion.programa_instalado()
+        if not programa:
+            close_dialog(dlg)
+            show_message("Esta copia de Mi POS no está instalada como programa, así que no se puede "
+                         "actualizar sola. Descarga el instalador desde la página de descargas.", 440)
+            return
+        ok, mensaje = actualizacion.revisar_orden(backend, rel["version"])
+        if not ok:
+            close_dialog(dlg)
+            act_estado.update(fase="error", mensaje=mensaje)
+            paint_version()
+            page.update()
+            return
+        try:
+            script, plan_ruta, _plan = actualizacion.preparar_ayudante(rel, act_estado["instalador"], programa)
+            actualizacion.lanzar_ayudante(script, plan_ruta)
+        except Exception as exc:  # noqa: BLE001
+            registro_errores.registrar("Partir el ayudante de actualizacion", exc)
+            close_dialog(dlg)
+            show_message("No se pudo partir la actualización. Mi POS sigue como estaba; "
+                         "inténtalo de nuevo o pide ayuda a soporte.", 440)
+            return
+        close_dialog(dlg)
+        act_estado.update(fase="instalando", mensaje="Actualizando Mi POS… se cerrará y volverá a abrir solo.")
+        paint_version()
+        page.update()
+        # El ayudante espera este cierre. Si la ventana no se cierra sola, se sale igual:
+        # los tickets ya estan guardados en la base.
+        threading.Timer(6, lambda: os._exit(0)).start()
+
+        async def cerrar_programa():
+            await asyncio.sleep(0.6)
+            try:
+                await page.window.destroy()
+            except Exception:
+                os._exit(0)
+        page.run_task(cerrar_programa)
+
+    version_update_btn = ft.TextButton("Actualizar ahora", style=ft.ButtonStyle(color=PRIMARY),
+                                       on_click=tocar_actualizar)
     version_banner = ft.Container(
         content=ft.Row([ft.Icon(ft.Icons.SYSTEM_UPDATE, color=PRIMARY, size=20), version_banner_text,
-                        ft.TextButton("Ver descarga", style=ft.ButtonStyle(color=PRIMARY),
-                                      on_click=lambda e: webbrowser.open(version.enlace(version_auto.nueva()))),
-                        ft.TextButton("Ahora no", style=ft.ButtonStyle(color=PRIMARY), on_click=cerrar_aviso_version)],
+                        version_progress, version_update_btn,
+                        ft.TextButton("Ahora no", style=ft.ButtonStyle(color=PRIMARY),
+                                      on_click=cerrar_aviso_version)],
                        spacing=8),
         bgcolor=SURFACE2, padding=ft.Padding.symmetric(horizontal=16, vertical=0), visible=False,
     )
 
     def paint_version():
+        fase = act_estado["fase"]
+        if resultado_act and not resultado_act.get("ok") and not resultado_act.get("visto") and fase == "aviso":
+            version_banner_text.value = resultado_act.get("mensaje") or "La actualización no resultó."
+            version_progress.visible = False
+            version_update_btn.visible = False
+            version_banner.visible = True
+            return
+        version_update_btn.visible = True
         v = version_auto.por_avisar()
-        version_banner_text.value = (f"Hay una versión nueva de Mi POS: {v} (esta caja tiene la {version.VERSION}). "
-                                     "Puedes seguir vendiendo." if v else "")
-        version_banner.visible = bool(v)
+        rel = act_estado["release"] or version_auto.release() or {}
+        destino = rel.get("version") or v
+        if fase == "descargando":
+            version_banner_text.value = (f"Descargando la actualización {destino or ''}… "
+                                         "Puedes seguir vendiendo.")
+            version_progress.value = act_estado["progreso"]
+            version_progress.visible = True
+            version_update_btn.content = "Descargando…"
+            version_update_btn.disabled = True
+            version_banner.visible = True
+        elif fase == "lista":
+            version_banner_text.value = (f"La actualización {destino or ''} ya está descargada y verificada. "
+                                         "Puedes seguir vendiendo hasta que la instales.")
+            version_progress.value = 1
+            version_progress.visible = True
+            version_update_btn.content = "Instalar ahora"
+            version_update_btn.disabled = False
+            version_banner.visible = True
+        elif fase == "error":
+            version_banner_text.value = act_estado["mensaje"]
+            version_progress.visible = False
+            version_update_btn.content = "Reintentar"
+            version_update_btn.disabled = False
+            version_banner.visible = True
+        elif fase == "instalando":
+            version_banner_text.value = act_estado["mensaje"]
+            version_progress.visible = False
+            version_update_btn.disabled = True
+            version_banner.visible = True
+        elif v:
+            version_banner_text.value = (f"Hay una versión nueva de Mi POS: {v} (esta caja tiene la "
+                                         f"{version.VERSION}). Puedes seguir vendiendo.")
+            version_progress.visible = False
+            version_update_btn.content = "Actualizar ahora"
+            version_update_btn.disabled = False
+            version_banner.visible = True
+        else:
+            version_banner.visible = False
 
     def version_lista():
         """Corre en el hilo que busca versiones: la pantalla se toca solo desde el suyo."""
-        async def pintar():
-            paint_version()
-            page.update()
-
-        page.run_task(pintar)
+        pintar_version_desde_hilo()
 
     def respaldo_externo_listo():
         """Termino una copia (bien o mal). Corre en el hilo del respaldo: la pantalla se toca solo desde el suyo."""

@@ -1,10 +1,12 @@
 """Mi POS - Un hilo pregunta al abrir y dos veces al dia si hay una version nueva publicada (0.2.18).
 
 Sin internet no pasa nada: no avisa, no queda en el registro de errores y prueba mas tarde.
+0.2.25: guarda tambien los metadatos de la release (instalador, tamano, huella) para
+actualizar de un clic, y «Ahora no» esconde el aviso hasta el dia siguiente, por version.
 """
 import threading
 
-from core import registro_errores, version
+from core import actualizacion, registro_errores, version
 
 CADA_S = 12 * 60 * 60
 REINTENTO_S = 30 * 60
@@ -12,7 +14,7 @@ HILO = "mipos-version"
 
 _candado = threading.Lock()
 _hilo = None
-_estado = {"nueva": None, "descartada": None}
+_estado = {"nueva": None, "release": None, "descartada": None}
 
 
 def nueva():
@@ -20,14 +22,24 @@ def nueva():
     return _estado["nueva"]
 
 
+def release():
+    """Metadatos de la version nueva (instalador, tamano, huella, url), o None."""
+    return _estado["release"]
+
+
 def por_avisar():
-    """La version nueva, salvo que ya hayan tocado «Ahora no» desde que se abrio el programa."""
+    """La version nueva, salvo «Ahora no» en esta sesion o pospuesta hasta manana."""
     v = nueva()
-    return None if v == _estado["descartada"] else v
+    if not v or v == _estado["descartada"] or actualizacion.pospuesta(v):
+        return None
+    return v
 
 
 def descartar():
+    """«Ahora no»: no vuelve a salir hoy, ni reabriendo el programa."""
     _estado["descartada"] = nueva()
+    if nueva():
+        actualizacion.posponer(nueva())
 
 
 class _Hilo(threading.Thread):
@@ -39,10 +51,12 @@ class _Hilo(threading.Thread):
     def run(self):
         while not self.fin.is_set():
             espera = CADA_S
+            actualizacion.limpiar_antiguos()
             try:
-                v = version.buscar_nueva()
+                rel = version.buscar_release()
+                v = rel["version"] if rel else None
                 if v != _estado["nueva"] and not self.fin.is_set():
-                    _estado["nueva"] = v
+                    _estado["nueva"], _estado["release"] = v, rel
                     self.al_cambiar()
             except version.SinRespuesta:
                 espera = REINTENTO_S
@@ -69,4 +83,4 @@ def detener():
             _hilo.fin.set()
             _hilo.join(timeout=20)
         _hilo = None
-        _estado.update(nueva=None, descartada=None)
+        _estado.update(nueva=None, release=None, descartada=None)
