@@ -10,7 +10,7 @@ from core.compras_service import mover_stock
 
 MOTIVO_CSV = "Importación de productos (CSV)"
 CSV_HEADER = ["Nombre", "PrecioVenta", "PrecioCompra", "CodigoBarras", "Stock", "StockMinimo", "Categoria", "Activo",
-              "ModoVenta", "LlevarInventario"]
+              "ModoVenta", "LlevarInventario", "CodigoCorto"]
 
 
 def products_csv_text() -> str:
@@ -40,7 +40,8 @@ def products_csv_text() -> str:
                    COALESCE(c.name, ''),
                    COALESCE(p.is_active, 1),
                    COALESCE(p.sale_mode, 'unidad'),
-                   COALESCE(p.lleva_inventario, 1)
+                   COALESCE(p.lleva_inventario, 1),
+                   COALESCE(p.codigo_corto, '')
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             ORDER BY p.name COLLATE NOCASE
@@ -51,7 +52,7 @@ def products_csv_text() -> str:
     writer = csv.writer(salida, delimiter=";")
     writer.writerow(CSV_HEADER)
     for (name, sale_price, purchase_price, barcode, stock, min_stock, category,
-         is_active, sale_mode, lleva) in rows:
+         is_active, sale_mode, lleva, codigo_corto) in rows:
         writer.writerow([
             name or "",
             int(sale_price or 0),
@@ -63,6 +64,7 @@ def products_csv_text() -> str:
             1 if is_active else 0,
             sale_mode or "unidad",
             1 if lleva else 0,
+            codigo_corto or "",
         ])
     return salida.getvalue()
 
@@ -95,9 +97,10 @@ _ALIAS = {
     "modoventa": "mode", "modo": "mode", "sevende": "mode",
     "llevarinventario": "lleva_inventario", "inventario": "lleva_inventario",
     "coninventario": "lleva_inventario",
+    "codigocorto": "codigo_corto", "atajo": "codigo_corto",
 }
 _POSICION = ["name", "sale", "purchase", "barcode", "stock", "min_stock",
-             "category", "active", "mode", "lleva_inventario"]
+             "category", "active", "mode", "lleva_inventario", "codigo_corto"]
 
 
 def _norm_header(valor):
@@ -228,6 +231,13 @@ def analizar_importacion(rows, user_id=None):
                         raise ValueError(f"{etiqueta} no puede ser negativo.")
                     datos[campo] = valor
                 datos["barcode"] = _texto(celda(row, "barcode"))
+                from core.product_service import normalizar_codigo_corto
+                datos["codigo_corto"] = normalizar_codigo_corto(
+                    _texto(celda(row, "codigo_corto")))
+                if datos["barcode"] and datos["codigo_corto"] and \
+                        datos["barcode"].casefold() == datos["codigo_corto"].casefold():
+                    raise ValueError(
+                        "El código corto no puede ser igual al código de barras del mismo producto.")
                 datos["category"] = _texto(celda(row, "category"))
                 activo = _texto(celda(row, "active"))
                 if activo is None:
@@ -251,16 +261,20 @@ def analizar_importacion(rows, user_id=None):
                     raise ValueError(f"LlevarInventario no se entiende: «{lleva}» (usa 1 o 0).")
 
                 clave_nombre = nombre.lower()
-                # 0.2.13: «HUE» y «hue» son el mismo código también al importar.
-                clave_codigo = datos["barcode"].lower() if datos["barcode"] else None
-                if clave_codigo and clave_codigo in vistos_codigo:
-                    raise ValueError(f"Código repetido en el archivo (fila {vistos_codigo[clave_codigo]}).")
+                # «HUE» y «hue» son el mismo código también al importar, y el
+                # código corto comparte espacio con el código de barras.
+                claves_codigo = [c.lower() for c in
+                                 (datos["barcode"], datos["codigo_corto"]) if c]
+                for clave_codigo in claves_codigo:
+                    if clave_codigo in vistos_codigo:
+                        raise ValueError(
+                            f"Código repetido en el archivo (fila {vistos_codigo[clave_codigo]}).")
                 # Nombre repetido con códigos distintos = productos distintos
                 # (planilla real del supermercado: 116 nombres así). Solo es
                 # duplicado si falta el código en alguna de las dos filas.
                 if clave_nombre in vistos_nombre:
                     fila_previa, codigo_previo = vistos_nombre[clave_nombre]
-                    if not datos["barcode"] or not codigo_previo:
+                    if not claves_codigo or not codigo_previo:
                         raise ValueError(f"Nombre repetido en el archivo (fila {fila_previa}).")
 
                 por_codigo = por_nombre = None
@@ -269,14 +283,26 @@ def analizar_importacion(rows, user_id=None):
                                     "ORDER BY is_active DESC, id LIMIT 1",
                                     (datos["barcode"],)).fetchone()
                     por_codigo = r[0] if r else None
-                r = cur.execute("SELECT id, barcode FROM products WHERE name=? COLLATE NOCASE",
+                if datos["codigo_corto"]:
+                    r = cur.execute("SELECT id FROM products WHERE codigo_corto=? COLLATE NOCASE "
+                                    "ORDER BY is_active DESC, id LIMIT 1",
+                                    (datos["codigo_corto"],)).fetchone()
+                    por_corto = r[0] if r else None
+                    if por_codigo and por_corto and por_codigo != por_corto:
+                        raise ValueError("El código de barras es de un producto y el código corto de otro; "
+                                         "corrige la fila para no pisar ninguno.")
+                    por_codigo = por_codigo or por_corto
+                r = cur.execute("SELECT id, barcode, codigo_corto FROM products WHERE name=? COLLATE NOCASE",
                                 (nombre,)).fetchall()
-                if datos["barcode"]:
+                if claves_codigo:
                     # Con código manda el código: un producto de igual nombre
                     # con otro código es otro producto, no se pisa. Solo se
-                    # adopta el de igual nombre si todavía no tiene código.
-                    sin_codigo = [x for x in r if not (x[1] or "").strip()]
-                    por_nombre = sin_codigo[0][0] if len(sin_codigo) == 1 else None
+                    # adopta el de igual nombre si todavía no tiene códigos
+                    # que choquen con los de la fila.
+                    adoptables = [x for x in r
+                                  if (not datos["barcode"] or not (x[1] or "").strip())
+                                  and (not datos["codigo_corto"] or not (x[2] or "").strip())]
+                    por_nombre = adoptables[0][0] if len(adoptables) == 1 else None
                 else:
                     if len(r) > 1:
                         raise ValueError("Hay más de un producto con ese nombre; usa su código de barras.")
@@ -287,13 +313,25 @@ def analizar_importacion(rows, user_id=None):
                 if por_codigo and por_nombre and por_codigo != por_nombre:
                     raise ValueError("El nombre es de un producto y el código de otro; "
                                      "corrige la fila para no pisar ninguno.")
+                # Colisión cruzada con otro producto activo: el código de
+                # barras de la fila no puede ser el corto de otro, ni al revés.
+                destino = por_codigo or por_nombre
+                for codigo in claves_codigo:
+                    choque = cur.execute(
+                        "SELECT id FROM products WHERE is_active=1 AND "
+                        "(barcode=? COLLATE NOCASE OR codigo_corto=? COLLATE NOCASE) LIMIT 1",
+                        (codigo, codigo)).fetchone()
+                    if choque and choque[0] != destino:
+                        raise ValueError(
+                            f"El código {codigo.upper()} ya lo usa otro producto activo.")
                 datos["product_id"] = por_codigo or por_nombre
                 if not datos["product_id"] and datos["sale"] is None:
                     raise ValueError("Producto nuevo sin precio de venta; "
                                      "revisa que las columnas estén separadas por ; o sea Excel.")
-                if datos["barcode"]:
+                for clave_codigo in claves_codigo:
                     vistos_codigo[clave_codigo] = n
-                vistos_nombre.setdefault(clave_nombre, (n, datos["barcode"]))
+                vistos_nombre.setdefault(
+                    clave_nombre, (n, datos["barcode"] or datos["codigo_corto"]))
                 if not inventario and (datos["stock"] is not None or datos["min_stock"] is not None):
                     datos["stock"] = datos["min_stock"] = None
                     datos["nota"] = "Stock ignorado: inventario apagado."
@@ -349,7 +387,8 @@ def aplicar_importacion(rows, respaldo=True, user_id=None, progreso=None):
             if d["product_id"]:
                 sets, values = ["name = ?"], [d["name"]]
                 for columna, campo in (("sale_price", "sale"), ("purchase_price", "purchase"),
-                                       ("barcode", "barcode"), ("min_stock", "min_stock"),
+                                       ("barcode", "barcode"), ("codigo_corto", "codigo_corto"),
+                                       ("min_stock", "min_stock"),
                                        ("is_active", "active"), ("sale_mode", "mode"),
                                        ("lleva_inventario", "lleva_inventario")):
                     if d[campo] is not None:  # celda vacía no pisa el valor actual
@@ -377,13 +416,14 @@ def aplicar_importacion(rows, respaldo=True, user_id=None, progreso=None):
                 lleva_nuevo = 1 if d["lleva_inventario"] is None else d["lleva_inventario"]
                 cur.execute("""
                     INSERT INTO products (name, sale_price, purchase_price, barcode, stock,
-                                          min_stock, category_id, is_active, sale_mode, lleva_inventario)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                          min_stock, category_id, is_active, sale_mode, lleva_inventario,
+                                          codigo_corto)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (d["name"], d["sale"], d["purchase"] or 0, d["barcode"],
                       (d["stock"] or 0) if not lleva_nuevo else 0,
                       d["min_stock"] or 0, category_id,
                       1 if d["active"] is None else d["active"], d["mode"] or "unidad",
-                      lleva_nuevo))
+                      lleva_nuevo, d.get("codigo_corto")))
                 if d["stock"] and lleva_nuevo:
                     mover_stock(cur, cur.lastrowid, d["stock"], "ajuste",
                                 quien["id"], motivo=MOTIVO_CSV)

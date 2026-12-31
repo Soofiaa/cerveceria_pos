@@ -1,4 +1,4 @@
-"""Diseño de la etiqueta: nombre arriba y precio abajo, los dos grandes, sin código. Al pie, la fecha.
+"""Diseño de la etiqueta: código corto arriba si existe, nombre y precio grandes. Al pie, la fecha.
 
 Un solo cálculo (en milímetros) para la vista previa, el PDF y la impresión directa: por eso los tres
 muestran lo mismo. Las letras se miden como Helvetica, que calza con la Arial de Windows.
@@ -115,19 +115,25 @@ def disenar(et, ancho, alto):
     sitio = util / 2 - 1 if fecha else util
     dep = min(3.6 * k, sitio / ancho_texto(deposito, False)) if deposito else 0
     pie = max(dep, mf) * ALTO_LINEA
-    libre = alto - 2 * pad - pie
+    corto = (et.get("codigo_corto") or "").strip().upper()
+    texto_corto = f"#{corto}" if corto else None
+    mm_corto = min(4.2 * k, util / 3 / ancho_texto(texto_corto)) if texto_corto else 0
+    alto_corto = mm_corto * ALTO_LINEA + 0.8 * k if texto_corto else 0
+    libre = alto - 2 * pad - pie - alto_corto
     for _ in range(2):  # si el nombre quedó chico, el precio baja y le deja más lugar
         espacio = libre - precio - k
         nombre, lineas = _nombre_que_cabe(et["nombre"], util, espacio, min(_NOMBRE * k, _NOMBRE_MAX * precio))
         if precio <= _PRECIO_MAX * nombre:
             break
         precio = _PRECIO_MAX * nombre
-    out, y = [], pad + (libre - precio - k - len(lineas) * ALTO_LINEA * nombre) / 2
+    out, y = [], pad + alto_corto + (libre - precio - k - len(lineas) * ALTO_LINEA * nombre) / 2
 
     def linea(parte, texto, mm, base, negrita=True, x=None):
         w = ancho_texto(texto, negrita) * mm
         out.append({"parte": parte, "texto": texto, "negrita": negrita, "mm": mm, "ancho": w,
                     "x": (ancho - w) / 2 if x is None else x, "base": base})
+    if texto_corto:
+        linea("codigo_corto", texto_corto, mm_corto, pad + ASCENSO * mm_corto, x=pad)
     for texto in lineas:
         linea("nombre", texto, nombre, y + ASCENSO * nombre)
         y += ALTO_LINEA * nombre

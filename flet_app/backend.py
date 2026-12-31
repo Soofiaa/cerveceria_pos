@@ -88,6 +88,7 @@ class LocalBackend:
     resumen_stock_bajo = staticmethod(ps.resumen_stock_bajo)
     list_categories = staticmethod(cats.list_categories)
     find_product_by_exact_code_or_name = staticmethod(ps.find_product_by_exact_code_or_name)
+    buscar_productos = staticmethod(ps.buscar_productos)
     get_product = staticmethod(ps.get_product)
     get_products = staticmethod(ps.get_products)
     shopping_list = staticmethod(ps.shopping_list)

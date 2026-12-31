@@ -1,4 +1,5 @@
 # core/product_service.py
+import re
 import sqlite3
 from typing import List, Dict, Optional, Any, Tuple
 from core import db_manager
@@ -10,6 +11,10 @@ from core.venta_peso import norm_sale_mode
 from core.compras_service import mover_stock
 
 MSG_BARCODE_DUPLICADO = "Ya existe un producto con ese código de barras."
+MSG_CODIGO_CORTO_DUPLICADO = "Ya existe un producto con ese código corto."
+MSG_CODIGO_CORTO_INVALIDO = (
+    "El código corto debe tener entre 2 y 8 letras o números, "
+    "sin espacios ni tildes. Por ejemplo: HUE.")
 MOTIVO_ALTA = "Stock inicial al crear el producto"
 MOTIVO_EDICION = "Stock editado a mano en el producto"
 
@@ -20,17 +25,55 @@ def _norm_barcode(barcode):
     return barcode or None
 
 
+def normalizar_codigo_corto(codigo_corto):
+    """Código corto guardado sin «#», en mayúsculas; vacío -> None."""
+    codigo = str(codigo_corto).strip() if codigo_corto is not None else ""
+    if not codigo:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9]{2,8}", codigo):
+        raise ValueError(MSG_CODIGO_CORTO_INVALIDO)
+    return codigo.upper()
+
+
+def _exigir_codigos_libres(cur, barcode, codigo_corto, excluir_id=None):
+    """Ningún código activo puede repetirse, ni cruzado entre campos.
+
+    «HUE» y «hue» son el mismo código. Si el código corto de un producto
+    chocara con el código de barras de otro, al escribirlo no se sabría cuál
+    agregar; por eso ambos campos comparten el mismo espacio de códigos.
+    """
+    barcode = _norm_barcode(barcode)
+    codigo_corto = normalizar_codigo_corto(codigo_corto)
+    if barcode and codigo_corto and barcode.casefold() == codigo_corto.casefold():
+        raise ValueError(
+            "El código corto no puede ser igual al código de barras del mismo producto.")
+    excluir = int(excluir_id or 0)
+    if barcode:
+        row = cur.execute(
+            "SELECT barcode, codigo_corto FROM products WHERE is_active=1 AND id != ? AND "
+            "(barcode=? COLLATE NOCASE OR codigo_corto=? COLLATE NOCASE) LIMIT 1",
+            (excluir, barcode, barcode)).fetchone()
+        if row:
+            if row[1] and row[1].casefold() == barcode.casefold() and not (
+                    row[0] and row[0].casefold() == barcode.casefold()):
+                raise ValueError(
+                    "Ese código de barras ya es el código corto de otro producto.")
+            raise ValueError(MSG_BARCODE_DUPLICADO)
+    if codigo_corto:
+        row = cur.execute(
+            "SELECT barcode, codigo_corto FROM products WHERE is_active=1 AND id != ? AND "
+            "(codigo_corto=? COLLATE NOCASE OR barcode=? COLLATE NOCASE) LIMIT 1",
+            (excluir, codigo_corto, codigo_corto)).fetchone()
+        if row:
+            if row[0] and row[0].casefold() == codigo_corto.casefold() and not (
+                    row[1] and row[1].casefold() == codigo_corto.casefold()):
+                raise ValueError(
+                    "Ese código corto ya es el código de barras de otro producto.")
+            raise ValueError(MSG_CODIGO_CORTO_DUPLICADO)
+
+
 def _exigir_barcode_libre(cur, barcode, excluir_id=None):
-    """0.2.13: «HUE» y «hue» son el mismo código; no pueden coexistir dos
-    productos activos cuyos códigos solo difieran en mayúsculas, porque al
-    escribir «hue» no se sabría cuál agregar."""
-    if not barcode:
-        return
-    row = cur.execute(
-        "SELECT id FROM products WHERE barcode=? COLLATE NOCASE AND is_active=1 AND id != ?",
-        (barcode, int(excluir_id or 0))).fetchone()
-    if row:
-        raise ValueError(MSG_BARCODE_DUPLICADO)
+    _exigir_codigos_libres(cur, barcode, None, excluir_id=excluir_id)
 
 
 def create_product(
@@ -44,6 +87,7 @@ def create_product(
     sale_mode: str = "unidad",
     es_pack: bool = False,
     lleva_inventario: bool = True,
+    codigo_corto: Optional[str] = None,
 ) -> int:
     """Crea un producto. Fase AE: con sale_mode='peso', sale_price y
     purchase_price son por kilo y stock/min_stock van en gramos enteros.
@@ -60,22 +104,25 @@ def create_product(
     if not core_config.inventario_enabled():
         stock = min_stock = 0  # Fase AN: sin inventario el producto nuevo parte en 0
 
+    barcode = _norm_barcode(barcode)
+    codigo_corto = normalizar_codigo_corto(codigo_corto)
     with get_conn() as con:
         cur = con.cursor()
-        _exigir_barcode_libre(cur, _norm_barcode(barcode))
+        cur.execute("BEGIN IMMEDIATE")
+        _exigir_codigos_libres(cur, barcode, codigo_corto)
         try:
             cur.execute("""
                 INSERT INTO products (name, sale_price, purchase_price, barcode, stock, min_stock, category_id,
-                                      sale_mode, es_pack, lleva_inventario)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (name.strip(), int(sale_price), int(purchase_price), _norm_barcode(barcode),
+                                      sale_mode, es_pack, lleva_inventario, codigo_corto)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (name.strip(), int(sale_price), int(purchase_price), barcode,
                   # Sin inventario el stock inicial queda guardado sin kardex:
                   # al encenderlo parte de ahí.
                   int(stock) if not lleva_inventario else 0,
                   int(min_stock), category_id, sale_mode, 1 if es_pack else 0,
-                  1 if lleva_inventario else 0))
+                  1 if lleva_inventario else 0, codigo_corto))
         except sqlite3.IntegrityError:
-            raise ValueError(MSG_BARCODE_DUPLICADO)
+            raise ValueError(MSG_CODIGO_CORTO_DUPLICADO if codigo_corto else MSG_BARCODE_DUPLICADO)
         pid = cur.lastrowid
         if int(stock) and lleva_inventario:
             mover_stock(cur, pid, int(stock), "ajuste", session.user_id(), motivo=MOTIVO_ALTA)
@@ -90,7 +137,7 @@ def update_product(product_id: int, **fields) -> int:
         return 0
 
     allowed = {"name", "sale_price", "purchase_price", "barcode", "stock", "min_stock", "category_id", "sale_mode",
-               "envase_tipo_id", "envase_cantidad", "es_pack", "lleva_inventario"}
+               "envase_tipo_id", "envase_cantidad", "es_pack", "lleva_inventario", "codigo_corto"}
     if not core_config.inventario_enabled():
         allowed -= {"stock", "min_stock"}  # Fase AN: se ignoran y quedan los valores guardados
     sets, values = [], []
@@ -104,6 +151,8 @@ def update_product(product_id: int, **fields) -> int:
                 raise ValueError("Los precios y el stock no pueden ser negativos.")
         if k == "barcode":
             v = _norm_barcode(v)
+        if k == "codigo_corto":
+            v = normalizar_codigo_corto(v)
         if k == "sale_mode":
             v = norm_sale_mode(v)
         if k == "lleva_inventario":
@@ -124,7 +173,7 @@ def update_product(product_id: int, **fields) -> int:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("BEGIN IMMEDIATE")
-        row = cur.execute("SELECT stock, es_pack, COALESCE(lleva_inventario, 1) "
+        row = cur.execute("SELECT stock, es_pack, COALESCE(lleva_inventario, 1), barcode, codigo_corto, is_active "
                           "FROM products WHERE id=?", (product_id,)).fetchone()
         if row is None:
             return 0
@@ -136,13 +185,15 @@ def update_product(product_id: int, **fields) -> int:
             sets.append("stock=?")
             values.insert(len(values) - 1, nuevo_stock)
             nuevo_stock = None
-        if "barcode=?" in sets:
-            _exigir_barcode_libre(cur, values[sets.index("barcode=?")], excluir_id=product_id)
+        if row[5] and ("barcode=?" in sets or "codigo_corto=?" in sets):
+            nuevo_barcode = values[sets.index("barcode=?")] if "barcode=?" in sets else row[3]
+            nuevo_corto = values[sets.index("codigo_corto=?")] if "codigo_corto=?" in sets else row[4]
+            _exigir_codigos_libres(cur, nuevo_barcode, nuevo_corto, excluir_id=product_id)
         try:
             if sets:
                 cur.execute(f"UPDATE products SET {', '.join(sets)} WHERE id=?", values)
         except sqlite3.IntegrityError:
-            raise ValueError(MSG_BARCODE_DUPLICADO)
+            raise ValueError(MSG_CODIGO_CORTO_DUPLICADO if "codigo_corto=?" in sets else MSG_BARCODE_DUPLICADO)
         if nuevo_stock is not None and nuevo_stock != row[0]:
             mover_stock(cur, product_id, nuevo_stock - row[0], "ajuste", session.user_id(), motivo=MOTIVO_EDICION)
         con.commit()
@@ -152,7 +203,7 @@ def update_product(product_id: int, **fields) -> int:
 _SQL_PRODUCTO = """
     SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
            p.sale_mode, p.foto, p.envase_tipo_id, COALESCE(p.envase_cantidad, 1),
-           COALESCE(t.deposito, 0), t.nombre, p.es_pack, COALESCE(p.lleva_inventario, 1)
+           COALESCE(t.deposito, 0), t.nombre, p.es_pack, COALESCE(p.lleva_inventario, 1), p.codigo_corto
     FROM products p
     LEFT JOIN categories c ON p.category_id = c.id
     LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
@@ -179,6 +230,7 @@ def _producto(r) -> Dict[str, Any]:
         "envase_nombre": r[15],
         "es_pack": bool(r[16]),
         "lleva_inventario": bool(r[17]),
+        "codigo_corto": r[18] if len(r) > 18 else None,
     }
 
 
@@ -224,10 +276,74 @@ def _where_productos(q, incluir_inactivos, category_id, solo_stock_bajo, excluir
                      "AND COALESCE(p.lleva_inventario, 1)=1 AND p.name != 'Producto común'")
     q = (q or "").strip()
     if q:
-        # El nombre se busca sin tildes ni ñ; el codigo de barras tal cual, para no confundir codigos.
-        where.append("(sin_tildes(p.name) LIKE '%'||?||'%' OR IFNULL(p.barcode,'') LIKE '%'||?||'%')")
-        params.extend([db_manager.sin_tildes(q), q])
+        clausula, q_params = _clausula_busqueda(q)
+        where.append(clausula)
+        params.extend(q_params)
     return ("WHERE " + " AND ".join(where)) if where else "", params
+
+
+def _escapar_like(texto):
+    return str(texto).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _variantes_token(token):
+    """Formas equivalentes de una palabra buscada.
+
+    Además de tildes/mayúsculas, «1500» calza con «1,5» y «1,5» calza con
+    «1500»: en el local la misma bebida puede estar escrita de ambas formas.
+    """
+    base = db_manager.sin_tildes(token).strip()
+    variantes = {base, base.replace(",", "."), base.replace(".", ",")}
+    m = re.fullmatch(r"(\d+)[,.](\d+)", base)
+    if m:
+        entero, decimal = m.groups()
+        variantes.add(str(int(entero) * 1000 + int(decimal.ljust(3, "0")[:3])))
+    if re.fullmatch(r"\d+", base):
+        numero = int(base)
+        if numero >= 100 and numero % 100 == 0:
+            litros = numero / 1000
+            texto = f"{litros:.3f}".rstrip("0").rstrip(".")
+            variantes.add(texto.replace(".", ","))
+            variantes.add(texto)
+    return [v for v in variantes if v]
+
+
+def _clausula_busqueda(q):
+    """Todas las palabras deben calzar, en cualquier orden.
+
+    Cada palabra puede calzar en nombre o categoría (sin tildes), como inicio
+    del código corto o como inicio del código de barras. Los códigos no se
+    buscan por un pedazo del medio: eso traía productos que nada que ver.
+    «#hue» es otra cosa: código exacto, primero corto y luego barras.
+    """
+    q = (q or "").strip()
+    if q.startswith("#"):
+        codigo = q[1:].strip()
+        return ("(p.codigo_corto=? COLLATE NOCASE OR p.barcode=? COLLATE NOCASE)",
+                [codigo, codigo])
+    clausulas, params = [], []
+    for token in q.split():
+        partes = []
+        for variante in _variantes_token(token):
+            patron = "%" + _escapar_like(variante) + "%"
+            partes.append("sin_tildes(p.name) LIKE ? ESCAPE '\\'")
+            params.append(patron)
+            partes.append("sin_tildes(IFNULL(c.name,'')) LIKE ? ESCAPE '\\'")
+            params.append(patron)
+        limpio = token.strip("#")
+        codigo = _escapar_like(limpio) + "%"
+        partes.append("IFNULL(p.codigo_corto,'') LIKE ? ESCAPE '\\' COLLATE NOCASE")
+        params.append(codigo)
+        if len(limpio) >= 3:
+            # Con 1-2 caracteres, el inicio del código de barras calza con
+            # medio catálogo («Art 01» traía códigos que parten con 01).
+            partes.append("IFNULL(p.barcode,'') LIKE ? ESCAPE '\\' COLLATE NOCASE")
+            params.append(codigo)
+        else:
+            partes.append("p.barcode=? COLLATE NOCASE")
+            params.append(limpio)
+        clausulas.append("(" + " OR ".join(partes) + ")")
+    return "(" + " AND ".join(clausulas) + ")", params
 
 
 def buscar_componentes(q: str = "", excluir_id=None, limit: int = 30) -> Tuple[List[Dict[str, Any]], int]:
@@ -237,7 +353,9 @@ def buscar_componentes(q: str = "", excluir_id=None, limit: int = 30) -> Tuple[L
     where_sql += " AND p.es_pack=0 AND p.id != ?"
     params.append(int(excluir_id or 0))
     with get_conn() as con:
-        total = con.execute(f"SELECT COUNT(*) FROM products p {where_sql}", params).fetchone()[0]
+        total = con.execute(
+            f"SELECT COUNT(*) FROM products p LEFT JOIN categories c ON p.category_id=c.id {where_sql}",
+            params).fetchone()[0]
         filas = con.execute(f"{_SQL_PRODUCTO} {where_sql} ORDER BY p.name LIMIT ?", params + [int(limit)]).fetchall()
     return [_producto(r) for r in filas], total
 
@@ -249,7 +367,9 @@ def count_products(q: str = "", incluir_inactivos: bool = False, category_id=Non
     where_sql, params = _where_productos(q, incluir_inactivos, category_id,
                                          solo_stock_bajo, excluir_comun)
     with get_conn() as con:
-        return con.execute(f"SELECT COUNT(*) FROM products p {where_sql}", params).fetchone()[0]
+        return con.execute(
+            f"SELECT COUNT(*) FROM products p LEFT JOIN categories c ON p.category_id=c.id {where_sql}",
+            params).fetchone()[0]
 
 
 def list_products(q: str = "", incluir_inactivos: bool = False, limit=None, offset: int = 0,
@@ -274,7 +394,7 @@ def list_products(q: str = "", incluir_inactivos: bool = False, limit=None, offs
         cur.execute(f"""
             SELECT p.id, p.name, p.sale_price, p.purchase_price, p.barcode, p.stock, p.min_stock, p.is_active, p.category_id, c.name,
                    p.sale_mode, p.foto, p.envase_tipo_id, COALESCE(p.envase_cantidad, 1), t.nombre, p.es_pack,
-                   COALESCE(p.lleva_inventario, 1)
+                   COALESCE(p.lleva_inventario, 1), p.codigo_corto
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             LEFT JOIN envase_tipos t ON t.id = p.envase_tipo_id
@@ -302,6 +422,7 @@ def list_products(q: str = "", incluir_inactivos: bool = False, limit=None, offs
                 "envase_nombre": r[14],
                 "es_pack": bool(r[15]) if len(r) > 15 else False,
                 "lleva_inventario": bool(r[16]) if len(r) > 16 else True,
+                "codigo_corto": r[17] if len(r) > 17 else None,
             }
             for r in rows
         ]
@@ -325,31 +446,119 @@ def productos_frecuentes(limit=12):
         return _productos_por_id(con, ids)
 
 
+def find_product_by_exact_code(q: str, excluir_comun: bool = False) -> Optional[Dict[str, Any]]:
+    """Código exacto: primero código corto y luego código de barras."""
+    session.exigir_no_developer()
+    q = (q or "").strip().lstrip("#").strip()
+    if not q:
+        return None
+    comun = " AND sin_tildes(name) != sin_tildes('Producto común')" if excluir_comun else ""
+    with get_conn() as con:
+        for campo in ("codigo_corto", "barcode"):
+            r = con.execute(
+                f"SELECT id FROM products WHERE {campo}=? COLLATE NOCASE AND is_active=1{comun}",
+                (q,)).fetchone()
+            if r:
+                return get_product(r[0])
+    return None
+
+
 def find_product_by_exact_code_or_name(q: str) -> Optional[Dict[str, Any]]:
     session.exigir_no_developer()
-    """Busca coincidencia exacta por barcode o por nombre.
-
-    0.2.13: el código puede ser corto y con letras («HUE» para huevos en el
-    local) y se escribe como salga: «hue», «Hue» y «HUE» son el mismo código.
-    El nombre exacto tampoco distingue mayúsculas ni tildes.
-    """
+    """Exacto por código corto, código de barras o nombre, en ese orden."""
     q = (q or "").strip()
     if not q:
         return None
+    if q.startswith("#"):
+        return find_product_by_exact_code(q)
+    producto = find_product_by_exact_code(q)
+    if producto:
+        return producto
     with get_conn() as con:
-        cur = con.cursor()
-        # Primero por barcode, sin distinguir mayúsculas.
-        cur.execute("SELECT id FROM products WHERE barcode=? COLLATE NOCASE AND is_active=1", (q,))
-        r = cur.fetchone()
-        if r:
-            return get_product(r[0])
-        # Luego por nombre, sin tildes ni mayúsculas.
-        cur.execute("SELECT id FROM products WHERE sin_tildes(name)=sin_tildes(?) AND is_active=1", (q,))
-        r = cur.fetchone()
+        r = con.execute(
+            "SELECT id FROM products WHERE sin_tildes(name)=sin_tildes(?) AND is_active=1",
+            (q,)).fetchone()
         if r:
             return get_product(r[0])
     return None
 
+
+def _frecuencias_venta(con, ids, ids_frecuentes=None):
+    """Veces vendido por producto; en la copia sin conexión usa la lista guardada."""
+    frecuencias = {}
+    if ids_frecuentes:
+        total = len(ids_frecuentes)
+        for i, pid in enumerate(ids_frecuentes):
+            frecuencias[int(pid)] = total - i
+        return frecuencias
+    tablas = {r[0] for r in con.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sales','sale_items')")}
+    if tablas != {"sales", "sale_items"} or not ids:
+        return frecuencias
+    marcas = ",".join("?" * len(ids))
+    for pid, veces in con.execute(f"""
+            SELECT si.product_id, COUNT(*)
+            FROM sale_items si JOIN sales s ON s.id=si.sale_id AND s.status != 'anulada'
+            WHERE si.product_id IN ({marcas}) GROUP BY si.product_id""", ids):
+        frecuencias[int(pid)] = int(veces)
+    return frecuencias
+
+
+def buscar_productos(q: str = "", limit: int = 12, excluir_comun: bool = True,
+                     ids_frecuentes=None) -> Tuple[List[Dict[str, Any]], int]:
+    """Búsqueda del POS y de Consultar precio: (primeros `limit`, total).
+
+    Orden: código exacto, código que parte con lo escrito, nombre que parte
+    con lo escrito, palabra del nombre que parte con lo escrito, coincidencia
+    parcial; desempate por más vendidos y luego nombre. Un pedazo corto de
+    código de barras (menos de 4 caracteres) no le gana a un nombre: «780»
+    primero muestra «Galletas 780», no todo código que parte con 780.
+    """
+    session.exigir_no_developer()
+    q = (q or "").strip()
+    if not q:
+        return [], 0
+    if q.startswith("#"):
+        producto = find_product_by_exact_code(q, excluir_comun=excluir_comun)
+        return ([producto], 1) if producto else ([], 0)
+    where_sql, params = _where_productos(q, False, None, False, excluir_comun)
+    with get_conn() as con:
+        filas = con.execute(f"""
+            SELECT p.id, p.name, p.barcode, p.codigo_corto, c.name
+            FROM products p LEFT JOIN categories c ON p.category_id=c.id
+            {where_sql}""", params).fetchall()
+        if not filas:
+            return [], 0
+        frecuencias = _frecuencias_venta(con, [r[0] for r in filas], ids_frecuentes)
+        q_norm = db_manager.sin_tildes(q)
+        tokens = [db_manager.sin_tildes(t) for t in q.split()]
+        variantes = [_variantes_token(t) for t in tokens]
+
+        def relevancia(r):
+            _pid, nombre, barcode, corto, _cat = r
+            nombre_norm = db_manager.sin_tildes(nombre)
+            palabras = re.split(r"[^a-z0-9,]+", nombre_norm)
+            if (corto and corto.casefold() == q.casefold()) or \
+                    (barcode and barcode.casefold() == q.casefold()):
+                return 0
+            if corto and corto.casefold().startswith(q.casefold()):
+                return 1
+            if barcode and len(q) >= 4 and barcode.casefold().startswith(q.casefold()):
+                return 1
+            if nombre_norm.startswith(q_norm):
+                return 2
+            def token_es_inicio(variantes_token):
+                return any(p.startswith(v) for v in variantes_token for p in palabras if p)
+            if variantes and all(token_es_inicio(v) for v in variantes):
+                return 3
+            if variantes and any(token_es_inicio(v) for v in variantes):
+                return 4
+            return 5
+
+        filas.sort(key=lambda r: (relevancia(r), -frecuencias.get(r[0], 0),
+                                  db_manager.sin_tildes(r[1]), r[0]))
+        ids = [r[0] for r in filas[:max(0, int(limit))]]
+        return _productos_por_id(con, ids), len(filas)
 
 def list_low_stock_products(limit=None) -> List[Dict[str, Any]]:
     session.exigir_no_developer()
@@ -361,7 +570,7 @@ def list_low_stock_products(limit=None) -> List[Dict[str, Any]]:
     with get_conn() as con:
         cur = con.cursor()
         cur.execute("""
-            SELECT id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active, sale_mode
+            SELECT id, name, sale_price, purchase_price, barcode, stock, min_stock, is_active, sale_mode, codigo_corto
             FROM products
             WHERE min_stock > 0 AND stock <= min_stock AND name != 'Producto común' AND is_active=1 AND es_pack=0
               AND COALESCE(lleva_inventario, 1)=1
@@ -381,6 +590,7 @@ def list_low_stock_products(limit=None) -> List[Dict[str, Any]]:
                 "min_stock": r[6],
                 "is_active": r[7],
                 "sale_mode": r[8],
+                "codigo_corto": r[9] if len(r) > 9 else None,
             }
             for r in rows
         ]
@@ -541,13 +751,19 @@ def reactivar_producto(product_id: int) -> None:
     session.exigir_admin()  # Fase W: cajero solo ve productos
     with get_conn() as con:
         cur = con.cursor()
+        cur.execute("BEGIN IMMEDIATE")
+        row = cur.execute("SELECT barcode, codigo_corto FROM products WHERE id=?",
+                          (int(product_id),)).fetchone()
+        if row is None:
+            raise ValueError("El producto no existe.")
+        try:
+            _exigir_codigos_libres(cur, row[0], row[1], excluir_id=product_id)
+        except ValueError as e:
+            raise ValueError(str(e) + " Cambia el código de uno de los dos antes de reactivarlo.")
         try:
             cur.execute("UPDATE products SET is_active=1 WHERE id=?", (int(product_id),))
         except sqlite3.IntegrityError:
-            # Mientras estuvo inactivo, otro producto activo tomó su código. 
             raise ValueError(MSG_BARCODE_DUPLICADO + " Cambia el código de uno de los dos antes de reactivarlo.")
-        if cur.rowcount == 0:
-            raise ValueError("El producto no existe.")
         con.commit()
 
 

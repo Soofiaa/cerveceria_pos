@@ -845,6 +845,15 @@ class VentaSinCaja1(ApiClient):
     def find_product_by_exact_code_or_name(self, q):
         return self._leer("find_product_by_exact_code_or_name", q)
 
+    def buscar_productos(self, q="", limit=12, excluir_comun=True):
+        def local():
+            productos, total = copia.buscar_productos(
+                q, limit=limit, excluir_comun=excluir_comun)
+            return [self._estimado(p) for p in productos], total
+        return self._con_respaldo(
+            lambda: super(VentaSinCaja1, self).buscar_productos(
+                q, limit=limit, excluir_comun=excluir_comun), local)
+
     def list_categories(self):
         return self._con_respaldo(super().list_categories, copia.list_categories)
 

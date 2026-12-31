@@ -159,6 +159,7 @@ def _etiqueta_de(p):
         "precio": precio,
         "deposito": deposito,
         "barcode": (p.get("barcode") or "").strip() or None,
+        "codigo_corto": (p.get("codigo_corto") or "").strip().upper() or None,
         "es_pack": bool(p.get("es_pack")),
         "sale_mode": modo,
     }
@@ -182,7 +183,7 @@ def etiqueta_manual(nombre, precio):
     if monto is None or monto <= 0:
         raise ValueError("Escribe el precio de la etiqueta manual, por ejemplo 2500.")
     return {"id": None, "nombre": nombre, "precio": fmt_money(monto), "deposito": None,
-            "barcode": None, "es_pack": False, "sale_mode": "unidad", "manual": True}
+            "barcode": None, "codigo_corto": None, "es_pack": False, "sale_mode": "unidad", "manual": True}
 
 
 def datos_etiquetas(ids, user_id=None):
@@ -222,7 +223,7 @@ def asignar_codigos_internos(ids, user_id=None):
         filas = {}
         for pid in ids:
             r = cur.execute(
-                "SELECT name, barcode, is_active FROM products WHERE id=?", (pid,)
+                "SELECT name, barcode, is_active, codigo_corto FROM products WHERE id=?", (pid,)
             ).fetchone()
             if r is None:
                 raise ValueError("Uno de los productos elegidos ya no existe.")
@@ -233,15 +234,16 @@ def asignar_codigos_internos(ids, user_id=None):
             filas[pid] = r
         # Primero se valida todo; recién después se escribe.
         codigos = {}
-        for pid, (_nombre, barcode, _activo) in filas.items():
+        for pid, (_nombre, barcode, _activo, _corto) in filas.items():
             actual = (barcode or "").strip()
             if actual:
                 codigos[pid] = actual
                 continue
             nuevo = codigo_interno(pid)
             choque = cur.execute(
-                "SELECT name FROM products WHERE barcode=? AND is_active=1 AND id<>?",
-                (nuevo, pid),
+                "SELECT name FROM products WHERE (barcode=? COLLATE NOCASE OR codigo_corto=? COLLATE NOCASE) "
+                "AND is_active=1 AND id<>?",
+                (nuevo, nuevo, pid),
             ).fetchone()
             if choque:
                 raise ValueError(
@@ -249,7 +251,7 @@ def asignar_codigos_internos(ids, user_id=None):
                     "No se asignó ningún código."
                 )
             codigos[pid] = nuevo
-        for pid, (_nombre, barcode, _activo) in filas.items():
+        for pid, (_nombre, barcode, _activo, _corto) in filas.items():
             if not (barcode or "").strip():
                 cur.execute(
                     "UPDATE products SET barcode=? WHERE id=?", (codigos[pid], pid)

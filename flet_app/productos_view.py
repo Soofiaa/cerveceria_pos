@@ -204,7 +204,7 @@ class ProductosView(ft.Column):
         self._columnas = [
                 ft.DataColumn(ft.Text("Nombre", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Categoría", color=TEXT, weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(ft.Text("Código", color=TEXT, weight=ft.FontWeight.BOLD)),
+                ft.DataColumn(ft.Text("Códigos", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Text("Venta", color=TEXT, weight=ft.FontWeight.BOLD)),
                 ft.DataColumn(ft.Row([ft.Text("Compra", color=TEXT, weight=ft.FontWeight.BOLD),
                                       self.btn_ojo], spacing=0, tight=True)),
@@ -593,7 +593,11 @@ class ProductosView(ft.Column):
                     cells=sin_stock([
                         ft.DataCell(ft.Text(p["name"], color=TEXT)),
                         ft.DataCell(ft.Text(p.get("category_name") or "Sin categoría", color=TEXT)),
-                        ft.DataCell(ft.Text(p["barcode"] or "", color=TEXT)),
+                        ft.DataCell(ft.Text(
+                            "\n".join(x for x in (
+                                p.get("barcode") or "",
+                                f"#{p['codigo_corto']}" if p.get("codigo_corto") else "") if x),
+                            color=TEXT)),
                         ft.DataCell(ft.Text(fmt_precio(p["sale_price"], modo), color=TEXT)),
                         ft.DataCell(ft.Text(COSTO_TAPADO if self.costo_oculto
                                             else fmt_precio(p["purchase_price"], modo), color=TEXT)),
@@ -702,6 +706,12 @@ class ProductosView(ft.Column):
         if is_edit and self.costo_oculto:  # tapado tambien en la ficha, con su propio ojo
             in_purchase.password = in_purchase.can_reveal_password = True
         in_barcode = field("Código de barras", (data.get("barcode") or "") if data else (barcode or ""))
+        in_codigo_corto = field(
+            "Código corto (opcional)",
+            (data.get("codigo_corto") or "") if data else "")
+        in_codigo_corto.helper = "2 a 8 letras o números. Al vender se escribe con #, sin guardarlo."
+        in_codigo_corto.helper_style = ft.TextStyle(color=MUTED)
+        in_barcode.expand = in_codigo_corto.expand = True
         in_stock = field(
             labels["stock"],
             valor_stock_campo(data.get("stock", 0), modo_inicial) if data else "",
@@ -908,7 +918,9 @@ class ProductosView(ft.Column):
                 "Editar producto" if is_edit else "Nuevo producto", color=TEXT
             ),
             content=ft.Column(
-                [in_name, in_mode, in_sale, in_purchase, in_barcode, in_stock, in_min_stock,
+                [in_name, in_mode, in_sale, in_purchase,
+                 ft.Row([in_barcode, in_codigo_corto], spacing=10),
+                 in_stock, in_min_stock,
                  ft.Row([in_category, btn_new_cat], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                  error_lbl, envase_box,
                  lleva_box, pack_box, pack_add_btn, pack_editor_box, pack_err],
@@ -943,6 +955,7 @@ class ProductosView(ft.Column):
                 self._page.update()
                 return
             barcode = (in_barcode.value or "").strip() or None
+            codigo_corto = (in_codigo_corto.value or "").strip() or None
             
             cat_val = in_category.value
             category_id = int(cat_val) if cat_val else None
@@ -992,6 +1005,7 @@ class ProductosView(ft.Column):
                         sale_price=sale,
                         purchase_price=purchase,
                         barcode=barcode,
+                        codigo_corto=codigo_corto,
                         stock=stock,
                         min_stock=min_stock,
                         category_id=category_id,
@@ -1006,6 +1020,7 @@ class ProductosView(ft.Column):
                         sale,
                         purchase_price=purchase,
                         barcode=barcode,
+                        codigo_corto=codigo_corto,
                         stock=stock,
                         min_stock=min_stock,
                         category_id=category_id,

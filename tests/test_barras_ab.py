@@ -2,6 +2,7 @@
 
 import asyncio
 import csv
+import time
 import sqlite3
 
 import flet as ft
@@ -89,7 +90,17 @@ def _pos_local(tmp_path, monkeypatch):
 
 def _escanear(page, codigo):
     search = _search_input(page)
-    search.value = codigo
+    if codigo:
+        real, t = time.monotonic, [1000.0]
+        time.monotonic = lambda: (t.__setitem__(0, t[0] + 0.01), t[0])[1]
+        try:
+            for i in range(1, len(codigo) + 1):  # ráfaga del lector, como en caja
+                search.value = codigo[:i] if i <= 5 else codigo[i - 1]
+                search.on_change(None)
+        finally:
+            time.monotonic = real
+    else:
+        search.value = codigo
     asyncio.run(search.on_submit(None))
     return search
 
@@ -134,7 +145,7 @@ def test_codigo_desconocido_avisa_y_ofrece_crear_con_el_codigo(temp_db, tmp_path
     form = _dialogs(page)[-1]
     assert form.title.value == "Nuevo producto"
     fields = form.content.controls
-    assert fields[4].value == "9990001"  # Fase AE: el selector "Se vende" es el campo 1
+    assert fields[4].controls[0].value == "9990001"  # Fase AE: el selector "Se vende" es el campo 1
     fields[0].value, fields[2].value = "Nueva", "2000"
     form.actions[0].on_click(None)
     assert ps.find_product_by_exact_code_or_name("9990001")["name"] == "Nueva"

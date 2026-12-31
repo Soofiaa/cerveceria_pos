@@ -61,9 +61,11 @@ def _pestana(page, nombre):
 
 
 def _tarjeta(page, nombre):
-    """Tarjeta de la grilla del POS con ese producto."""
-    grilla = next(c for c in _controles(page.controls) if isinstance(c, ft.GridView))
-    return next(t for t in grilla.controls
+    """Fila de resultados del POS con ese producto."""
+    caja = next(c for c in _controles(page.controls)
+                if isinstance(c, ft.Container) and c.height == 196)
+    lista = caja.content.controls[3]
+    return next(t for t in lista.controls
                 if any(isinstance(x, ft.Text) and x.value == nombre for x in _controles(t)))
 
 
