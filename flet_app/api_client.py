@@ -258,6 +258,13 @@ class ApiClient:
         rows = pbs.leer_filas_importacion(path)
         return self._request("POST", "/api/products/import/apply", json={"rows": rows})
 
+    def buscar_productos(self, q="", limit=12, excluir_comun=True):
+        """Una sola petición por búsqueda: resultados y total juntos."""
+        r = self._request("GET", "/api/products/search", params={
+            "q": q or "", "limit": int(limit),
+            "excluir_comun": "1" if excluir_comun else ""})
+        return r["productos"], r["total"]
+
     def find_product_by_exact_code_or_name(self, q):
         return self._request("GET", "/api/products/exact", params={"q": q or ""})
 

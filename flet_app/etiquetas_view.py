@@ -61,7 +61,9 @@ def abrir(vista):
     categorias = {str(p["category_id"]): p.get("category_name") or "Categoría"
                   for p in productos if p.get("category_id") is not None}
     orden = {p["id"]: i for i, p in enumerate(productos)}
-    buscable = {p["id"]: (sin_tildes(p["name"]), (p.get("barcode") or "").lower())
+    buscable = {p["id"]: (sin_tildes(p["name"]),
+                           ((p.get("barcode") or "") + " " + (p.get("codigo_corto") or "")
+                            + " #" + (p.get("codigo_corto") or "")).lower())
                 for p in productos}
     elegidos = {}  # id -> copias (texto del campo)
     manuales = []  # 0.2.20: etiquetas escritas a mano [{etiqueta, copias}], sin producto
@@ -242,7 +244,8 @@ def abrir(vista):
                 elegidos[pid] = copias.value
                 refrescar()
         chk.on_change, copias.on_change = al_marcar, al_copias
-        return ft.Row([chk, ft.Text(f"{p['name']} · {fmt_precio(p['sale_price'], p.get('sale_mode') or UNIDAD)}",
+        corto = f" · #{p['codigo_corto']}" if p.get("codigo_corto") else ""
+        return ft.Row([chk, ft.Text(f"{p['name']}{corto} · {fmt_precio(p['sale_price'], p.get('sale_mode') or UNIDAD)}",
                                     color=pv.TEXT, expand=True, no_wrap=True,
                                     overflow=ft.TextOverflow.ELLIPSIS), copias], spacing=6)
 

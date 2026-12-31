@@ -415,7 +415,7 @@ def test_migracion_desde_la_0_2_11_es_idempotente(api):
     antes = _q("SELECT id, total, created_at FROM sales")
     db_manager.bootstrap()
     db_manager.bootstrap()
-    assert _q("PRAGMA user_version") == [(17,)] and db_manager.SCHEMA_VERSION == 17
+    assert _q("PRAGMA user_version") == [(18,)] and db_manager.SCHEMA_VERSION == 18
     assert _q("SELECT id, total, created_at FROM sales") == antes and _q("SELECT op_id FROM sales") == [(None,)]
     with db_manager.get_conn() as con:
         con.execute("UPDATE sales SET op_id='a'")

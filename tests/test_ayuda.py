@@ -17,7 +17,7 @@ def test_indice_cubre_las_26_paginas():
 
 
 def test_manual_viaja_en_base64_y_se_extrae(tmp_path, monkeypatch):
-    # En el repo solo va texto: manual.b64 (zip con 25 WebP + PDF).
+    # En el repo solo va texto: manual.b64 (zip con 26 WebP + PDF).
     b64 = Path(ayuda._dir_manual()) / "manual.b64"
     assert b64.exists()
     b64.read_text(encoding="ascii")  # es texto, sube por la vía UTF-8
@@ -26,7 +26,7 @@ def test_manual_viaja_en_base64_y_se_extrae(tmp_path, monkeypatch):
     monkeypatch.setattr(ayuda, "_dir_manual", lambda: str(b64.parent))
     destino = ayuda.materializar_manual(str(tmp_path / "cache"))
     total = 0
-    for pag in range(1, 26):
+    for pag in range(1, 27):
         ruta = ayuda.ruta_pagina(pag, destino)
         assert os.path.exists(ruta), ruta
         total += os.path.getsize(ruta)
@@ -48,6 +48,9 @@ def test_manual_ausente_da_mensaje_claro(tmp_path, monkeypatch):
 def test_buscador_salta_a_la_pagina_sin_tildes():
     assert ("Clientes y fiado", 9) in ayuda.buscar_paginas("fiado")
     assert ("Ver el inventario", 12) in ayuda.buscar_paginas("inventario")
+    assert ("Vender", 5) in ayuda.buscar_paginas("#hue")
+    assert ("Productos y stock", 11) in ayuda.buscar_paginas("codigo corto")
+    assert ("Producto común, código desconocido y nombre del ticket", 6) in ayuda.buscar_paginas("#hue")
     assert ayuda.buscar_paginas("xyzzy") == []
     assert len(ayuda.buscar_paginas("")) == 26
 

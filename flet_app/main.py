@@ -135,6 +135,10 @@ def _saved_theme():
 apply_palette("lila")
 
 COMMON_PRODUCT_NAME = "Producto común"
+TIP_BUSQUEDA = ("Escribe el nombre o escanea el código de barras. "
+                "Si el producto tiene código corto, escribe # y el código. "
+                "Para vender algo que no está en el catálogo, escribe 0 y Enter: "
+                "se abre Producto común.")
 GRID_LIMIT = 12
 FOTO_ALTO = 96  # Fase AL: alto de la foto en la tarjeta del POS
 
@@ -207,41 +211,46 @@ def find_product(query):
     """Resuelve el texto del buscador.
 
     Devuelve ("empty", None), ("one", producto), ("many", [productos]) o
-    ("none", None). "Producto comun" se trata como no encontrado.
+    ("none", None). "Producto común" se trata como no encontrado. Con varios
+    devuelve la lista ordenada por relevancia: Enter agrega el destacado,
+    nunca se abre una ventana con solo dos candidatos.
     """
     q = (query or "").strip()
     if not q:
         return "empty", None
     if q.startswith("#"):
-        # 0.2.13 (Sofia): «#» + codigo busca SOLO por codigo exacto, sin
-        # distinguir mayusculas («#hue» encuentra el codigo HUE). El codigo
-        # guardado no lleva «#». Sin «#» la busqueda sigue como siempre.
         codigo = q[1:].strip()
         if not codigo:
             return "none", None
         exact = backend.find_product_by_exact_code_or_name(codigo)
-        if (exact is not None and not is_common_product(exact)
-                and (exact.get("barcode") or "").strip().lower() == codigo.lower()):
+        if exact is not None and not is_common_product(exact) and codigo.casefold() in (
+                (exact.get("codigo_corto") or "").strip().casefold(),
+                (exact.get("barcode") or "").strip().casefold()):
             return "one", exact
         return "none", None
     exact = backend.find_product_by_exact_code_or_name(q)
     if exact is not None and not is_common_product(exact):
         return "one", exact
-    cand = backend.list_products(q, limit=2, excluir_comun=True)
-    if len(cand) == 1:
+    cand, total = search_grid_products(q)
+    if total == 1 and cand:
         return "one", cand[0]
-    if len(cand) > 1:
+    if total > 1:
         return "many", cand
     return "none", None
 
 
 def search_grid_products(query, limit=GRID_LIMIT):
-    """Productos que calzan con lo escrito: (los que se muestran, cuantos son). Sin texto, ninguno.
-    "Producto comun" nunca aparece. Todo acotado con limit en SQL.
+    """Productos que calzan: (los que se muestran, cuántos son), en una consulta.
+
+    Misma búsqueda y orden en POS y Consultar precio; Producto común nunca
+    aparece. En caja adicional es una sola petición a la Caja 1.
     """
     q = (query or "").strip()
     if not q:
         return [], 0
+    buscar = getattr(backend, "buscar_productos", None)
+    if buscar is not None:
+        return buscar(q, limit=limit, excluir_comun=True)
     if q.startswith("#"):
         kind, result = find_product(q)
         return ([result], 1) if kind == "one" else ([], 0)
@@ -254,12 +263,7 @@ CONSULTA_LIMITE = 8
 
 
 def consultar_precio_buscar(query, limit=CONSULTA_LIMITE):
-    """0.2.20 «Consultar precio»: misma búsqueda del POS, solo lectura.
-
-    Devuelve (los que se muestran, cuantos son). Reutiliza backend, así que en
-    caja adicional consulta la Caja 1 y sin conexión su copia local, igual que
-    al vender. "Producto común" no se consulta: su precio lo pone la cajera.
-    """
+    """«Consultar precio»: misma búsqueda del POS, solo lectura."""
     return search_grid_products(query, limit=limit)
 
 
@@ -267,6 +271,7 @@ def consultar_precio_detalle(product, inventario=True):
     """Lo que muestra la consulta de un producto, ya formateado. Solo lectura."""
     modo = product.get("sale_mode") or UNIDAD
     codigo = (product.get("barcode") or "").strip()
+    corto = (product.get("codigo_corto") or "").strip().upper()
     con_stock = (inventario and not product.get("es_pack")
                  and product.get("lleva_inventario", True))
     stock = None
@@ -277,11 +282,12 @@ def consultar_precio_detalle(product, inventario=True):
         "nombre": product.get("name") or "",
         "precio": fmt_precio(product.get("sale_price") or 0, modo),
         "codigo": codigo or None,
+        "codigo_corto": corto or None,
         "categoria": (product.get("category_name") or "").strip() or None,
         "stock": stock,
         "pack": bool(product.get("es_pack")),
+        "granel": modo == PESO,
     }
-
 
 class LectorRafaga:
     """Detecta la pistola lectora: ráfaga de caracteres + Enter.
@@ -514,7 +520,7 @@ def totales_cobro(subtotal_productos, descuento, env_neto):
     return neto_productos, neto_total
 
 
-def atajo_accion(key, dialogo_abierto=False, vista="pos", cobrando=False):
+def atajo_accion(key, dialogo_abierto=False, vista="pos", cobrando=False, hay_resultados=False):
     """Atajos de caja: F2 buscar, F3 Productos, F6 consultar precio, F12 cobrar (F4 tambien, de
     antes), Suprimir quita la linea marcada, Escape cierra el dialogo. `cobrando`: la ventana de
     Cobrar tiene los suyos. Con otro dialogo abierto solo Escape actua; las demas teclas escriben normal."""
@@ -538,6 +544,10 @@ def atajo_accion(key, dialogo_abierto=False, vista="pos", cobrando=False):
         return "cobrar"
     if k == "delete":
         return "quitar_linea"
+    if hay_resultados and k in ("arrowdown", "arrow down", "down"):
+        return "resultado_siguiente"
+    if hay_resultados and k in ("arrowup", "arrow up", "up"):
+        return "resultado_anterior"
     return None
 
 
@@ -835,9 +845,7 @@ def main(page: ft.Page, restore=None, listo=None):
         expand=True,
     )
     ticket_list = ft.ListView(expand=True, spacing=6)
-    grid = ft.GridView(
-        expand=True, max_extent=190, child_aspect_ratio=2.1, spacing=9, run_spacing=9
-    )
+    grid = ft.ListView(expand=True, spacing=4)
     lector = LectorRafaga()
     grid_info = ft.Text("", color=MUTED, size=12, visible=False)
     grid_empty = ft.Text("", color=MUTED, visible=False)
@@ -846,11 +854,10 @@ def main(page: ft.Page, restore=None, listo=None):
     # crecia y se achicaba, el ticket se movia y en el local sentian que la
     # barra «se movia / desaparecia» al hacer clic en otro lado. Ahora la
     # barra queda siempre en el mismo lugar y nada se mueve al buscar.
-    grid_hint = ft.Text("Escanea un código o escribe el nombre o el código del producto.",
-                        color=MUTED, size=13)
+    grid_hint = ft.Text(TIP_BUSQUEDA, color=MUTED, size=12)
     grid_box = ft.Container(
         content=ft.Column([grid_hint, grid_empty, grid_info, grid], spacing=2, expand=True),
-        height=96, visible=True)
+        height=196, visible=True)
     def _head(text, numeric=False):
         return ft.DataColumn(
             ft.Text(text.upper(), size=11, weight=ft.FontWeight.W_800, color=MUTED),
@@ -2370,9 +2377,91 @@ def main(page: ft.Page, restore=None, listo=None):
         return handler
 
     grilla_pintada = {"firma": None}
+    busqueda = {"texto": "", "productos": [], "total": 0, "indice": 0,
+                "error": None, "secuencia": 0}
+
+    def _pintar_resultados():
+        shown = busqueda["productos"]
+        total_matches = busqueda["total"]
+        q = busqueda["texto"]
+        error_busqueda = busqueda["error"]
+        inventario = inventario_on()
+
+        def fila(p, indice):
+            stock = int(p.get("stock") or 0)
+            con_stock = (inventario and not p.get("es_pack")
+                         and p.get("lleva_inventario", True))
+            low = con_stock and int(p.get("min_stock") or 0) > 0 and stock <= int(p.get("min_stock") or 0)
+            code = (p.get("barcode") or "").strip()
+            corto = (p.get("codigo_corto") or "").strip().upper()
+            modo = p.get("sale_mode") or UNIDAD
+            partes = (([f"#{corto}"] if corto else [])
+                      + ([f"Cód. {code}"] if code else [])
+                      + ([f"Stock {'aprox. ' if p.get('stock_estimado') else ''}{fmt_qty(stock, modo)}"]
+                         if con_stock else [])
+                      + (["Pack"] if p.get("es_pack") else [])
+                      + (["Granel"] if modo == PESO else [])
+                      + (["Stock bajo"] if low else []))
+            destacado = indice == busqueda["indice"]
+            textos = ft.Column([
+                ft.Text(p["name"], color=TEXT, weight=ft.FontWeight.BOLD, size=13.5,
+                        max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
+                ft.Text(" · ".join(partes), color=MUTED, size=11.5, max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS, visible=bool(partes)),
+            ], spacing=0, tight=True, expand=True)
+            controles = [textos]
+            data = fotos_de.get(p["id"])
+            if data is not None:
+                controles.insert(0, foto_img(data, 38, 38))
+            controles.append(ft.Text(
+                fmt_precio(p["sale_price"], modo), color=PRIMARY,
+                weight=ft.FontWeight.BOLD, size=15, font_family=MONO))
+            return ft.Container(
+                content=ft.Row(controles, spacing=10,
+                               vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                bgcolor=SURFACE2 if destacado else WHITE,
+                border=ft.Border.all(2 if destacado else 1, PRIMARY if destacado else BORDER),
+                border_radius=10,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+                on_click=make_grid_handler(p),
+                on_long_press=make_foto_handler(p) if core_session.es_admin() and not is_common_product(p) else None,
+                ink=True,
+            )
+
+        fotos_de = {}
+        if not (backend.is_remote and not conn["online"]):
+            # Solo las primeras filas visibles: no cargar fotos que no se ven.
+            for p in shown[:3]:
+                if p.get("foto"):
+                    data = backend.foto(p["foto"])
+                    if data is not None:
+                        fotos_de[p["id"]] = data
+        firma = ([tuple(p.items()) for p in shown], sorted(fotos_de), inventario,
+                 core_session.es_admin(), busqueda["indice"])
+        if firma != grilla_pintada["firma"]:
+            grilla_pintada["firma"] = firma
+            grid.controls = [fila(p, i) for i, p in enumerate(shown)]
+        grid_box.visible = True
+        grid.visible = bool(shown)
+        grid_hint.visible = True  # el tip queda siempre bajo la barra
+        sin_conexion = backend.is_remote and not conn["online"]
+        grid_empty.visible = total_matches == 0 and bool(q or error_busqueda or sin_conexion)
+        if error_busqueda:
+            grid_empty.value = error_busqueda
+        elif sin_conexion:
+            grid_empty.value = "Sin conexión con la Caja 1. Toca Reintentar arriba."
+        elif q.startswith("#"):
+            grid_empty.value = f'Código no encontrado: {q}. Revisa el código después del #.'
+        elif q:
+            grid_empty.value = f'Sin resultados para "{q}". Revisa el nombre o el código.'
+        grid_info.visible = total_matches > GRID_LIMIT
+        grid_info.value = (
+            f"Mostrando {GRID_LIMIT} de {total_matches} coincidencias. "
+            "Escribe más del nombre o el código para acotar. "
+            "Flechas para elegir y Enter para agregar."
+        )
 
     def refresh_grid():
-        # Solo muestra coincidencias del texto escrito; vacio = sin grilla.
         q = (search_input.value or "").strip()
         error_busqueda = None
         try:
@@ -2383,114 +2472,48 @@ def main(page: ft.Page, restore=None, listo=None):
             set_offline(str(exc) if isinstance(exc, ApiError) else None)
             shown, total_matches = [], 0
         except Exception as exc:
-            # Nada de pantalla pegada muda: se dice qué pasó y qué hacer.
             registro_errores.registrar("Buscar productos", exc)
             shown, total_matches = [], 0
             error_busqueda = ("No se pudo buscar. Revisa la conexión con la "
                               "Caja 1 y vuelve a escribir.")
+        busqueda.update(texto=q, productos=shown, total=total_matches,
+                        indice=0, error=error_busqueda)
+        _pintar_resultados()
 
-        inventario = inventario_on()
-
-        def card(p):
-            stock = int(p.get("stock") or 0)
-            con_stock = (inventario and not p.get("es_pack")
-                         and p.get("lleva_inventario", True))
-            low = con_stock and int(p.get("min_stock") or 0) > 0 and stock <= int(p.get("min_stock") or 0)
-            code = (p.get("barcode") or "").strip()
-            modo = p.get("sale_mode") or UNIDAD
-            partes = (([f"Cód. {code}"] if code else []) + ([f"Stock {'aprox. ' if p.get('stock_estimado') else ''}{fmt_qty(stock, modo)}"]
-                         if con_stock else [])
-                      + (["Pack"] if p.get("es_pack") else []))
-            sub = " · ".join(partes)
-            price_row = [
-                ft.Text(
-                    fmt_precio(p["sale_price"], modo), color=PRIMARY, weight=ft.FontWeight.BOLD,
-                    size=13.5, font_family=MONO,
-                )
-            ]
-            if low:
-                # Amarillo solo avisa; texto oscuro fijo para que se lea.
-                price_row.append(
-                    ft.Container(
-                        ft.Text("Stock bajo", size=10.5, weight=ft.FontWeight.W_800, color=TEXT),
-                        bgcolor=WARN_BADGE,
-                        border_radius=5,
-                        padding=ft.Padding.symmetric(horizontal=6, vertical=1),
-                    )
-                )
-            parts = [
-                ft.Text(
-                    p["name"], color=TEXT, weight=ft.FontWeight.BOLD, size=13,
-                    max_lines=1, overflow=ft.TextOverflow.ELLIPSIS,
-                ),
-                ft.Text(sub, color=MUTED, size=11.5, no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS),
-                ft.Container(expand=True),
-                ft.Row(price_row, alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-            ]
-            data = fotos_de.get(p["id"])
-            if data is not None:
-                # Fase AL: la foto va arriba y no tapa nombre ni precio.
-                parts.insert(0, foto_img(data, None, FOTO_ALTO))
-            return ft.Container(
-                content=ft.Column(parts, spacing=2),
-                bgcolor=WHITE,
-                border=ft.Border.all(1, BORDER),
-                border_radius=12,
-                padding=10,
-                on_click=make_grid_handler(p),
-                # Fase AL: el admin pone o cambia la foto manteniendo apretada la tarjeta.
-                on_long_press=make_foto_handler(p) if core_session.es_admin() and not is_common_product(p) else None,
-                ink=True,
-            )
-
-        fotos_de = {}
-        if not (backend.is_remote and not conn["online"]):
-            for p in shown:
-                if p.get("foto"):
-                    data = backend.foto(p["foto"])
-                    if data is not None:
-                        fotos_de[p["id"]] = data
-        # Mismos productos y mismos datos: se dejan las tarjetas que ya estan en pantalla.
-        firma = ([tuple(p.items()) for p in shown], sorted(fotos_de), inventario, core_session.es_admin())
-        if firma != grilla_pintada["firma"]:
-            grilla_pintada["firma"] = firma
-            grid.controls = [card(p) for p in shown]
-        # Alto fijo siempre (0.2.13): los resultados se desplazan dentro de su
-        # zona; la barra y el ticket no se mueven. Sin resultados, la pista.
-        grid_box.visible = True
-        grid.visible = bool(shown)
-        grid_hint.visible = not shown
-        grid.child_aspect_ratio = 1.1 if fotos_de else 2.1
-        # Siempre bool: con None Flet no manda el valor y la ventana dibuja el aviso.
-        sin_conexion = backend.is_remote and not conn["online"]
-        grid_empty.visible = total_matches == 0 and bool(
-            q or error_busqueda or sin_conexion)
-        # Sin red la busqueda falla y no hay coincidencias: no decir "sin resultados".
-        if error_busqueda:
-            grid_empty.value = error_busqueda
-        elif sin_conexion:
-            grid_empty.value = "Sin conexión con la Caja 1. Toca Reintentar arriba."
-        elif q.startswith("#"):
-            grid_empty.value = f'Código no encontrado: {q}. Revisa el código después del #.'
-        elif q:
-            grid_empty.value = f'Sin resultados para "{q}". Revisa el código o crea el producto en Productos.'
-        grid_info.visible = total_matches > GRID_LIMIT
-        grid_info.value = (
-            f"Mostrando {GRID_LIMIT} de {total_matches} coincidencias. "
-            "Escribe más del nombre o el código para acotar."
-        )
+    def mover_resultado(delta):
+        if not busqueda["productos"]:
+            return
+        busqueda["indice"] = max(0, min(len(busqueda["productos"]) - 1,
+                                        busqueda["indice"] + delta))
+        _pintar_resultados()
+        page.update()
 
     def on_search_change(e):
-        # Lector: la ráfaga se acumula sin pintar el código en el buscador.
         import time as _time
         if lector.feed(search_input.value, _time.monotonic()) == "ocultar":
+            busqueda["secuencia"] += 1  # el escaneo nunca espera
             if search_input.value:
                 search_input.value = ""
                 page.update()
             return
-        # Consulta acotada en SQL (limit): inmediata, sin cargar el catálogo.
-        refresh_grid()
-        page.update()
+        busqueda["secuencia"] += 1
+        secuencia = busqueda["secuencia"]
+        if not (search_input.value or "").strip():
+            refresh_grid()
+            page.update()
+            return
+        run_task = getattr(page, "run_task", None)
+        if run_task is None:
+            refresh_grid()
+            page.update()
+            return
+        async def buscar_despues():
+            await asyncio.sleep(0.1)
+            if secuencia != busqueda["secuencia"]:
+                return
+            refresh_grid()
+            page.update()
+        run_task(buscar_despues)
 
     @guarded
     def add_product(product):
@@ -2640,8 +2663,13 @@ def main(page: ft.Page, restore=None, listo=None):
     # ---------- Busqueda ----------
     @guarded
     async def add_item_by_search(e):
-        q = lector.tomar_codigo(search_input.value)
-        if q.strip() == "0" and not _codigo_cero_es_producto():
+        escaneo = lector.ocultando
+        q = lector.tomar_codigo(search_input.value).strip()
+        busqueda["secuencia"] += 1  # Enter/escaneo cancela la espera manual
+        if not q:
+            await focus_search()
+            return
+        if q == "0" and not _codigo_cero_es_producto():
             search_input.value = ""
             refresh_grid()
             if basica():
@@ -2650,31 +2678,36 @@ def main(page: ft.Page, restore=None, listo=None):
                 open_common_dialog()
             return
         kind, result = find_product(q)
-        if kind == "empty":
-            await focus_search()
-            return
+        if kind == "many":
+            # Enter agrega el destacado de la lista visible; si la lista era
+            # de otro texto, el primero de la búsqueda fresca.
+            if busqueda["texto"] == q and busqueda["productos"]:
+                result = busqueda["productos"][busqueda["indice"]]
+            else:
+                result = result[0]
+            kind = "one"
         if kind == "none":
             _sonar(False)
-            # Código inexistente: aviso claro y campo limpio para el siguiente.
-            search_input.value = ""
-            refresh_grid()
-            if q.strip().startswith("#"):
-                # «#» + codigo inexistente: aviso claro, nunca crear por accidente.
-                show_message(f"Código no encontrado: {q.strip()}. Revisa el código después del #.")
+            if escaneo:
+                # Escaneo desconocido: limpia para el siguiente código.
+                search_input.value = ""
+                refresh_grid()
+            else:
+                # Escrito a mano: conserva el texto para corregirlo.
+                search_input.value = q
+                refresh_grid()
+            if q.startswith("#"):
+                show_message(f"Código no encontrado: {q}. Revisa el código después del #.")
             elif " " in q or backend.is_remote or read_only() or not core_session.es_admin():
-                show_message(f"No encontrado: {q}. Revisa el código o búscalo por nombre.")
+                show_message(f"No encontrado: {q}. Revisa el nombre o el código.")
             else:
                 offer_create_with_code(q)
             await focus_search()
             return
         search_input.value = ""
         refresh_grid()
-        if kind == "one":
-            add_product(result)
-            await focus_search()
-        else:
-            page.update()
-            show_candidates(result)
+        add_product(result)
+        await focus_search()
 
     def _codigo_cero_es_producto():
         """0 abre «Producto común», salvo que el local tenga un producto con ese codigo."""
@@ -2703,33 +2736,6 @@ def main(page: ft.Page, restore=None, listo=None):
         ]
         open_dialog(dlg)
 
-    def show_candidates(cand):
-        dlg = ft.AlertDialog(title=ft.Text("Elegir producto", color=TEXT), bgcolor=WHITE)
-
-        def choose(p):
-            close_dialog(dlg)
-            add_product(p)
-
-        buttons = [
-            ft.FilledButton(
-                f'{p["name"]} - {fmt_precio(p["sale_price"], p.get("sale_mode") or UNIDAD)}',
-                on_click=lambda e, p=p: choose(p),
-                style=ft.ButtonStyle(
-                    shape=ft.RoundedRectangleBorder(radius=12),
-                    bgcolor=WHITE,
-                    color=TEXT,
-                ),
-            )
-            for p in cand
-        ]
-        dlg.content = ft.Column(
-            buttons, tight=True, scroll=ft.ScrollMode.AUTO, height=min(52 * len(buttons), 360)
-        )
-        dlg.actions = [
-            ft.TextButton("Cancelar", on_click=lambda e: close_dialog(dlg), style=ft.ButtonStyle(color=PRIMARY))
-        ]
-        open_dialog(dlg)
-
     search_input.on_submit = add_item_by_search
     search_input.on_change = on_search_change
 
@@ -2751,25 +2757,27 @@ def main(page: ft.Page, restore=None, listo=None):
             label_style=ft.TextStyle(color=MUTED), hint_style=ft.TextStyle(color=MUTED),
             prefix_icon=ft.Icons.SEARCH, border=_outline(),
         )
-        aviso = ft.Text("Escribe el nombre o el código, o pasa el producto por el lector.",
-                        color=MUTED, size=13)
+        aviso = ft.Text(TIP_BUSQUEDA, color=MUTED, size=12)
         resultados = ft.Column(spacing=4, tight=True, scroll=ft.ScrollMode.AUTO, height=320)
         detalle = ft.Column(spacing=2, tight=True, visible=False)
         dlg = ft.AlertDialog(
             modal=True, bgcolor=WHITE,
             title=ft.Text("Consultar precio", color=TEXT),
-            content=ft.Column([campo, aviso, resultados, detalle], spacing=10, tight=True, width=420),
+            content=ft.Column([campo, aviso, resultados, detalle], spacing=8, tight=True, width=420),
         )
 
         def mostrar_detalle(product):
             d = consultar_precio_detalle(product, inventario=inventario_on())
-            partes = [f"Cód. {d['codigo']}"] if d["codigo"] else []
+            partes = ([f"#{d['codigo_corto']}"] if d["codigo_corto"] else []) + \
+                ([f"Cód. {d['codigo']}"] if d["codigo"] else [])
             if d["categoria"]:
                 partes.append(d["categoria"])
             if d["stock"]:
                 partes.append(d["stock"])
             if d["pack"]:
                 partes.append("Pack")
+            if d["granel"]:
+                partes.append("Granel")
             detalle.controls = [
                 ft.Text(d["nombre"], color=TEXT, size=18, weight=ft.FontWeight.BOLD),
                 ft.Text(d["precio"], color=PRIMARY, size=44, weight=ft.FontWeight.BOLD,
@@ -2783,12 +2791,15 @@ def main(page: ft.Page, restore=None, listo=None):
 
         def fila_resultado(p):
             d = consultar_precio_detalle(p, inventario=inventario_on())
-            sub = " · ".join(x for x in (f"Cód. {d['codigo']}" if d["codigo"] else None,
-                                         d["categoria"], d["stock"]) if x)
+            sub = " · ".join(x for x in (f"#{d['codigo_corto']}" if d["codigo_corto"] else None,
+                                         f"Cód. {d['codigo']}" if d["codigo"] else None,
+                                         d["categoria"], d["stock"],
+                                         "Pack" if d["pack"] else None,
+                                         "Granel" if d["granel"] else None) if x)
             return ft.Container(
                 content=ft.Row(
                     [ft.Column([ft.Text(d["nombre"], color=TEXT, weight=ft.FontWeight.BOLD, size=14,
-                                        max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                        max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
                                 ft.Text(sub, color=MUTED, size=12, visible=bool(sub), max_lines=1,
                                         overflow=ft.TextOverflow.ELLIPSIS)],
                                spacing=0, tight=True, expand=True),
@@ -2805,14 +2816,14 @@ def main(page: ft.Page, restore=None, listo=None):
             detalle.visible = False
             if not q:
                 resultados.controls = []
-                aviso.value = "Escribe el nombre o el código, o pasa el producto por el lector."
+                aviso.value = TIP_BUSQUEDA
                 page.update()
                 return
             try:
                 if exacto:
                     kind, result = find_product(q)
-                    if kind == "one":
-                        mostrar_detalle(result)
+                    if kind in ("one", "many"):
+                        mostrar_detalle(result if kind == "one" else result[0])
                         return
                     if kind == "none":
                         resultados.controls = []
@@ -2844,25 +2855,43 @@ def main(page: ft.Page, restore=None, listo=None):
                 aviso.value = "Toca un producto para ver su precio en grande."
             page.update()
 
+        secuencia_consulta = {"n": 0}
+
         def on_change_consulta(e=None):
             import time as _time
             if lector_consulta.feed(campo.value, _time.monotonic()) == "ocultar":
+                secuencia_consulta["n"] += 1
                 if campo.value:
                     campo.value = ""
                     page.update()
                 return
-            buscar(campo.value)
+            secuencia_consulta["n"] += 1
+            secuencia = secuencia_consulta["n"]
+            run_task = getattr(page, "run_task", None)
+            if run_task is None or not (campo.value or "").strip():
+                buscar(campo.value)
+                return
+            async def buscar_despues():
+                await asyncio.sleep(0.1)
+                if secuencia == secuencia_consulta["n"]:
+                    buscar(campo.value)
+            run_task(buscar_despues)
 
         async def on_submit_consulta(e=None):
+            escaneo = lector_consulta.ocultando
             q = lector_consulta.tomar_codigo(campo.value)
-            campo.value = ""
+            secuencia_consulta["n"] += 1
+            campo.value = "" if escaneo else q
             buscar(q, exacto=True)
+            if detalle.visible:
+                campo.value = ""
             try:
                 await campo.focus()
             except Exception:
                 pass
 
         async def consultar_otro(e=None):
+            secuencia_consulta["n"] += 1
             campo.value = ""
             buscar("")
             try:
@@ -5234,7 +5263,8 @@ def main(page: ft.Page, restore=None, listo=None):
     async def _atajos_teclado(e):
         arriba = next((c for c in reversed(page.overlay) if isinstance(c, ft.AlertDialog) and c.open), None)
         teclas = arriba.data if arriba is not None and isinstance(arriba.data, dict) else {}
-        accion = atajo_accion(getattr(e, "key", ""), any_dialog_open(), current_view["name"], bool(teclas))
+        accion = atajo_accion(getattr(e, "key", ""), any_dialog_open(), current_view["name"],
+                              bool(teclas), hay_resultados=bool(busqueda["productos"]))
         if accion == "buscar":
             await focus_search()
         elif accion == "consultar_precio":
@@ -5244,6 +5274,10 @@ def main(page: ft.Page, restore=None, listo=None):
                 open_charge_dialog(None)
         elif accion == "productos":
             await show_view("productos")
+        elif accion == "resultado_siguiente":
+            mover_resultado(1)
+        elif accion == "resultado_anterior":
+            mover_resultado(-1)
         elif accion == "quitar_linea":
             # Suprimir tambien borra letras: solo actua si no hay nada escrito ni otro campo en uso.
             if linea_marcada["id"] is not None and not search_input.value and not escribiendo:

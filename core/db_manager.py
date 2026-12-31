@@ -85,7 +85,8 @@ CREATE TABLE IF NOT EXISTS products (
   stock INTEGER NOT NULL DEFAULT 0,
   min_stock INTEGER NOT NULL DEFAULT 0,
   is_active INTEGER NOT NULL DEFAULT 1,
-  lleva_inventario INTEGER NOT NULL DEFAULT 1
+  lleva_inventario INTEGER NOT NULL DEFAULT 1,
+  codigo_corto TEXT
 );
 
 CREATE TABLE IF NOT EXISTS open_tickets (
@@ -197,7 +198,7 @@ CREATE INDEX IF NOT EXISTS idx_open_ticket_items_ticket ON open_ticket_items(tic
 
 # Fase AO: version del esquema en PRAGMA user_version. Subirla en cada fase que cambie el esquema:
 # un respaldo con una version mayor viene de una app mas nueva y no se restaura.
-SCHEMA_VERSION = 17  # 17: turnos abiertos o cerrados sin conexion; 16: sales.op_id (venta registrada una sola vez, sin plazo); 15: propina por pagador, propina devuelta y medios del cierre; 14: operaciones_api (identificador por operacion); 13: monto fijo por peso; 12: inventario por producto; 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente; 11: reembolsos de anulacion en movimientos_caja
+SCHEMA_VERSION = 18  # 18: products.codigo_corto; 17: turnos abiertos o cerrados sin conexion; 16: sales.op_id (venta registrada una sola vez, sin plazo); 15: propina por pagador, propina devuelta y medios del cierre; 14: operaciones_api (identificador por operacion); 13: monto fijo por peso; 12: inventario por producto; 2: AQ; 3: AR; 4: AS; 5: AT; 6: propina; 7: proveedores; 8: cliente con notas; 9: rol developer; 10: developer creado solo, PIN pendiente; 11: reembolsos de anulacion en movimientos_caja
 TABLAS_ESENCIALES = ("products", "sales", "sale_items", "open_tickets")
 
 _hilo = threading.local()
@@ -860,6 +861,30 @@ def migrate_inventario_por_producto():
         con.commit()
 
 
+def migrate_codigo_corto_producto():
+    """Código corto opcional, separado del código de barras.
+
+    Los productos existentes quedan sin código corto. El índice único parcial
+    protege la unicidad entre activos sin impedir reutilizar el código de un
+    producto dado de baja. Las colisiones cruzadas con barcode las valida
+    product_service dentro de la misma transacción de escritura.
+    """
+    with get_conn() as con:
+        if not _column_exists(con, "products", "codigo_corto"):
+            con.execute("ALTER TABLE products ADD COLUMN codigo_corto TEXT")
+        con.execute(
+            "UPDATE products SET codigo_corto = NULL "
+            "WHERE codigo_corto IS NOT NULL AND TRIM(codigo_corto) = ''")
+        con.execute(
+            "UPDATE products SET codigo_corto = UPPER(TRIM(codigo_corto)) "
+            "WHERE codigo_corto IS NOT NULL")
+        con.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_products_codigo_corto_activos "
+            "ON products(codigo_corto COLLATE NOCASE) "
+            "WHERE is_active = 1 AND codigo_corto IS NOT NULL")
+        con.commit()
+
+
 def migrate_monto_fijo_peso():
     """Venta por monto («$1.000 de pan»): la línea guarda el monto exacto y
     los gramos calculados descuentan stock. Idempotente."""
@@ -1404,6 +1429,7 @@ def migrar():
     migrate_users_rol_developer()
     migrate_developer_oculto()
     migrate_inventario_por_producto()
+    migrate_codigo_corto_producto()
     migrate_monto_fijo_peso()
     migrate_operaciones_api()
     migrate_propina_por_medio()

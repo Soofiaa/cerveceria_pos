@@ -543,6 +543,14 @@ def create_app():
         from flet_app.inventario_page import INVENTARIO_HTML
         return INVENTARIO_HTML, 200, {"Content-Type": "text/html; charset=utf-8"}
 
+    @app.get("/api/products/search")
+    def products_search():
+        productos, total = ps.buscar_productos(
+            request.args.get("q", ""),
+            limit=request.args.get("limit", 12, type=int),
+            excluir_comun=request.args.get("excluir_comun", "1") == "1")
+        return jsonify({"productos": productos, "total": total})
+
     @app.get("/api/products/exact")
     def product_exact():
         product = ps.find_product_by_exact_code_or_name(request.args.get("q", ""))

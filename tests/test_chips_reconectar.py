@@ -41,8 +41,10 @@ def _reintentar(page):
 
 
 def _tarjetas(page):
-    grilla = next(c for c in _controles(page.controls) if isinstance(c, ft.GridView))
-    return [t.content.controls[0].value for t in grilla.controls]
+    caja = next(c for c in _controles(page.controls)
+                if isinstance(c, ft.Container) and c.height == 196)
+    lista = caja.content.controls[3]
+    return [t.content.controls[-2].controls[0].value for t in lista.controls]
 
 
 def _buscar(page, texto):

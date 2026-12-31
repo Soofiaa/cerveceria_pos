@@ -156,7 +156,7 @@ def test_dialog_duplicate_barcode_keeps_dialog_open(temp_db):
     fields = dlg.content.controls
     fields[0].value = "Otro"
     fields[2].value = "2000"  # Fase AE: el selector "Se vende" es el campo 1
-    fields[4].value = "DUP2"
+    fields[4].controls[0].value = "DUP2"  # código de barras y corto van en una fila
     dlg.actions[0].on_click(None)
     assert "código de barras" in fields[8].value
     assert dlg.open is True
@@ -340,20 +340,21 @@ def test_pos_grilla_solo_aparece_al_buscar(temp_db):
 
     # 0.2.13: la zona de resultados tiene alto fijo y siempre esta (la barra
     # no se mueve); con el buscador vacio no se muestra ningun producto.
-    assert grid_box.visible is True and grid_box.height == 96
+    assert grid_box.visible is True and grid_box.height == 196
     assert grid.visible is False and grid_hint.visible is True
+    assert grid_hint.value == pos_main.TIP_BUSQUEDA
     assert grid.controls == []
 
     # Al escribir aparecen solo las coincidencias, en la misma zona.
     search_input.value = "cerveza"
     search_input.on_change(None)
-    assert grid_box.height == 96 and grid.visible is True
+    assert grid_box.height == 196 and grid.visible is True
     assert len(grid.controls) == 2
 
     # Sin coincidencias: aviso de "Sin resultados" dentro de la misma zona.
     search_input.value = "xyzzy"
     search_input.on_change(None)
-    assert grid_box.height == 96 and grid.visible is False
+    assert grid_box.height == 196 and grid.visible is False
     assert grid_empty.visible is True
     assert "xyzzy" in grid_empty.value
 
@@ -362,7 +363,7 @@ def test_pos_grilla_solo_aparece_al_buscar(temp_db):
     search_input.on_change(None)
     _click(grid.controls[0])
     assert search_input.value == ""
-    assert grid_box.visible is True and grid_box.height == 96
+    assert grid_box.visible is True and grid_box.height == 196
     from core import ticket_service as ts
     names = [i["product_name"] for t in ts.list_open_tickets() for i in ts.list_items(t["id"])]
     assert names == ["Cerveza Negra"]

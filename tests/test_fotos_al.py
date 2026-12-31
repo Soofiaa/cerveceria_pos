@@ -395,15 +395,15 @@ def test_tarjetas_con_y_sin_foto(temp_db):
     search, grid = _grid(page)
     search.value = "cerveza"
     search.on_change(None)
-    por_nombre = {c.content.controls[-4].value: c for c in grid.controls}
+    por_nombre = {c.content.controls[-2].controls[0].value: c for c in grid.controls}
     con_img = _imagenes(por_nombre["Cerveza Con"])
     assert len(con_img) == 1 and isinstance(con_img[0].src, bytes) and con_img[0].src
     assert con_img[0].error_content is not None  # nunca el error rojo
     assert _imagenes(por_nombre["Cerveza Sin"]) == [] and _imagenes(por_nombre["Cerveza Perdida"]) == []
-    # nombre y precio siguen visibles debajo de la foto
+    # foto chica a la izquierda; nombre y precio siguen visibles en la fila
     assert [type(c) for c in por_nombre["Cerveza Con"].content.controls][0] is ft.Image
-    assert por_nombre["Cerveza Con"].content.controls[1].value == "Cerveza Con"
-    assert grid.child_aspect_ratio < 2.1  # tarjeta alta: la foto no tapa nada
+    assert por_nombre["Cerveza Con"].content.controls[1].controls[0].value == "Cerveza Con"
+    assert isinstance(grid, ft.ListView)
 
 
 def test_sin_fotos_la_tarjeta_queda_como_antes(temp_db):
@@ -413,8 +413,8 @@ def test_sin_fotos_la_tarjeta_queda_como_antes(temp_db):
     search, grid = _grid(page)
     search.value = "cerveza"
     search.on_change(None)
-    assert grid.child_aspect_ratio == 2.1
-    assert len(grid.controls[0].content.controls) == 4
+    assert isinstance(grid, ft.ListView)
+    assert len(grid.controls[0].content.controls) == 2  # textos + precio, sin foto
 
 
 def test_mantener_apretado_solo_para_admin(temp_db):

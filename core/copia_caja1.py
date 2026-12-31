@@ -41,8 +41,10 @@ CREATE TABLE IF NOT EXISTS products (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, sale_price INTEGER NOT NULL CHECK (sale_price >= 0),
   purchase_price INTEGER NOT NULL DEFAULT 0, barcode TEXT, stock INTEGER NOT NULL, min_stock INTEGER NOT NULL,
   is_active INTEGER NOT NULL DEFAULT 1, category_id INTEGER, sale_mode TEXT NOT NULL, foto TEXT,
-  envase_tipo_id INTEGER, envase_cantidad INTEGER, es_pack INTEGER NOT NULL, lleva_inventario INTEGER NOT NULL);
+  envase_tipo_id INTEGER, envase_cantidad INTEGER, es_pack INTEGER NOT NULL, lleva_inventario INTEGER NOT NULL,
+  codigo_corto TEXT);
 CREATE INDEX IF NOT EXISTS idx_copia_barcode ON products(barcode);
+CREATE INDEX IF NOT EXISTS idx_copia_codigo_corto ON products(codigo_corto);
 CREATE INDEX IF NOT EXISTS idx_copia_categoria ON products(category_id);
 """
 
@@ -105,6 +107,10 @@ def _conectar():
     try:
         con.execute("PRAGMA journal_mode=WAL")
         con.executescript(_TABLAS)
+        columnas = {r[1] for r in con.execute("PRAGMA table_info(products)")}
+        if "codigo_corto" not in columnas:
+            con.execute("ALTER TABLE products ADD COLUMN codigo_corto TEXT")
+            con.execute("CREATE INDEX IF NOT EXISTS idx_copia_codigo_corto ON products(codigo_corto)")
     except BaseException:
         con.close()
         raise
@@ -130,6 +136,7 @@ def _revisar(datos):
     if not isinstance(datos["config"], dict) or "business_name" not in datos["config"]:
         raise CopiaInvalida("La copia llegó sin los datos del negocio.")
     for p in datos["productos"]:
+        p.setdefault("codigo_corto", None)  # Caja 1 anterior a 0.2.25 con código corto
         if type(p.get("id")) is not int or type(p.get("sale_price")) is not int or p.get("sale_mode") not in SALE_MODES:
             raise CopiaInvalida("La copia trae un producto con datos inválidos.")
 
@@ -164,9 +171,9 @@ def guardar(datos, origen):
                 con.executemany("INSERT INTO pack_componentes VALUES (?, ?, ?)", datos["packs"])
                 con.executemany(
                     "INSERT INTO products (id, name, sale_price, barcode, stock, min_stock, category_id, sale_mode, "
-                    "foto, envase_tipo_id, envase_cantidad, es_pack, lleva_inventario) VALUES (:id, :name, "
+                    "foto, envase_tipo_id, envase_cantidad, es_pack, lleva_inventario, codigo_corto) VALUES (:id, :name, "
                     ":sale_price, :barcode, :stock, :min_stock, :category_id, :sale_mode, :foto, :envase_tipo_id, "
-                    ":envase_cantidad, :es_pack, :lleva_inventario)", datos["productos"])
+                    ":envase_cantidad, :es_pack, :lleva_inventario, :codigo_corto)", datos["productos"])
                 _guardar_meta(con, formato=FORMATO, origen=origen, huella=datos["huella"], actualizada_en=ahora,
                               comprobada_en=ahora, desfase_s=_desfase(datos.get("hora_caja1")),
                               frecuentes=json.dumps(datos.get("frecuentes") or []),
@@ -244,6 +251,12 @@ def get_products(ids):
 
 def find_product_by_exact_code_or_name(q):
     return _leer(product_service.find_product_by_exact_code_or_name, q)
+
+
+def buscar_productos(q="", limit=12, excluir_comun=True):
+    frecuentes = json.loads(_meta().get("frecuentes") or "[]")
+    return _leer(product_service.buscar_productos, q, limit=limit,
+                 excluir_comun=excluir_comun, ids_frecuentes=frecuentes)
 
 
 def list_categories():

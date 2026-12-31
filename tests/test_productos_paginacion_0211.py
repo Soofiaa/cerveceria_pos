@@ -325,7 +325,7 @@ def test_filtrar_sin_conexion_no_deja_filas_del_filtro_anterior(caja1):  # noqa:
     assert v.table.rows == [] and v.btn_anterior.disabled and v.btn_siguiente.disabled
     caja1.alive = True
     v.load_data()
-    assert _estado(v)[:2] == ("Página 1 de 2", "Mostrando 1–50 de 99 productos")  # Art 0100 a 0198
+    assert _estado(v)[:2] == ("Página 1 de 3", "Mostrando 1–50 de 110 productos")  # por palabras: 01 también calza en 0001, 0010…
 
 
 # ---------- Memoria ----------
