@@ -44,7 +44,6 @@ CREATE TABLE IF NOT EXISTS products (
   envase_tipo_id INTEGER, envase_cantidad INTEGER, es_pack INTEGER NOT NULL, lleva_inventario INTEGER NOT NULL,
   codigo_corto TEXT);
 CREATE INDEX IF NOT EXISTS idx_copia_barcode ON products(barcode);
-CREATE INDEX IF NOT EXISTS idx_copia_codigo_corto ON products(codigo_corto);
 CREATE INDEX IF NOT EXISTS idx_copia_categoria ON products(category_id);
 """
 
@@ -110,7 +109,9 @@ def _conectar():
         columnas = {r[1] for r in con.execute("PRAGMA table_info(products)")}
         if "codigo_corto" not in columnas:
             con.execute("ALTER TABLE products ADD COLUMN codigo_corto TEXT")
-            con.execute("CREATE INDEX IF NOT EXISTS idx_copia_codigo_corto ON products(codigo_corto)")
+        # Después de migrar: una copia anterior a 0.2.25 no trae la columna
+        # y crear este índice en _TABLAS hacía fallar toda la apertura.
+        con.execute("CREATE INDEX IF NOT EXISTS idx_copia_codigo_corto ON products(codigo_corto)")
     except BaseException:
         con.close()
         raise

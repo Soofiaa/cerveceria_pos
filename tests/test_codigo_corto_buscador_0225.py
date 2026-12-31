@@ -193,6 +193,75 @@ def test_api_y_copia_offline_llevan_codigo_corto(temp_db, tmp_path, monkeypatch)
     assert copia.buscar_productos("#hue")[0][0]["id"] == pid
 
 
+def test_copia_anterior_sin_codigo_corto_migra_refresca_y_busca(temp_db, tmp_path, monkeypatch):
+    import json
+    import os
+
+    from core import config as core_config
+    from core import copia_caja1 as copia
+
+    monkeypatch.setattr(core_config, "CONFIG_PATH", str(tmp_path / "config.json"))
+    os.makedirs(copia.carpeta(), exist_ok=True)
+    # Esquema exacto de copia_productos.db anterior a 0.2.25: products no
+    # tiene codigo_corto y todavía no existe su índice.
+    con = sqlite3.connect(copia.ruta())
+    con.executescript("""
+        CREATE TABLE meta (clave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+        CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+        CREATE TABLE envase_tipos (
+          id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, deposito INTEGER NOT NULL);
+        CREATE TABLE pack_componentes (
+          pack_id INTEGER NOT NULL, componente_id INTEGER NOT NULL,
+          cantidad INTEGER NOT NULL, UNIQUE (pack_id, componente_id));
+        CREATE TABLE products (
+          id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+          sale_price INTEGER NOT NULL CHECK (sale_price >= 0),
+          purchase_price INTEGER NOT NULL DEFAULT 0, barcode TEXT,
+          stock INTEGER NOT NULL, min_stock INTEGER NOT NULL,
+          is_active INTEGER NOT NULL DEFAULT 1, category_id INTEGER,
+          sale_mode TEXT NOT NULL, foto TEXT, envase_tipo_id INTEGER,
+          envase_cantidad INTEGER, es_pack INTEGER NOT NULL,
+          lleva_inventario INTEGER NOT NULL);
+        CREATE INDEX idx_copia_barcode ON products(barcode);
+        CREATE INDEX idx_copia_categoria ON products(category_id);
+        INSERT INTO products (
+          id, name, sale_price, barcode, stock, min_stock, sale_mode,
+          es_pack, lleva_inventario)
+        VALUES (7, 'Huevos', 900, '7801', 3, 0, 'unidad', 0, 1);
+    """)
+    con.executemany(
+        "INSERT INTO meta (clave, valor) VALUES (?, ?)",
+        [
+            ("formato", "2"),
+            ("origen", "caja1"),
+            ("huella", "vieja"),
+            ("comprobada_en", "2026-12-31 12:00:00"),
+            ("desfase_s", "0"),
+            ("frecuentes", "[]"),
+            ("config", json.dumps({"business_name": "Local"})),
+            ("usuarios", "[]"),
+        ],
+    )
+    con.commit()
+    con.close()
+
+    # Abrir la copia antigua ya debe migrarla, sin perder su estado.
+    assert copia.estado("caja1")["disponible"] is True
+    with sqlite3.connect(copia.ruta()) as con:
+        columnas = {r[1] for r in con.execute("PRAGMA table_info(products)")}
+        indices = {r[1] for r in con.execute("PRAGMA index_list(products)")}
+    assert "codigo_corto" in columnas
+    assert "idx_copia_codigo_corto" in indices
+
+    # Refrescar desde Caja 1 y buscar sin conexión por #código corto.
+    pid = ps.create_product(
+        "Huevos", 1000, barcode="7801", codigo_corto="HUE", stock=5)
+    copia.guardar(
+        copia.foto({"business_name": "Local"}), "caja1")
+    assert copia.get_product(pid)["codigo_corto"] == "HUE"
+    assert copia.buscar_productos("#hue")[0][0]["id"] == pid
+
+
 def test_respaldo_y_restauracion_conservan_codigo_corto(temp_db, tmp_path, monkeypatch):
     import os
     from core import config as core_config
